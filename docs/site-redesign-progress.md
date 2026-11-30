@@ -123,10 +123,13 @@ text and a decorative glyph no assistive technology announces is not text.
 
 ## Next
 
-Phase 3: platform pages and use cases. Business & Domain Context is the
-flagship; How Kandryn Works hosts the existing interactive refund demo and
-needs A9 items 9 to 12 confirmed; Review & Governance needs the
-default/optional/user-triggered/repository-enforced table; Integrations needs
-the compatibility matrix kept first. The use-case overview exists from Phase 1
-and needs its four detail pages brought up to the Phase 3 template, including
-the metric-definition worksheet and the transition table.
+All six phases are complete and merged. **`docs/site-redesign-handoff.md` is
+now the document to read first**: it carries the route inventory, where the
+tokens, fixtures, ledger and copy gate live, the final verification results,
+and every open item with its file and line.
+
+Nothing on the site is waiting on a build step. What remains is either an
+owner or counsel decision (A9 items 1 to 8, with item 1 blocking the Company
+page), the never-supplied Industries dropdown reference image, the hero card
+and interactive sample telling two different stories, or writing the three
+pilot guides before their cards go back on `/resources`.

@@ -363,8 +363,10 @@ against a founder brief. What a later session needs to know:
   for competing proposals, they simply need a key for each provider; and the
   post-commit review, security scan and runbook are each **started by a
   person**. Rows q, v and w are shipped in code and not live: do not publish.
-- **`docs/site-redesign-progress.md`** is the phase log. A fresh session should
-  be able to resume from it.
+- **`docs/site-redesign-handoff.md` is the document to read first**: route
+  inventory, where the tokens, fixtures, ledger and copy gate live, the final
+  verification results, and every open item with its file and line.
+  **`docs/site-redesign-progress.md`** is the phase log behind it.
 - **`cd website && npm run check:copy`** fails on a model vendor name outside
   `website/scripts/copy-allowlist.json`, on an em-dash regression in
   `lib/site.ts` against a ceiling, and on a list of non-allowlistable
