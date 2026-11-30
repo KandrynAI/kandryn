@@ -4,49 +4,60 @@
    ============================================================ */
 
 :root {
-  /* Canvas is the page; surface is a panel sitting on it. The old system had
-     one white and a blue-grey; this one has a near-white canvas so white
-     panels read as raised without a shadow. */
-  --color-canvas: #f7f8f7;
+  /* Canvas is the page; surface is a panel sitting on it. Both carry a
+     slight blue cast, taken from the wordmark, so a white panel on the
+     canvas reads as raised without a shadow and nothing on the page fights
+     the logo. --color-text is the wordmark's own ink, #141821. */
+  --color-canvas: #f7f8fa;
   --color-bg: #ffffff;
-  --color-surface: #f2f5f4;
-  --color-text: #141817;
+  --color-surface: #f2f5f8;
+  --color-text: #141821;
 
-  /* Two teals, deliberately. --color-action is the near-black green of a
-     primary button; --color-accent is the brighter teal of a link or an
-     active menu label. One token could not carry both: a button in link
-     teal is loud, and a link in button green reads as body text. */
-  --color-action: #073b36;
-  --color-action-hover: #0a524a;
-  --color-accent: #00796d;
+  /* Two blues, deliberately, both from the wordmark. --color-action is the
+     logo blue itself, used for a primary button; --color-accent is the
+     brighter blue of a link or an active menu label. One token could not
+     carry both: a button in link blue is loud, and a link in button blue
+     reads as body text.
 
-  --color-divider: #e2e7e5;
-  --color-neutral-100: #fafbfa;
-  --color-neutral-200: #f1f4f3;
-  --color-neutral-300: #e2e7e5;
-  --color-neutral-400: #c3ccc9;
-  --color-neutral-500: #9ba7a3;
-  --color-neutral-600: #6e7a76;
-  --color-neutral-700: #4d5654;
-  --color-neutral-800: #333b39;
-  --color-neutral-900: #1d2322;
-  --color-accent-100: #e6f3f1;
-  --color-accent-200: #c7e4df;
-  --color-accent-300: #96ccc4;
-  --color-accent-400: #4fa89d;
-  --color-accent-500: #008c7d;
-  --color-accent-600: #00796d;
-  --color-accent-700: #0a5c53;
-  --color-accent-800: #073b36;
-  --color-accent-900: #052a26;
+     The whole ramp is hue 207 at the wordmark's saturation, so every tint
+     and shade on the site is the logo colour at a different lightness
+     rather than a blue picked to sit beside it. */
+  --color-action: #1d4e76;
+  --color-action-hover: #153e60;
+  --color-accent: #1b68a7;
 
-  /* Hero artwork. Derived from the accent rather than picked by eye, so the
-     curved shapes stay in the family when the accent moves. --color-mint is
-     the lightest layer and carries only decoration and the mobile menu's
-     active row; text on it is --color-text at 14.6:1, which clears AA. */
-  --color-mint: #dff2ec;
-  --color-mint-200: #bfe3d9;
-  --color-mint-300: #9dd2c5;
+  --color-divider: #e2e6ec;
+  --color-neutral-100: #fafbfc;
+  --color-neutral-200: #f1f4f7;
+  --color-neutral-300: #e2e6ec;
+  --color-neutral-400: #c3cad2;
+  --color-neutral-500: #9ba4b0;
+  /* Darker than its green predecessor on purpose. #6e7a76 measured 4.46:1 on
+     white and 4.19:1 on the canvas, so every small muted label on the site
+     was below AA; the blue equivalent at the same lightness would have kept
+     the failure. This one is 5.25:1 on white and 4.94:1 on the canvas. */
+  --color-neutral-600: #646d78;
+  --color-neutral-700: #4d5560;
+  --color-neutral-800: #333a44;
+  --color-neutral-900: #1d222b;
+  --color-accent-100: #ebf3f9;
+  --color-accent-200: #cce0f0;
+  --color-accent-300: #a3c5e0;
+  --color-accent-400: #6099c7;
+  --color-accent-500: #2d71a9;
+  --color-accent-600: #1b68a7;
+  --color-accent-700: #194f7b;
+  --color-accent-800: #1d4e76;
+  --color-accent-900: #11314a;
+
+  /* Hero artwork and the mobile menu's open row. Named for what it is, a
+     pale wash, rather than for a hue: this token held a mint and now holds
+     a pale blue, and a name that says "mint" while carrying blue is how a
+     palette ends up lying about itself. Text on the base layer is
+     --color-text at 15.4:1. */
+  --color-wash: #deecf7;
+  --color-wash-200: #c0d8ed;
+  --color-wash-300: #94bbdb;
 
   /* Cautions. Amber, never red: the site has no failure state to report, and
      red on a status row reads as an outage. Status always carries its word
@@ -73,9 +84,9 @@
   --gutter: clamp(20px, 5vw, 64px);
   --measure: 1360px;
 
-  --shadow-sm: 0 1px 2px rgba(20, 24, 23, 0.06);
-  --shadow-md: 0 4px 14px rgba(20, 24, 23, 0.08);
-  --shadow-lg: 0 18px 44px rgba(20, 24, 23, 0.12);
+  --shadow-sm: 0 1px 2px rgba(20, 24, 33, 0.06);
+  --shadow-md: 0 4px 14px rgba(20, 24, 33, 0.08);
+  --shadow-lg: 0 18px 44px rgba(20, 24, 33, 0.12);
 }
 
 *,
@@ -909,7 +920,7 @@ details[open] > .faq-q::after { content: '–'; }
   cursor: pointer;
   text-align: left;
 }
-.mnav-acc[aria-expanded='true'] { background: var(--color-accent-100); color: var(--color-accent-700); }
+.mnav-acc[aria-expanded='true'] { background: var(--color-wash); color: var(--color-accent-700); }
 .mnav-panel { border-bottom: 1px solid var(--color-divider); padding: 4px 0 12px; }
 .mnav-grouptitle {
   font-size: 12px;

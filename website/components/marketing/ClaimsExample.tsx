@@ -99,7 +99,7 @@ export default function ClaimsExample() {
                 margin: '14px 0 0',
                 padding: '16px 18px',
                 background: 'var(--color-neutral-900)',
-                color: '#e8efed',
+                color: '#e6ecf3',
                 borderRadius: 'var(--radius-md)',
                 overflowX: 'auto',
                 fontSize: 13,

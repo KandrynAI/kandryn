@@ -698,7 +698,11 @@ where: and(
         </div>
 
         {/* Security contact */}
-        <div style={{ marginTop: 40, background: 'var(--color-accent)', color: '#ffffff', padding: '28px 32px' }}>
+        {/* The deeper blue, not the link blue. Its supporting lines are
+            --color-accent-200, which measured 4.32:1 on the link blue and
+            3.94:1 on the teal before it, so both were below AA. On this
+            ground they are 6.44:1 and the heading is 8.74:1. */}
+        <div style={{ marginTop: 40, background: 'var(--color-action)', color: '#ffffff', padding: '28px 32px' }}>
           <p style={{ fontSize: 16, lineHeight: 1.6, margin: 0 }}>
             Security questions, vulnerability reports, or to request our security controls documentation:
           </p>
