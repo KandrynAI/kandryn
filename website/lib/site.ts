@@ -3,7 +3,18 @@
 
 export const SITE = {
   name: 'Kandryn',
-  tagline: 'An AI delivery assistant for teams whose backlog is bigger than their week.',
+  // Rendered in the footer brand column on every page, under the logo, so it
+  // leads with the outcome and names the mechanism second, as the homepage
+  // does. The wording stays inside the live hero's claim rather than being a
+  // new formulation: a line on every page is the wrong place to invent one
+  // the rest of the site does not make.
+  //
+  // Kept close to the length of the line it replaced, because below 640px the
+  // footer is a two-column grid and the brand column is about 150px wide on a
+  // phone. Measured in that column: the same 3 lines as the old line at
+  // 1440px, and one line more at 390 and 320. The full hero sentence ran to 6
+  // and 7 lines there, which is a ribbon rather than a paragraph.
+  tagline: 'Deliver business improvements sooner, with the business context behind each change.',
   domain: 'kandryn.com',
   email: 'hello@kandryn.com',
   // The API lives with the app project (app.kandryn.com); the marketing site is
