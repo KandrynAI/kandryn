@@ -1270,3 +1270,116 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--color-accent);
 .mnav-brand { display: inline-flex; align-items: center; min-height: 44px; }
 .mnav-close { min-width: 44px; min-height: 44px; }
 .mnav-foot .btn { min-height: 44px; }
+
+/* Breadcrumbs. Small, quiet, and above the H1 rather than beside it, so the
+   headline keeps the full measure on a phone. */
+.crumbs { margin-bottom: var(--space-4); }
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0; margin: 0; padding: 0; }
+.crumbs li { display: inline-flex; align-items: center; font-size: 13px; line-height: 1.5; }
+.crumbs a { color: var(--color-neutral-600); text-decoration: none; }
+.crumbs a:hover { color: var(--color-accent); text-decoration: underline; }
+.crumbs [aria-current='page'] { color: var(--color-neutral-700); font-weight: 600; }
+.crumbs-sep { color: var(--color-neutral-500); margin: 0 var(--space-2); }
+
+/* ---- Industry page -----------------------------------------
+   The template is shared by all six pages; only the artifact differs. */
+
+/* A wider label column for the prose definition lists, where the value is a
+   sentence rather than a phrase. */
+.kv-wide { grid-template-columns: 220px minmax(0, 1fr); row-gap: var(--space-5); }
+@media (max-width: 680px) { .kv-wide { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-4); } }
+
+/* The request, quoted as written. It is the thing the page argues is not
+   enough on its own, so it is set apart rather than run into the prose. */
+.ticket {
+  margin: var(--space-5) 0 0;
+  padding: var(--space-5) var(--space-6);
+  background: var(--color-surface);
+  border-left: 3px solid var(--color-accent-300);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  max-width: 62ch;
+}
+.ticket p { font-size: 19px; line-height: 1.45; font-weight: 600; color: var(--color-text); }
+.ticket footer {
+  margin-top: var(--space-3);
+  font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--color-neutral-600);
+}
+
+/* The two readings. Numbered, because the point is that there are exactly
+   two and a reader has to hold both. */
+.readings { margin: var(--space-4) 0 0; padding-left: 0; list-style: none; counter-reset: reading; max-width: 66ch; }
+.readings li {
+  counter-increment: reading;
+  position: relative;
+  padding: var(--space-3) 0 var(--space-3) var(--space-7);
+  border-top: 1px solid var(--color-divider);
+  font-size: 16px; line-height: 1.55; color: var(--color-neutral-800);
+}
+.readings li::before {
+  content: counter(reading);
+  position: absolute; left: 0; top: var(--space-3);
+  width: 26px; height: 26px; border-radius: 999px;
+  display: grid; place-items: center;
+  background: var(--color-accent-100); color: var(--color-accent-700);
+  font-size: 13px; font-weight: 700;
+}
+
+/* The answer the artifact produces. Large enough to be the thing a skimming
+   reader lands on. */
+.result-line {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-divider);
+  font-size: 20px; font-weight: 700; letter-spacing: -0.015em;
+  line-height: 1.35; color: var(--color-accent-700);
+  text-wrap: pretty;
+}
+
+/* Boundary cases. */
+.boundaries { list-style: none; margin: var(--space-6) 0 0; padding: 0; display: grid; gap: var(--space-5); }
+.boundaries > li {
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-6);
+}
+/* Amber, never red: an open question is a caution, not a failure, and it
+   carries its words as well as its colour. */
+.owner-q {
+  display: inline-block;
+  margin-top: var(--space-3);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-amber-bg);
+  color: var(--color-amber);
+  border: 1px solid var(--color-amber);
+  font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+}
+
+.measures { list-style: none; margin: var(--space-5) 0 0; padding: 0; max-width: 66ch; }
+.measures li {
+  border-top: 1px solid var(--color-divider);
+  padding: var(--space-3) 0;
+  font-size: 16px; line-height: 1.55; color: var(--color-neutral-800);
+}
+
+/* Two queues, side by side. The supervisor's queue is the one the request
+   named, so it carries the accent border; the other exists to show where the
+   missing report actually went. */
+.queues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+@media (max-width: 680px) { .queues { grid-template-columns: minmax(0, 1fr); } }
+.queue { border: 1px solid var(--color-divider); border-radius: var(--radius-lg); padding: var(--space-5); background: var(--color-bg); }
+.queue-primary { border-color: var(--color-accent-300); background: var(--color-accent-100); }
+.queue-name { font-size: 15px; font-weight: 700; color: var(--color-text); }
+.queue-owner { font-size: 13px; color: var(--color-neutral-700); margin-top: 2px; }
+.queue-items { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+.queue-items > li {
+  display: grid; gap: 2px;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-divider);
+}
+.queue-ref { font-family: var(--font-mono), monospace; font-size: 13px; font-weight: 700; color: var(--color-text); }
+.queue-state { font-size: 14px; color: var(--color-text); }
+.queue-next { font-size: 13px; color: var(--color-neutral-700); }
+.queue-empty { font-size: 14px; color: var(--color-neutral-600); }

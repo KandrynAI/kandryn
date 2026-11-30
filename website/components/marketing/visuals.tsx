@@ -261,3 +261,44 @@ export function PlanVersionPick({
     </figure>
   );
 }
+
+/**
+ * B2: two queues side by side, with the reports that sit in each.
+ *
+ * Public safety needed its own artifact rather than a second records table.
+ * The point of that page is that one incident produces work for two different
+ * people, and a table with an owner column states it while two labelled
+ * queues show it: the supervisor's list has one item in it, and the item the
+ * supervisor would expect to see is in somebody else's list.
+ */
+export function ReportQueues({
+  queues,
+  caption,
+}: {
+  queues: { name: string; owner: string; items: { reference: string; state: string; next: string }[]; primary?: boolean }[];
+  caption: string;
+}) {
+  return (
+    <figure style={{ margin: 0 }}>
+      <div className="queues">
+        {queues.map((q) => (
+          <div key={q.name} className={`queue${q.primary ? ' queue-primary' : ''}`}>
+            <h4 className="queue-name">{q.name}</h4>
+            <p className="queue-owner">Owned by {q.owner}</p>
+            <ul className="queue-items">
+              {q.items.map((it) => (
+                <li key={it.reference}>
+                  <span className="queue-ref">{it.reference}</span>
+                  <span className="queue-state">{it.state}</span>
+                  <span className="queue-next">{it.next}</span>
+                </li>
+              ))}
+              {q.items.length === 0 && <li className="queue-empty">Nothing waiting</li>}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <figcaption className="body-2" style={{ marginTop: 14 }}>{caption}</figcaption>
+    </figure>
+  );
+}

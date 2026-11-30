@@ -9,7 +9,20 @@ plus this log and `docs/marketing-claims.md`.
 ## Where things stand
 
 **Phase 0 (discovery and claim ledger): complete.** Report posted 2026-11-27.
-No visual or copy change was made in this phase.
+
+**Phase 1 (design system, header, menus, footer, homepage): complete and
+merged to main on 2026-11-30** (`6ebdfb2`, `378bdde`). The palette is blue,
+derived from the wordmark's own `#1D4E76` rather than the teal section A6
+names, on the founder's instruction. Worked-example fixtures live in
+`website/lib/examples/` with `website/scripts/examples.test.ts`, run with
+`node --experimental-strip-types`.
+
+**Phase 2 (industries overview and six industry pages): complete, awaiting
+review.** Each page runs the A to H template at 1,183 to 1,304 words, with
+its own artifact, three or more boundary cases, at least one explicit
+question for the domain owner, a "when the rule changes" section and pilot
+measures. A mechanical content gate in the Phase 2 commit message describes
+what it checks.
 
 **Important inherited state.** This branch, `claude/repo-setup-6osjsy`, already
 carries a substantially complete redesign built against two earlier versions of
@@ -52,7 +65,21 @@ See the A9 list in the Phase 0 report and the final section of
 
 ---
 
+## Verification scripts
+
+Kept in the session scratchpad rather than the repository, and easy to
+rebuild: a link crawler over the built `out/`, an overflow sweep at 320, 390
+and 1024, a keyboard and tap-target harness, and a contrast walker that reads
+each text node's computed colour and the first opaque background behind it.
+The contrast walker skips `aria-hidden` subtrees, because WCAG 1.4.3 governs
+text and a decorative glyph no assistive technology announces is not text.
+
 ## Next
 
-Phase 1: design system, header, menus, footer, homepage. See the Phase 1 delta
-in the Phase 0 report.
+Phase 3: platform pages and use cases. Business & Domain Context is the
+flagship; How Kandryn Works hosts the existing interactive refund demo and
+needs A9 items 9 to 12 confirmed; Review & Governance needs the
+default/optional/user-triggered/repository-enforced table; Integrations needs
+the compatibility matrix kept first. The use-case overview exists from Phase 1
+and needs its four detail pages brought up to the Phase 3 template, including
+the metric-definition worksheet and the transition table.
