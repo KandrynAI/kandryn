@@ -8,15 +8,19 @@ export default function SiteFooter() {
       style={{
         background: 'var(--color-text)',
         color: 'var(--color-neutral-400)',
-        padding: '48px 64px 32px',
+        paddingTop: 'var(--space-7)',
+        paddingBottom: 'var(--space-6)',
+        paddingLeft: 'var(--gutter)',
+        paddingRight: 'var(--gutter)',
       }}
     >
+      {/* Five link columns now, so the brand column stops taking 1.4 of the
+          width and the whole thing wraps to two rows below 1100px. */}
       <div
-        className="stack-1"
+        className="footer-cols"
         style={{
           display: 'grid',
-          gridTemplateColumns: '1.4fr repeat(3, 1fr)',
-          gap: 40,
+          gap: 'var(--space-6) var(--space-7)',
           paddingBottom: 32,
           borderBottom: '1px solid var(--color-neutral-800)',
         }}
@@ -67,14 +71,13 @@ export default function SiteFooter() {
         }}
       >
         <span>{SITE.domain}</span>
+        {/* Privacy and Terms only. Trust and Contact moved into the Company
+            column, and a destination that appears in both places is the
+            duplication the brief asks to remove. */}
         <nav aria-label="Legal links" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
           <a href="/privacy/" className="legal-footer-link">Privacy</a>
           <span style={{ opacity: 0.5 }}> · </span>
           <a href="/terms/" className="legal-footer-link">Terms</a>
-          <span style={{ opacity: 0.5 }}> · </span>
-          <a href="/trust/" className="legal-footer-link">Trust &amp; Security</a>
-          <span style={{ opacity: 0.5 }}> · </span>
-          <a href="/contact/" className="legal-footer-link">Contact</a>
         </nav>
       </div>
     </footer>

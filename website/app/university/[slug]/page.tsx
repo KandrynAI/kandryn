@@ -84,7 +84,7 @@ export default async function LessonPage({ params }: { params: Promise<Params> }
               Lesson {next.n}: {next.title.replace(/\.$/, '')} &rarr;
             </Link>
           ) : (
-            <Link href="/pilot-guide" className="arrowlink">
+            <Link href="/resources/pilot-guide" className="arrowlink">
               Next: the pilot guide &rarr;
             </Link>
           )}

@@ -30,14 +30,31 @@ const PILOT_PREFIX = 'Pilot on one work item.';
  */
 const TOPIC_MAX = 80;
 
-function topicFromLocation(): string {
-  if (typeof window === 'undefined') return '';
+function paramsFromLocation(): URLSearchParams | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = new URLSearchParams(window.location.search).get('topic') ?? '';
-    return raw.replace(/\s+/g, ' ').trim().slice(0, TOPIC_MAX);
+    return new URLSearchParams(window.location.search);
   } catch {
-    return '';
+    return null;
   }
+}
+
+function topicFromLocation(): string {
+  const q = paramsFromLocation();
+  const raw = q?.get('topic') ?? q?.get('industry') ?? q?.get('useCase') ?? '';
+  return raw.replace(/\s+/g, ' ').trim().slice(0, TOPIC_MAX);
+}
+
+/**
+ * The intent the link asked for.
+ *
+ * Only the two values the radio already offers are honoured; anything else
+ * falls back to the page's own default, so a hand-edited URL cannot put the
+ * form into a state the component does not have.
+ */
+function intentFromLocation(fallback: Intent): Intent {
+  const raw = paramsFromLocation()?.get('intent');
+  return raw === 'pilot' || raw === 'walkthrough' ? raw : fallback;
 }
 
 export default function ContactView({ defaultIntent = 'walkthrough' }: { defaultIntent?: Intent }) {
@@ -55,7 +72,8 @@ export default function ContactView({ defaultIntent = 'walkthrough' }: { default
   // visitor and the field still fills in for the one who followed a link.
   useEffect(() => {
     setTopic(topicFromLocation());
-  }, []);
+    setIntent(intentFromLocation(defaultIntent));
+  }, [defaultIntent]);
 
   /**
    * This used to set `sent` in a `finally`, so a network error or a 500 both
@@ -101,7 +119,7 @@ export default function ContactView({ defaultIntent = 'walkthrough' }: { default
   };
 
   const reset = () => {
-    setIntent(defaultIntent);
+    setIntent(intentFromLocation(defaultIntent));
     setTopic(topicFromLocation());
     setName('');
     setEmail('');

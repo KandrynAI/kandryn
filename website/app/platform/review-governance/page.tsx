@@ -87,7 +87,7 @@ export default function ReviewGovernancePage() {
       <CtaBlock
         h2="See the review your team would actually do."
         body="We will walk through a proposed change, the context recorded behind it, and the decisions your engineers and business reviewers would each make."
-        secondary={{ label: 'See the pilot guide', href: '/pilot-guide' }}
+        secondary={{ label: 'See the pilot guide', href: '/resources/pilot-guide' }}
       />
     </>
   );

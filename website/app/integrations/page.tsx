@@ -149,7 +149,7 @@ export default function IntegrationsPage() {
       <Section bare>
         <SectionHead display title="We will connect the first one with you." />
         <div style={{ marginTop: 24 }}>
-          <Btn variant="primary" href="/contact">Request a walkthrough</Btn>
+          <Btn variant="primary" href="/contact?intent=walkthrough">Request a walkthrough</Btn>
         </div>
       </Section>
     </>

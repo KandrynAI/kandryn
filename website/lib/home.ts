@@ -185,6 +185,6 @@ export const GOVERNANCE = {
 export const CLOSING = {
   headline: 'Start with one work item.',
   body: 'Bring a ticket whose meaning depends on something written elsewhere. We will run it end to end with you and you keep whatever it produces.',
-  cta: { label: 'Pilot on one work item', href: '/pilot' },
+  cta: { label: 'Pilot on one work item', href: '/contact?intent=pilot' },
   secondary: { label: 'Request a walkthrough', href: '/contact' },
 };

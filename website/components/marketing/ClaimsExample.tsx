@@ -1,5 +1,6 @@
 import { ReviewClock } from '@/components/marketing/visuals';
 import { IllustrativeTag } from '@/components/marketing/ui';
+import { CLAIMS_CLOCK, CLAIMS_RULE, countedDays, elapsedDays } from '@/lib/examples/claimsClock';
 
 /**
  * The homepage example.
@@ -18,19 +19,15 @@ export default function ClaimsExample() {
         <dt>Request</dt>
         <dd>Show the number of days a claim spent in review.</dd>
         <dt>Source</dt>
-        <dd>Sample claims operations guide</dd>
+        <dd>Claims Operating Guide (fictional), section 4.2</dd>
         <dt>Operating rule</dt>
-        <dd>Pause the review clock while requested documents are outstanding.</dd>
+        <dd>{CLAIMS_RULE}</dd>
       </dl>
 
       <div style={{ marginTop: 26 }}>
         <ReviewClock
           caption="Two days in review, three waiting for documents, one more day in review."
-          segments={[
-            { days: 2, label: 'In review', counts: true },
-            { days: 3, label: 'Waiting for documents', counts: false },
-            { days: 1, label: 'In review', counts: true },
-          ]}
+          segments={CLAIMS_CLOCK}
         />
       </div>
 
@@ -45,7 +42,10 @@ export default function ClaimsExample() {
           color: 'var(--color-accent-700)',
         }}
       >
-        3 review days across 6 elapsed days.
+        {countedDays()} review days across {elapsedDays()} elapsed days.
+      </p>
+      <p className="body-2" style={{ marginTop: 8 }}>
+        Each interval is a whole number of elapsed days, and the intervals are contiguous, so elapsed is their sum.
       </p>
 
       <div className="cols-2" style={{ marginTop: 24 }}>
@@ -80,8 +80,9 @@ export default function ClaimsExample() {
               documents is not counted as review time. The review clock resumes when the documents are received.&rdquo;
             </p>
             <footer className="body-2" style={{ marginTop: 10 }}>
-              Sample claims operations guide. This excerpt is written for illustration. It is not a real carrier
-              document, and a run records references to the material it used rather than storing passages like this.
+              Claims Operating Guide (fictional), section 4.2. This excerpt is written for this page. It is not a
+              real carrier document. In the product a run records a reference to the material it used, not the
+              passage itself, so a reviewer sees which source informed the change rather than a quotation of it.
             </footer>
           </blockquote>
         </details>
@@ -113,11 +114,12 @@ export default function ClaimsExample() {
               Acceptance test
             </p>
             <p className="body-2" style={{ marginTop: 6 }}>
-              Given 2 days in review, then 3 days awaiting documents, then 1 day in review, the report shows 3 review
-              days and 6 elapsed days.
+              Given {CLAIMS_CLOCK[0].days} days in review, then {CLAIMS_CLOCK[1].days} days awaiting documents, then{' '}
+              {CLAIMS_CLOCK[2].days} day in review, the report shows {countedDays()} review days and {elapsedDays()}{' '}
+              elapsed days.
             </p>
             <p className="body-2" style={{ marginTop: 10 }}>
-              Illustrative. The shape of a real proposal depends on your repository.
+              Fictional. The shape of a real proposal depends on your repository.
             </p>
           </div>
         </details>

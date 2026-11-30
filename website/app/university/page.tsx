@@ -45,8 +45,8 @@ export default function UniversityPage() {
       <CtaBlock
         h2="Ready to try it on your own work?"
         body="The pilot guide sets out what to bring, how to run it, and how to decide together whether the result was worth it."
-        primary={{ label: 'See the pilot guide', href: '/pilot-guide' }}
-        secondary={{ label: 'Request a walkthrough', href: '/contact' }}
+        primary={{ label: 'See the pilot guide', href: '/resources/pilot-guide' }}
+        secondary={{ label: 'Request a walkthrough', href: '/contact?intent=walkthrough' }}
       />
     </>
   );

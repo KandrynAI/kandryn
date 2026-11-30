@@ -40,9 +40,35 @@
   --color-accent-800: #073b36;
   --color-accent-900: #052a26;
 
+  /* Hero artwork. Derived from the accent rather than picked by eye, so the
+     curved shapes stay in the family when the accent moves. --color-mint is
+     the lightest layer and carries only decoration and the mobile menu's
+     active row; text on it is --color-text at 14.6:1, which clears AA. */
+  --color-mint: #dff2ec;
+  --color-mint-200: #bfe3d9;
+  --color-mint-300: #9dd2c5;
+
+  /* Cautions. Amber, never red: the site has no failure state to report, and
+     red on a status row reads as an outage. Status always carries its word
+     as well, so the colour is never the only channel. */
+  --color-amber: #9e6110;
+  --color-amber-bg: #fdf6e9;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
+
+  /* 4px base. Named steps rather than raw numbers, so a section that wants
+     "the big one" cannot quietly become 72px on one page and 80px on another. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
 
   --gutter: clamp(20px, 5vw, 64px);
   --measure: 1360px;
@@ -741,25 +767,42 @@ details[open] > .faq-q::after { content: '–'; }
 .hdr-signin:hover { color: var(--color-accent); }
 
 /* ---- Desktop mega menu ------------------------------------- */
+/* The panel is a positioning wrapper with no surface of its own: the white
+   card is .mega-inner, so a two-column menu is as wide as two columns
+   instead of stretching a full viewport of white behind four links. The
+   reference shows a card sized to its content, inset from the page edge. */
 .mega {
   position: absolute;
   left: 0;
   right: 0;
   top: 100%;
+  z-index: 55;
+  pointer-events: none;
+}
+.mega .container { display: flex; }
+.mega-inner {
+  pointer-events: auto;
+  width: max-content;
+  max-width: 100%;
   background: var(--color-bg);
-  border-bottom: 1px solid var(--color-divider);
+  border: 1px solid var(--color-divider);
+  border-top: none;
   border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-  z-index: 55;
+  padding: 34px 48px 30px;
 }
-.mega-inner { padding: 38px 0 30px; }
 .mega-cols {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 46px;
 }
+.mega-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mega-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* Supporting lines need a readable measure; without a cap one long blurb
+   would set the column width for the whole card. */
+.mega-cols-2 > * { max-width: 34ch; }
+.mega-cols-3 > *, .mega-cols-4 > * { max-width: 30ch; }
 .mega-group-title {
   font-size: 12.5px;
   font-weight: 600;
@@ -779,6 +822,19 @@ details[open] > .faq-q::after { content: '–'; }
   line-height: 1.35;
 }
 .mega-link:hover { background: var(--color-accent-100); color: var(--color-accent-700); }
+/* With a supporting line the row needs its own rhythm: the label keeps the
+   reference's ~40px row and the blurb sits under it in secondary text. */
+.mega-link:has(.mega-link-blurb) { padding: 9px 10px 11px; }
+.mega-link-label { display: block; }
+.mega-link-blurb {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--color-neutral-700);
+}
+.mega-link:hover .mega-link-blurb { color: var(--color-accent-700); }
 .mega-foot {
   margin-top: 30px;
   padding-top: 20px;
@@ -1135,3 +1191,71 @@ details[open] > .faq-q::after { content: '–'; }
 /* The radio dot was the browser's default blue, the one colour left on the
    site that belongs to no token. */
 input[type='radio'], input[type='checkbox'] { accent-color: var(--color-accent); }
+
+/* The footer: a brand column and five link columns. Below 1100px the links
+   wrap to a second row rather than squeezing to two words a line; below
+   640px they stack. */
+.footer-cols { grid-template-columns: 1.3fr repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1180px) {
+  .footer-cols { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .footer-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* A card that is a whole link: the cue at the bottom reads as the action
+   without being a second focusable target inside the same anchor. */
+.card-link-cue { font-size: 14px; font-weight: 600; color: var(--color-accent); }
+.card-link:hover .card-link-cue { color: var(--color-accent-700); }
+
+/* Quickstart steps. A number, the step, and how long it takes. */
+.steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-divider); }
+.steps-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: var(--space-5);
+  align-items: baseline;
+  border-bottom: 1px solid var(--color-divider);
+  padding: var(--space-5) 0;
+}
+.steps-n {
+  font-family: var(--font-mono), monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--color-accent-700);
+}
+.steps-time { font-size: 13px; color: var(--color-neutral-600); white-space: nowrap; }
+@media (max-width: 640px) {
+  .steps-row { grid-template-columns: 32px minmax(0, 1fr); gap: var(--space-3); }
+  .steps-time { grid-column: 2; }
+}
+
+/* Changelog. The date is a column on a laptop and a line above on a phone. */
+.changelog { list-style: none; margin: var(--space-6) 0 0; padding: 0; border-top: 1px solid var(--color-divider); }
+.changelog-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: var(--space-5);
+  border-bottom: 1px solid var(--color-divider);
+  padding: var(--space-5) 0;
+  scroll-margin-top: 96px;
+}
+.changelog-date { font-family: var(--font-mono), monospace; font-size: 13px; color: var(--color-neutral-600); }
+.changelog-link { color: inherit; text-decoration: none; }
+.changelog-link:hover { color: var(--color-accent-700); }
+@media (max-width: 640px) {
+  .changelog-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+}
+
+/* The trigger and its panel share a wrapper so the panel sits next to its
+   button in the DOM. The wrapper is not positioned, so the panel still
+   resolves its absolute position against the sticky header. */
+.hdr-trigger-wrap { display: contents; }
+
+/* Mobile menu: every tappable thing reaches 44px.
+   The wordmark link was 22px tall because the logo is 22px; the close button
+   and the two footer buttons were a few pixels short of the floor. */
+.mnav-brand { display: inline-flex; align-items: center; min-height: 44px; }
+.mnav-close { min-width: 44px; min-height: 44px; }
+.mnav-foot .btn { min-height: 44px; }

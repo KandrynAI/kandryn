@@ -161,7 +161,7 @@ export default function HowItWorksPage() {
       <CtaBlock
         h2="Easier to watch than to read about."
         body="We will run a sample change end to end and answer questions as they come up. Nothing to prepare."
-        secondary={{ label: 'See the pilot guide', href: '/pilot-guide' }}
+        secondary={{ label: 'See the pilot guide', href: '/resources/pilot-guide' }}
       />
     </>
   );

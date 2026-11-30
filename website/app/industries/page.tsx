@@ -38,7 +38,7 @@ export default function IndustriesPage() {
       <CtaBlock
         h2="Bring a request whose meaning depends on a rule written somewhere else."
         body="Choose one improvement your team wants to make. We will walk through the context behind it, the proposed change, and the decisions your reviewers would make."
-        secondary={{ label: 'See the pilot guide', href: '/pilot-guide' }}
+        secondary={{ label: 'See the pilot guide', href: '/resources/pilot-guide' }}
       />
     </>
   );

@@ -10,7 +10,12 @@
 export interface NavLink {
   label: string;
   href: string;
-  /** Used only by the footer and the industries overview, never in the menu. */
+  /**
+   * The supporting line. Rendered under the label in the Platform, Use
+   * Cases and Resources panels, and used by the footer and the industry
+   * cards. The Industries panel is label-only by design, so its links carry
+   * a blurb that the menu deliberately does not show.
+   */
   blurb?: string;
 }
 
@@ -25,19 +30,45 @@ export interface NavMenu {
   groups: NavGroup[];
   /** The bottom-left link under the panel, where the menu has one. */
   foot?: NavLink;
-  /** 3 columns unless the content needs 4. */
-  columns?: 3 | 4;
+  /** How many columns the panel lays its groups out in. */
+  columns?: 2 | 3 | 4;
 }
 
 export const PLATFORM: NavMenu = {
   id: 'platform',
   label: 'Platform',
-  columns: 4,
+  columns: 2,
   groups: [
-    { links: [{ label: 'Business & Domain Context', href: '/platform/business-domain-context' }] },
-    { links: [{ label: 'How Kandryn Works', href: '/how-it-works' }] },
-    { links: [{ label: 'Review & Governance', href: '/platform/review-governance' }] },
-    { links: [{ label: 'Integrations', href: '/integrations' }] },
+    {
+      title: 'Understand Kandryn',
+      links: [
+        {
+          label: 'Business & Domain Context',
+          href: '/platform/business-domain-context',
+          blurb: 'How rules, requirements and code shape each change.',
+        },
+        {
+          label: 'How Kandryn Works',
+          href: '/how-it-works',
+          blurb: 'Follow one request from ticket to reviewed change.',
+        },
+      ],
+    },
+    {
+      title: 'Evaluate the Platform',
+      links: [
+        {
+          label: 'Review & Governance',
+          href: '/platform/review-governance',
+          blurb: 'What reviewers see and who decides what merges.',
+        },
+        {
+          label: 'Integrations',
+          href: '/integrations',
+          blurb: 'Trackers, repositories and documentation tools.',
+        },
+      ],
+    },
   ],
 };
 
@@ -80,13 +111,40 @@ export const INDUSTRIES: NavMenu = {
 export const USE_CASES: NavMenu = {
   id: 'use-cases',
   label: 'Use Cases',
-  columns: 4,
+  columns: 2,
   groups: [
-    { links: [{ label: 'Implement a Business Rule', href: '/use-cases/implement-a-business-rule' }] },
-    { links: [{ label: 'Change an Operational Report', href: '/use-cases/change-an-operational-report' }] },
-    { links: [{ label: 'Update a Workflow or Approval Queue', href: '/use-cases/update-a-workflow-or-approval-queue' }] },
-    { links: [{ label: 'Review a Change Against Requirements', href: '/use-cases/review-a-change-against-requirements' }] },
+    {
+      title: 'Build the Change',
+      links: [
+        {
+          label: 'Implement a Business Rule',
+          href: '/use-cases/implement-a-business-rule',
+          blurb: 'Turn a documented policy into tested behavior.',
+        },
+        {
+          label: 'Change an Operational Report',
+          href: '/use-cases/change-an-operational-report',
+          blurb: 'Define the measure before you change the query.',
+        },
+      ],
+    },
+    {
+      title: 'Route and Review Work',
+      links: [
+        {
+          label: 'Update a Workflow or Approval Queue',
+          href: '/use-cases/update-a-workflow',
+          blurb: 'Route each item by the rule that governs it.',
+        },
+        {
+          label: 'Review a Change Against Requirements',
+          href: '/use-cases/review-against-requirements',
+          blurb: 'Check the proposal against the source and the outcome.',
+        },
+      ],
+    },
   ],
+  foot: { label: 'Explore all use cases', href: '/use-cases' },
 };
 
 export const RESOURCES: NavMenu = {
@@ -97,22 +155,45 @@ export const RESOURCES: NavMenu = {
     {
       title: 'Learn',
       links: [
-        { label: 'Kandryn University', href: '/university' },
-        { label: 'Quickstart', href: '/resources#quickstart' },
+        {
+          label: 'Kandryn University',
+          href: '/university',
+          blurb: 'Three short lessons on a real business change.',
+        },
+        {
+          label: 'Quickstart',
+          href: '/resources/quickstart',
+          blurb: 'Connect your tools and run a first work item.',
+        },
       ],
     },
     {
       title: 'Evaluate',
       links: [
-        { label: 'Pilot Guide', href: '/pilot-guide' },
-        { label: 'FAQ', href: '/faq' },
+        {
+          label: 'Pilot Guide',
+          href: '/resources/pilot-guide',
+          blurb: 'Plan and score a pilot on one work item.',
+        },
+        {
+          label: 'Frequently Asked Questions',
+          href: '/faq',
+          blurb: 'Context, review, security and commercial questions.',
+        },
       ],
     },
     {
       title: 'Updates',
-      links: [{ label: 'Changelog', href: '/resources#changelog' }],
+      links: [
+        {
+          label: 'Changelog',
+          href: '/resources/changelog',
+          blurb: 'What has shipped, with dates.',
+        },
+      ],
     },
   ],
+  foot: { label: 'Explore resources', href: '/resources' },
 };
 
 export const MENUS: NavMenu[] = [PLATFORM, INDUSTRIES, USE_CASES, RESOURCES];
@@ -168,12 +249,12 @@ export const USE_CASE_LINKS: NavLink[] = [
   },
   {
     label: 'Update a Workflow or Approval Queue',
-    href: '/use-cases/update-a-workflow-or-approval-queue',
+    href: '/use-cases/update-a-workflow',
     blurb: 'Route work the way the written procedure says it moves.',
   },
   {
     label: 'Review a Change Against Requirements',
-    href: '/use-cases/review-a-change-against-requirements',
+    href: '/use-cases/review-against-requirements',
     blurb: 'Give business and engineering reviewers the same acceptance example.',
   },
 ];

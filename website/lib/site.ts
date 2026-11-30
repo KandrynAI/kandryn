@@ -294,25 +294,51 @@ export const FOOTER_COLS = [
     ],
   },
   {
-    title: 'EXPLORE',
+    title: 'INDUSTRIES',
     links: [
-      { label: 'Industries', href: '/industries' },
-      { label: 'Use cases', href: '/use-cases/implement-a-business-rule' },
-      { label: 'Kandryn University', href: '/university' },
-      { label: 'Pilot Guide', href: '/pilot-guide' },
+      { label: 'Health & Human Services (HHS)', href: '/industries/government/health-human-services' },
+      { label: 'Public Safety', href: '/industries/government/public-safety' },
+      { label: 'Retail', href: '/industries/retail' },
+      { label: 'Banking & Financial Services', href: '/industries/banking-financial-services' },
+      { label: 'Property & Casualty (P&C) Insurance', href: '/industries/property-casualty-insurance' },
+      { label: 'Health Insurance', href: '/industries/health-insurance' },
+      { label: 'All industries', href: '/industries' },
     ],
   },
   {
-    title: 'COMPANY',
+    title: 'USE CASES',
     links: [
-      { label: 'About Kandryn', href: '/company' },
-      { label: 'Quickstart', href: '/resources#quickstart' },
-      { label: 'Changelog', href: '/resources#changelog' },
+      { label: 'Implement a Business Rule', href: '/use-cases/implement-a-business-rule' },
+      { label: 'Change an Operational Report', href: '/use-cases/change-an-operational-report' },
+      { label: 'Update a Workflow or Approval Queue', href: '/use-cases/update-a-workflow' },
+      { label: 'Review a Change Against Requirements', href: '/use-cases/review-against-requirements' },
+      { label: 'All use cases', href: '/use-cases' },
+    ],
+  },
+  {
+    title: 'RESOURCES',
+    links: [
+      { label: 'Kandryn University', href: '/university' },
+      { label: 'Quickstart', href: '/resources/quickstart' },
+      { label: 'Pilot Guide', href: '/resources/pilot-guide' },
+      { label: 'Changelog', href: '/resources/changelog' },
       { label: 'FAQ', href: '/faq' },
     ],
   },
+  {
+    // Trust, Privacy, Terms and Contact also sit in the legal row below. They
+    // are the four a reader looks for in both places, and the brief asks for
+    // Company to carry them, so the row is the duplicate that goes.
+    title: 'COMPANY',
+    links: [
+      { label: 'About Kandryn', href: '/company' },
+      { label: 'Trust & Security', href: '/trust/' },
+      { label: 'Contact', href: '/contact' },
+      { label: 'Privacy', href: '/privacy/' },
+      { label: 'Terms', href: '/terms/' },
+    ],
+  },
 ];
-
 // Demo mock data — used only in DemoSection (client component, no API calls)
 export const DEMO_BOARD_ITEMS = [
   { key: 'PAY-201', type: 'EPIC', title: 'Refunds hardening', plmStatus: 'In Progress', col: 'progress', canRun: false },

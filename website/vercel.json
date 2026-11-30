@@ -3,7 +3,55 @@
   "framework": "nextjs",
   "buildCommand": "next build",
   "redirects": [
-    { "source": "/security", "destination": "/trust/#boundaries", "permanent": true },
-    { "source": "/security/", "destination": "/trust/#boundaries", "permanent": true }
+    {
+      "source": "/security",
+      "destination": "/trust/#boundaries",
+      "permanent": true
+    },
+    {
+      "source": "/security/",
+      "destination": "/trust/#boundaries",
+      "permanent": true
+    },
+    {
+      "source": "/pilot-guide",
+      "destination": "/resources/pilot-guide/",
+      "permanent": true
+    },
+    {
+      "source": "/pilot-guide/",
+      "destination": "/resources/pilot-guide/",
+      "permanent": true
+    },
+    {
+      "source": "/use-cases/update-a-workflow-or-approval-queue",
+      "destination": "/use-cases/update-a-workflow/",
+      "permanent": true
+    },
+    {
+      "source": "/use-cases/update-a-workflow-or-approval-queue/",
+      "destination": "/use-cases/update-a-workflow/",
+      "permanent": true
+    },
+    {
+      "source": "/use-cases/review-a-change-against-requirements",
+      "destination": "/use-cases/review-against-requirements/",
+      "permanent": true
+    },
+    {
+      "source": "/use-cases/review-a-change-against-requirements/",
+      "destination": "/use-cases/review-against-requirements/",
+      "permanent": true
+    },
+    {
+      "source": "/university/take-a-request-from-context-to-code",
+      "destination": "/university/from-context-to-code/",
+      "permanent": true
+    },
+    {
+      "source": "/university/take-a-request-from-context-to-code/",
+      "destination": "/university/from-context-to-code/",
+      "permanent": true
+    }
   ]
 }

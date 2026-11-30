@@ -50,7 +50,7 @@ export default function ContactPage() {
             <LinkRow
               links={[
                 { label: 'Explore your industry', href: '/industries' },
-                { label: 'Read the pilot guide', href: '/pilot-guide' },
+                { label: 'Read the pilot guide', href: '/resources/pilot-guide' },
               ]}
             />
           </div>

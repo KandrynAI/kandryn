@@ -93,7 +93,7 @@ export default async function IndustryPage({ params }: { params: Promise<Params>
           label: 'Request a walkthrough',
           href: `/contact?topic=${encodeURIComponent(industry.label)}`,
         }}
-        secondary={{ label: 'See the pilot guide', href: '/pilot-guide' }}
+        secondary={{ label: 'See the pilot guide', href: '/resources/pilot-guide' }}
       />
     </>
   );

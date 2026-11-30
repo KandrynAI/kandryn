@@ -56,7 +56,7 @@ export default function PilotPage() {
         </p>
         <LinkRow
           links={[
-            { label: 'How a pilot runs, step by step', href: '/pilot-guide' },
+            { label: 'How a pilot runs, step by step', href: '/resources/pilot-guide' },
             { label: 'Lesson 3: evaluate a governed pilot', href: '/university/evaluate-a-governed-pilot' },
             { label: 'Trust & Security', href: '/trust/' },
           ]}

@@ -41,7 +41,7 @@ export default function CtaBanner() {
       </h2>
       <div style={{ display: 'flex', gap: 14, marginTop: 40, flexWrap: 'wrap' }}>
         <Link
-          href="/contact"
+          href="/contact?intent=walkthrough"
           className="btn"
           style={{
             fontSize: 15,
@@ -55,7 +55,7 @@ export default function CtaBanner() {
           Request access
         </Link>
         <Link
-          href="/pilot-guide"
+          href="/resources/pilot-guide"
           className="btn"
           style={{
             fontSize: 15,

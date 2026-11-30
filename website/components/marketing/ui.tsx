@@ -69,8 +69,16 @@ export function Section({
 }
 
 /** The label every invented scenario on this site carries. */
+/**
+ * The label every worked example carries.
+ *
+ * "Fictional example" rather than "Illustrative example": illustrative says
+ * how the thing is being used, fictional says what it is. A reader skimming
+ * an industry page should not have to work out whether the policy quoted
+ * belongs to a real organization.
+ */
 export function IllustrativeTag() {
-  return <div className="illus-note">Illustrative example</div>;
+  return <div className="illus-note">Fictional example</div>;
 }
 
 /**
@@ -179,7 +187,7 @@ export function LinkRow({ links }: { links: { label: string; href: string }[] })
 export function CtaBlock({
   h2,
   body,
-  primary = { label: 'Request a walkthrough', href: '/contact' },
+  primary = { label: 'Request a walkthrough', href: '/contact?intent=walkthrough' },
   secondary,
 }: {
   h2: string;

@@ -3,7 +3,7 @@ import { PageHero, Section, CtaBlock, LinkRow } from '@/components/marketing/ui'
 import PilotScorecard from '@/components/marketing/PilotScorecard';
 
 export const metadata: Metadata = {
-  alternates: { canonical: '/pilot-guide/' },
+  alternates: { canonical: '/resources/pilot-guide/' },
   title: 'Pilot Guide',
   description:
     'Evaluate Kandryn on one work item your team understands: what to bring, what to prepare, how to review the result, and how to decide together.',
@@ -87,8 +87,8 @@ export default function PilotGuidePage() {
       <CtaBlock
         h2="Discuss a pilot."
         body="Bring a scoped request, its source rule, and an example of the expected result. We will discuss the project setup and how your team wants to evaluate the outcome."
-        primary={{ label: 'Discuss a pilot', href: '/pilot' }}
-        secondary={{ label: 'Request a walkthrough', href: '/contact' }}
+        primary={{ label: 'Discuss a pilot', href: '/contact?intent=pilot' }}
+        secondary={{ label: 'Request a walkthrough', href: '/contact?intent=walkthrough' }}
       />
     </>
   );

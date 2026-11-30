@@ -10,6 +10,10 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
+    // The fixture test runs on Node's own type stripping, which resolves
+    // real files and therefore needs the .ts extension on its imports.
+    // Safe here because noEmit is on: nothing is compiled from this config.
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "jsx": "preserve",
     "incremental": true,

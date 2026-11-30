@@ -91,7 +91,7 @@ export default async function UseCasePage({ params }: { params: Promise<Params> 
           label: 'Request a walkthrough',
           href: `/contact?topic=${encodeURIComponent(uc.label)}`,
         }}
-        secondary={{ label: 'See the pilot guide', href: '/pilot-guide' }}
+        secondary={{ label: 'See the pilot guide', href: '/resources/pilot-guide' }}
       />
     </>
   );

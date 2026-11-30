@@ -63,7 +63,7 @@ export default function MobileNav({ onClose }: { onClose: () => void }) {
   return (
     <div className="mnav" id="mobile-nav" ref={panelRef} role="dialog" aria-modal="true" aria-label="Menu">
       <div className="container mnav-top">
-        <Link href="/" aria-label="Kandryn home" onClick={onClose}>
+        <Link href="/" className="mnav-brand" aria-label="Kandryn home" onClick={onClose}>
           <Logo context="nav-light" height={22} />
         </Link>
         <button type="button" className="mnav-close" ref={closeRef} aria-label="Close menu" onClick={onClose}>
@@ -141,7 +141,7 @@ export default function MobileNav({ onClose }: { onClose: () => void }) {
 
       <div className="mnav-foot">
         <div className="container" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Link className="btn btn-primary" href="/contact" onClick={onClose} style={{ width: '100%' }}>
+          <Link className="btn btn-primary" href="/contact?intent=walkthrough" onClick={onClose} style={{ width: '100%' }}>
             Request a walkthrough
           </Link>
           <a className="btn btn-secondary" href={`${SITE.appUrl}/sign-in`} style={{ width: '100%' }}>

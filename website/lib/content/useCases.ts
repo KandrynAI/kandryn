@@ -74,7 +74,7 @@ export const USE_CASES: UseCase[] = [
       'Build an operational report around the measure your team actually uses, with a dated example that makes the expected result unambiguous.',
   },
   {
-    slug: 'update-a-workflow-or-approval-queue',
+    slug: 'update-a-workflow',
     label: 'Update a Workflow or Approval Queue',
     h1: 'Route work according to the procedure your team follows.',
     lead: 'The word "pending" rarely tells a team whose turn it is. The reason, the status transition, and the documented exception determine the next action.',
@@ -95,7 +95,7 @@ export const USE_CASES: UseCase[] = [
       'Route work the way your written procedure says it moves, including the handoff back to a reviewer after a correction.',
   },
   {
-    slug: 'review-a-change-against-requirements',
+    slug: 'review-against-requirements',
     label: 'Review a Change Against Requirements',
     h1: 'Give business and engineering reviewers the same acceptance example.',
     lead: 'A proposed change is easier to evaluate when both reviewers can see the request, the governing rule, and a specific expected result.',

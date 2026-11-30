@@ -38,7 +38,7 @@ export const LESSONS: Lesson[] = [
       'Lesson 1: how to scope a first business change so both a business reviewer and an engineer can reach a clear decision.',
   },
   {
-    slug: 'take-a-request-from-context-to-code',
+    slug: 'from-context-to-code',
     n: 2,
     title: 'Take a request from context to code.',
     audience: 'Engineers and architects',
@@ -65,7 +65,7 @@ export const LESSONS: Lesson[] = [
       'Choose a baseline, record the effort required to clarify the request, and inspect the proposed result. Track which checks were performed, what corrections the reviewers requested, and whether the change met the agreed criteria. Record the final decision and its owner.',
     exercise:
       'Create a pilot scorecard with a baseline, time to a reviewable proposal, clarification effort, reviewer corrections, checks performed, and acceptance decision.',
-    related: [{ label: 'Pilot Guide', href: '/pilot-guide' }],
+    related: [{ label: 'Pilot Guide', href: '/resources/pilot-guide' }],
     metaDescription:
       'Lesson 3: build a pilot scorecard so your team judges Kandryn against a baseline it agreed in advance.',
   },
