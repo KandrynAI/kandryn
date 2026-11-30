@@ -1479,3 +1479,8 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--color-accent);
   .step-parts { grid-template-columns: minmax(0, 1fr); }
   .step-parts dt { padding-bottom: 0; border-bottom: none; }
 }
+
+/* A horizontally scrolling block must never widen its own container. Without
+   this it only works where the parent already has a definite width, which is
+   not true inside a grid or flex item. */
+.scroll-x { max-width: 100%; min-width: 0; }

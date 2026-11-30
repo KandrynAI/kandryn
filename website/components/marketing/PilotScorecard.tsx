@@ -45,11 +45,21 @@ const TD: React.CSSProperties = {
 
 function Card({ title, note, rows, blank }: { title: string; note: string; rows: [string, string][]; blank?: boolean }) {
   return (
-    <div className="panel panel-pad">
+    <div className="panel panel-pad worksheet">
       <h3 className="h3">{title}</h3>
       <p className="body-2" style={{ marginTop: 8 }}>{note}</p>
       <div className="scroll-x" style={{ overflowX: 'auto', marginTop: 18 }}>
-        <table style={{ width: '100%', minWidth: 420, borderCollapse: 'collapse' }}>
+        <table style={{ width: '100%', minWidth: blank ? 520 : 420, borderCollapse: 'collapse' }}>
+          {blank && (
+            <thead>
+              <tr>
+                <th style={TH} scope="col">Measure</th>
+                <th style={TH} scope="col">What it records</th>
+                <th style={{ ...TH, width: '22%' }} scope="col">Your result</th>
+                <th style={{ ...TH, width: '18%' }} scope="col">Owner</th>
+              </tr>
+            </thead>
+          )}
           <tbody>
             {rows.map(([k, v]) => (
               <tr key={k}>
@@ -57,6 +67,12 @@ function Card({ title, note, rows, blank }: { title: string; note: string; rows:
                   {k}
                 </th>
                 <td style={{ ...TD, color: blank ? 'var(--color-neutral-600)' : 'var(--color-text)' }}>{v}</td>
+                {blank && (
+                  <>
+                    <td style={TD}><span className="worksheet-blank" aria-label="blank, to fill in" /></td>
+                    <td style={TD}><span className="worksheet-blank" aria-label="blank, to fill in" /></td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
@@ -66,20 +82,40 @@ function Card({ title, note, rows, blank }: { title: string; note: string; rows:
   );
 }
 
-export default function PilotScorecard() {
+/**
+ * The blank one, which is the exercise itself and belongs on the page rather
+ * than behind a disclosure. A worksheet a reader has to open a panel to find
+ * is not a worksheet they will use.
+ */
+export function BlankScorecard() {
   return (
-    <div className="cols-2" style={{ marginTop: 4 }}>
+    <div style={{ marginTop: 4 }}>
       <Card
         title="Your scorecard"
-        note="Copy these six rows. Agree the baseline before the pilot starts, not after."
+        note="Six rows, with somewhere to write. Print it, agree the baseline before the pilot starts, and name an owner for every measure."
         rows={ROWS}
         blank
       />
-      <Card
-        title="A worked row, invented for illustration"
-        note="These values are made up. They show the shape of a useful answer, not a result anyone measured."
-        rows={SAMPLE}
-      />
+    </div>
+  );
+}
+
+/** The invented column, which is the sample answer and stays collapsed. */
+export function SampleScorecard() {
+  return (
+    <Card
+      title="A worked column, invented for illustration"
+      note="These values are made up. They show the shape of a useful answer, not a result anyone measured. Nothing here is a claim about how fast Kandryn is."
+      rows={SAMPLE}
+    />
+  );
+}
+
+export default function PilotScorecard() {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--space-5)', marginTop: 4 }}>
+      <BlankScorecard />
+      <SampleScorecard />
     </div>
   );
 }

@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import Breadcrumbs from '@/components/marketing/Breadcrumbs';
 import { PageHero, Section, LinkRow } from '@/components/marketing/ui';
 import { LESSONS, lessonBySlug } from '@/lib/content/lessons';
-import PilotScorecard from '@/components/marketing/PilotScorecard';
+import { BlankScorecard, SampleScorecard } from '@/components/marketing/PilotScorecard';
 
 type Params = { slug: string };
 
@@ -34,10 +35,25 @@ export default async function LessonPage({ params }: { params: Promise<Params> }
   return (
     <>
       <PageHero eyebrow={`Kandryn University · Lesson ${lesson.n}`} h1={lesson.title}>
+        <Breadcrumbs
+          trail={[
+            { label: 'Resources', href: '/resources' },
+            { label: 'Kandryn University', href: '/university' },
+            { label: `Lesson ${lesson.n}` },
+          ]}
+        />
         <p className="body-2" style={{ marginTop: 18 }}>
-          For {lesson.audience.toLowerCase()}. About {lesson.minutes}.
+          For {lesson.audience.toLowerCase()}. About {lesson.minutes} to read.
         </p>
-        <p style={{ marginTop: 14 }}>
+        {/* The objective, before the lesson. A reader deciding whether this
+            one is theirs should not have to read the lesson to find out. */}
+        <div className="panel panel-pad" style={{ marginTop: 'var(--space-5)', maxWidth: '62ch' }}>
+          <div className="eyebrow">By the end you should be able to</div>
+          <p className="body-2" style={{ marginTop: 8, color: 'var(--color-text)', fontWeight: 600 }}>
+            {lesson.objective}
+          </p>
+        </div>
+        <p style={{ marginTop: 16 }}>
           <Link href="/university" className="arrowlink">All lessons &rarr;</Link>
         </p>
       </PageHero>
@@ -46,23 +62,29 @@ export default async function LessonPage({ params }: { params: Promise<Params> }
         <p className="lead-2">{lesson.lesson}</p>
       </Section>
 
-      <Section quiet h2="Your exercise">
+      <Section quiet h2={lesson.worked.heading}>
+        <p className="lead-2">{lesson.worked.body}</p>
+        <p className="result-line" style={{ maxWidth: '62ch' }}>{lesson.worked.result}</p>
+      </Section>
+
+      <Section h2="Your exercise">
         <p className="lead-2">{lesson.exercise}</p>
+
+        {/* Lesson 3's exercise IS the scorecard, so the blank one is on the
+            page. Only the invented answer is behind the disclosure, which is
+            what a sample answer should be. */}
+        {!lesson.sampleAnswer && <BlankScorecard />}
 
         <details className="disclose" style={{ marginTop: 26 }}>
           <summary>Show a sample answer</summary>
           <div>
-            {lesson.sampleAnswer ? (
-              <p className="body-2">{lesson.sampleAnswer}</p>
-            ) : (
-              <PilotScorecard />
-            )}
+            {lesson.sampleAnswer ? <p className="body-2">{lesson.sampleAnswer}</p> : <SampleScorecard />}
           </div>
         </details>
       </Section>
 
       {lesson.related && (
-        <Section h2="Go deeper">
+        <Section quiet h2="Go deeper">
           <LinkRow links={lesson.related} />
         </Section>
       )}

@@ -34,6 +34,16 @@ export default function QuickstartPage() {
               <div>
                 <h3 className="h3">{q.title}</h3>
                 <p className="body-2" style={{ marginTop: 6 }}>{q.body}</p>
+                {/* Success and the limitation are separate fields, not a
+                    longer paragraph. The limitation is the one a reader needs
+                    before they start, and it is the first thing a paragraph
+                    buries. */}
+                <dl className="step-parts" style={{ marginTop: 'var(--space-4)' }}>
+                  <dt>Looks like</dt>
+                  <dd>{q.success}</dd>
+                  <dt>Worth knowing</dt>
+                  <dd>{q.limit}</dd>
+                </dl>
               </div>
               <span className="steps-time">{q.time}</span>
             </li>

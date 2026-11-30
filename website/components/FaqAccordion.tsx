@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { FAQS } from '@/lib/site';
 
 /**
@@ -21,6 +22,15 @@ export default function FaqAccordion() {
         <details key={f.q} name="faq" className="faq-item">
           <summary className="faq-q">{f.q}</summary>
           <p className="faq-a">{f.a}</p>
+          {/* An answer that points somewhere carries the link. The JSON-LD
+              takes the prose only, which is what a rich result should show. */}
+          {'link' in f && f.link && (
+            <p className="faq-a" style={{ marginTop: 10 }}>
+              <Link href={f.link.href} className="arrowlink">
+                {f.link.label} &rarr;
+              </Link>
+            </p>
+          )}
         </details>
       ))}
     </div>
