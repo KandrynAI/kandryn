@@ -1,5 +1,5 @@
 // All marketing copy, mock data and static arrays live here. Components import
-// from this file and never inline strings. (Rebuild spec — site.ts.)
+// from this file and never inline strings. (Rebuild spec: site.ts.)
 
 export const SITE = {
   name: 'Kandryn',
@@ -15,7 +15,7 @@ export const SITE = {
 };
 
 // Four items. The logo is the route home, and FAQ, Contact, Trust, Privacy
-// and Terms live in the footer — keeping them in the top nav gave five
+// and Terms live in the footer. Keeping them in the top nav gave five
 // supporting pages the same visual weight as the product itself.
 export const NAV_ITEMS = [
   { label: 'Product', href: '/how-it-works' },
@@ -38,15 +38,15 @@ export const HOW_SECTIONS = [
   },
   {
     n: '02', phase: 'run', title: 'Two answers',
-    body: 'Raptia and Fovea run in parallel against the same case file. They reason differently by design — when one misreads the acceptance criteria, the other usually does not.',
+    body: 'Raptia and Fovea run in parallel against the same case file. They reason differently by design, so when one misreads the acceptance criteria, the other usually does not.',
     detailLabel: 'WHY PARALLEL',
-    details: ['One shared context, two independent reasoning paths', 'No sequential prompting, so no shared blind spot', 'Either answer is committable — Synthesia tells you which, and scores it out of 10', 'Both are kept on the run for later comparison'],
+    details: ['One shared context, two independent reasoning paths', 'No sequential prompting, so no shared blind spot', 'Either answer is committable: Synthesia tells you which, and scores it out of 10', 'Both are kept on the run for later comparison'],
   },
   {
     n: '03', phase: 'run', title: 'Synthesia ranks',
-    body: 'Synthesia scores each suggestion on five model-judged dimensions plus a mechanical coherence check, weights them into a single score out of 10, and flags the leader as Recommended with a plain-English explanation of its reasoning. Two behaviour signals — ambiguity handling and surgical precision — are scored alongside it and shown on the run, but carry no weight in the ranking.',
+    body: 'Synthesia scores each suggestion on five model-judged dimensions plus a mechanical coherence check, weights them into a single score out of 10, and flags the leader as Recommended with a plain-English explanation of its reasoning. Two behaviour signals, ambiguity handling and surgical precision, are scored alongside it and shown on the run, but carry no weight in the ranking.',
     detailLabel: 'SCORED ON',
-    details: ['Correctness — does it solve the stated problem? (30%)', 'Coherence (15%) - a mechanical cross-file check. It runs on multi-file C# changes today and scores neutral everywhere else, so on other stacks the weight neither helps nor penalises a suggestion.', 'Convention adherence — does it match existing patterns? (15%)', 'AC coverage — how many criteria does it address? (15%)', 'Readability — is it clear and maintainable? (15%)', 'Minimal diff — does it change only what is needed? (10%)'],
+    details: ['Correctness: does it solve the stated problem? (30%)', 'Coherence (15%) - a mechanical cross-file check. It runs on multi-file C# changes today and scores neutral everywhere else, so on other stacks the weight neither helps nor penalises a suggestion.', 'Convention adherence, does it match existing patterns? (15%)', 'AC coverage, how many criteria does it address? (15%)', 'Readability, is it clear and maintainable? (15%)', 'Minimal diff, does it change only what is needed? (10%)'],
   },
   {
     n: '04', phase: 'run', title: 'Commit',
@@ -56,7 +56,7 @@ export const HOW_SECTIONS = [
   },
   {
     n: '05', phase: 'scheduled', title: 'Schedule and sweep',
-    body: 'A run can be queued up to thirty days out. Every five minutes the dispatcher claims what is due, runs it, and emails you the outcome — including the failures, with the reason attached.',
+    body: 'A run can be queued up to thirty days out. Every five minutes the dispatcher claims what is due, runs it, and emails you the outcome, including the failures, with the reason attached.',
     detailLabel: 'THE LOOP',
     details: ['Up to twenty pending runs per user', 'Claimed two at a time, no double-dispatch', 'Runs stuck over twenty minutes are failed', 'Completion and failure both send email'],
   },
@@ -68,15 +68,15 @@ export const HOW_SECTIONS = [
   },
   {
     n: '07', phase: 'ondemand', title: 'Aegis secures',
-    body: 'Run Aegis on a committed run and it scans each changed file on its own for injection flaws, hardcoded secrets, authentication bypasses and other OWASP Top 10 (2021) categories. High and Critical findings fail the status check it posts to the pull request; that check blocks a merge once your branch rules require it. Medium and Low findings create sub-tasks in your tracker. Remediate Now creates the ticket, syncs it to the board, and starts a new run with the remediation brief pre-filled — closing the security loop without leaving Kandryn.',
+    body: 'Run Aegis on a committed run and it scans each changed file on its own for injection flaws, hardcoded secrets, authentication bypasses and other OWASP Top 10 (2021) categories. High and Critical findings fail the status check it posts to the pull request; that check blocks a merge once your branch rules require it. Medium and Low findings create sub-tasks in your tracker. Remediate Now creates the ticket, syncs it to the board, and starts a new run with the remediation brief pre-filled, closing the security loop without leaving Kandryn.',
     detailLabel: 'WHAT AEGIS CHECKS',
     details: ['Injection: SQL, NoSQL, command, LDAP, XPath', 'Hardcoded secrets, API keys, and credentials', 'Authentication and authorisation flaws', 'Cryptographic weaknesses and insecure data exposure', 'SSRF, XXE and deserialization issues', 'Missing input validation and rate limiting', 'Categorised against OWASP Top 10 (2021)', 'Each changed file is scanned independently; a file that cannot be scanned fails the gate rather than passing it'],
   },
   {
     n: '08', phase: 'ondemand', title: 'Narratia documents',
-    body: 'Narratia generates an operational runbook from the completed run: what changed and why, deployment steps specific to this change, rollback procedure, validation commands, and a summary of Veria and Aegis findings. Pushed to Confluence via REST API, Notion via the Notion API, or committed as docs/runbooks/ITEM-KEY.md to the same PR branch — zero extra credentials for the Markdown option.',
+    body: 'Narratia generates an operational runbook from the completed run: what changed and why, deployment steps specific to this change, rollback procedure, validation commands, and a summary of Veria and Aegis findings. Pushed to Confluence via REST API, Notion via the Notion API, or committed as docs/runbooks/ITEM-KEY.md to the same PR branch, which needs no extra credentials.',
     detailLabel: 'RUNBOOK SECTIONS',
-    details: ['Summary — the change in two or three sentences', 'What changed — the files and the reasoning', 'Deployment steps — specific to this change', 'Rollback procedure — referencing the branch and PR', 'Validation — how to verify it is working in production', 'Test cases — from the generated test suite', 'Security notes — Aegis gate status and findings', 'References — work item key, branch, commit hash, PR link'],
+    details: ['Summary, the change in two or three sentences', 'What changed, the files and the reasoning', 'Deployment steps, specific to this change', 'Rollback procedure, referencing the branch and PR', 'Validation, how to verify it is working in production', 'Test cases, from the generated test suite', 'Security notes, Aegis gate status and findings', 'References, work item key, branch, commit hash, PR link'],
   },
 ];
 
@@ -111,11 +111,11 @@ export const STAGE_PHASES = [
   },
 ];
 
-/** What Kandryn will not do — each one checkable in the product. */
+/** What Kandryn will not do. Each one is checkable in the product. */
 export const LIMITS = [
   { title: 'It does not merge', body: 'Kandryn opens the pull request and stops. Merging is your review, your rules and your CI.' },
   { title: 'It does not touch your default branch', body: 'Work lands on task/<id>, and nothing else is ever written. Re-committing a work item moves that branch to the new commit, so keep your own work elsewhere.' },
-  { title: 'It does not read your whole repository', body: 'A handful of files selected as relevant to the work item. The planner also sees the directory listing — names only, capped.' },
+  { title: 'It does not read your whole repository', body: 'A handful of files selected as relevant to the work item. The planner also sees the directory listing, names only and capped.' },
   { title: 'It does not run the post-commit agents by itself', body: 'Review, security and runbook generation are three buttons. A run that nobody follows up on has none of them.' },
   { title: 'It does not write to your tracker uninvited', body: 'New items and test cases go up only when you push them. The single automatic write-back is a status change when an item closes.' },
   { title: 'It does not hold a model contract on your behalf', body: 'Every call uses the API keys you or your workspace admin saved, so the usage, the terms and the retention settings are all on your own account.' },
@@ -125,7 +125,7 @@ export const LIMITS = [
  * What you actually connect.
  *
  * This list used to carry the six agents as peer cards beside Jira and GitHub.
- * An agent is not an integration — it is the product — and mixing them left
+ * An agent is not an integration, it is the product, and mixing them left
  * the page unable to answer the one question it exists for: what do I have to
  * plug in? Confluence and Notion were missing entirely despite having their
  * own credentials. The agents are described on /how-it-works.
@@ -157,7 +157,7 @@ export const CONNECTORS = [
     name: 'Azure Repos',
     body: 'The source-control half of Azure DevOps, and a separate connection from Azure Boards. Commits and pull requests against an existing file tree, for teams whose code lives beside their boards.',
     creds: 'AZURE_REPOS_ORG · AZURE_REPOS_TOKEN',
-    note: 'Edits to existing files are reliable; brand-new file adds can fail. To use the security gate here, the token also needs permission to post pull request statuses — Code alone is not enough.',
+    note: 'Edits to existing files are reliable; brand-new file adds can fail. To use the security gate here, the token also needs permission to post pull request statuses. Code alone is not enough.',
   },
   {
     kind: 'Documentation',
@@ -190,22 +190,22 @@ export const MODEL_KEYS = {
 };
 
 export const CAPABILITY_MATRIX = [
-  { cap: 'Read hierarchy', jira: 'Yes', ado: 'Yes', gh: '—', ar: '—' },
-  { cap: 'Create work items', jira: 'Yes', ado: 'Yes', gh: '—', ar: '—' },
-  { cap: 'Push test cases', jira: 'Yes', ado: 'Yes', gh: '—', ar: '—' },
-  { cap: 'Status write-back', jira: 'On close', ado: 'On close', gh: '—', ar: '—' },
-  { cap: 'Branch and commit', jira: '—', ado: '—', gh: 'Yes', ar: 'Existing files' },
-  { cap: 'Open pull request', jira: '—', ado: '—', gh: 'Yes', ar: 'Yes' },
-  { cap: 'Stack detection', jira: '—', ado: '—', gh: 'Yes', ar: 'Yes' },
-  { cap: 'Security gate (stop gate)', jira: '—', ado: '—', gh: 'Yes', ar: 'Yes' },
-  { cap: 'Runbook push', jira: '—', ado: '—', gh: 'Markdown to PR', ar: 'Markdown to PR' },
+  { cap: 'Read hierarchy', jira: 'Yes', ado: 'Yes', gh: 'Not applicable', ar: 'Not applicable' },
+  { cap: 'Create work items', jira: 'Yes', ado: 'Yes', gh: 'Not applicable', ar: 'Not applicable' },
+  { cap: 'Push test cases', jira: 'Yes', ado: 'Yes', gh: 'Not applicable', ar: 'Not applicable' },
+  { cap: 'Status write-back', jira: 'On close', ado: 'On close', gh: 'Not applicable', ar: 'Not applicable' },
+  { cap: 'Branch and commit', jira: 'Not applicable', ado: 'Not applicable', gh: 'Yes', ar: 'Existing files' },
+  { cap: 'Open pull request', jira: 'Not applicable', ado: 'Not applicable', gh: 'Yes', ar: 'Yes' },
+  { cap: 'Stack detection', jira: 'Not applicable', ado: 'Not applicable', gh: 'Yes', ar: 'Yes' },
+  { cap: 'Security gate (stop gate)', jira: 'Not applicable', ado: 'Not applicable', gh: 'Yes', ar: 'Yes' },
+  { cap: 'Runbook push', jira: 'Not applicable', ado: 'Not applicable', gh: 'Markdown to PR', ar: 'Markdown to PR' },
 ];
 
 export const CAPABILITY_FOOTNOTE =
   'Azure Boards is the tracker and Azure Repos is the repository. They are two ' +
   'connections with two credentials, and a team can use either without the other. ' +
   'Security gate: Aegis posts the kandryn/security check on both providers, ' +
-  'and it blocks a merge only once you require it — a GitHub ruleset or ' +
+  'and it blocks a merge only once you require it in a GitHub ruleset or ' +
   'branch protection rule, or an Azure DevOps branch policy. On Azure Repos ' +
   'the check attaches to the pull request, so a run with no pull request has ' +
   'nothing to post to. GitHub is the primary, auto-synced provider: on Azure ' +
@@ -276,10 +276,10 @@ export const CHANGELOG = [
   { date: '2026-10-20', title: 'Generated UI follows the project styling', body: 'Kandryn reads the design tokens, component library and conventions already in your repository, by static parsing only, and gives them to the generation agents when a change touches the interface.' },
   { date: '2026-10-19', title: 'Run order checks, with recorded overrides', body: 'Kandryn generates against your default branch, so a prerequisite that has not landed there is invisible to a run. It now checks run order before starting, shows what the item waits on, and records the reason and the person whenever someone overrides the warning.' },
   { date: '2026-10-19', title: 'Runs read the project, not just the ticket', body: 'A run now carries the parent story and epic above the work item, plus passages from architecture and requirements documents you upload per project. Each run records which context it used, as identifiers and counts.' },
-  { date: '2026-08-07', title: 'Aegis remediation loop — Remediate Now', body: 'Security findings can now be pushed to your tracker or fixed immediately with Remediate Now — one click creates the ticket, syncs the board, and starts a new run.' },
+  { date: '2026-08-07', title: 'Aegis remediation loop: Remediate Now', body: 'Security findings can now be pushed to your tracker or fixed immediately with Remediate Now: one click creates the ticket, syncs the board, and starts a new run.' },
   { date: '2026-08-05', title: 'Narratia runbook generation', body: 'After every committed run, Narratia generates an operational runbook and pushes it to Confluence, Notion, or the PR branch as Markdown.' },
   { date: '2026-08-03', title: 'Aegis security agent with stop gate', body: 'Aegis scans committed code for OWASP Top 10 (2021) vulnerabilities. High findings fail the kandryn/security status check, which blocks the merge wherever your branch rules require that check.' },
-  { date: '2026-08-01', title: 'Stack-aware generation for all major frameworks', body: 'Raptia and Fovea now detect your stack — React, Node, .NET, Java Spring Boot, Python, Go — and write idiomatic code for each without being told.' },
+  { date: '2026-08-01', title: 'Stack-aware generation for all major frameworks', body: 'Raptia and Fovea now detect your stack, React, Node, .NET, Java Spring Boot, Python, Go, and write idiomatic code for each without being told.' },
   { date: '2026-07-24', title: 'Test scripts stack on the open PR', body: 'The generated script now commits onto the branch head instead of the default branch.' },
   { date: '2026-07-11', title: 'Scheduled runs email on failure', body: 'Failures carry the reason and a link straight to the run.' },
   { date: '2026-06-29', title: 'Epic breakdown is editable before it saves', body: 'Proposals arrive as rows you can rewrite, retype or delete.' },
@@ -287,27 +287,27 @@ export const CHANGELOG = [
 ];
 
 export const SECURITY_PRINCIPLES = [
-  { title: 'Credentials are per user, and encrypted before storage', body: 'Every key is stored against your user record in an isolated config table. There is no shared pool, no fallback to an environment variable in production, and no key is ever written to a log line. Each value is encrypted with AES-256-GCM — a fresh random IV and an authentication tag per value — before it is written, under a key held as an environment variable rather than in the database. A copy of the database on its own does not yield a usable credential: the key is not in it.' },
+  { title: 'Credentials are per user, and encrypted before storage', body: 'Every key is stored against your user record in an isolated config table. There is no shared pool, no fallback to an environment variable in production, and no key is ever written to a log line. Each value is encrypted with AES-256-GCM, a fresh random IV and an authentication tag per value, before it is written, under a key held as an environment variable rather than in the database. A copy of the database on its own does not yield a usable credential: the key is not in it.' },
   { title: 'Every query is scoped', body: 'Projects, work items, runs and suggestions are all filtered by user on every read and write. There is no global collection a bug could expose.' },
   { title: 'Write access is narrow', body: 'Kandryn creates branches, commits and pull requests, all on task/<id>. It never merges and never writes to your default branch. The one thing it does overwrite is its own branch: re-committing a work item moves task/<id> to the new commit.' },
   { title: 'The tracker stays yours', body: 'Items and test cases are pushed only when you ask. The single automatic write-back is a status change when an item closes.' },
-  { title: 'Agents see a case file, not a repository', body: 'Only the files the change planner selects as relevant to the work item, plus the detected stack profile, are passed to the agent pipeline. The planner additionally sees the directory listing — file names only, capped — so it can target paths that exist.' },
+  { title: 'Agents see a case file, not a repository', body: 'Only the files the change planner selects as relevant to the work item, plus the detected stack profile, are passed to the agent pipeline. The planner additionally sees the directory listing, file names only, capped, so it can target paths that exist.' },
   { title: 'Failures are contained', body: 'A run that fails records the error and stops. Nothing half-written reaches your repository, and stuck runs are swept after twenty minutes. A blocked Aegis gate records every finding and stops without writing anything to main.' },
-  { title: 'The stop gate is yours to enforce', body: 'Run Aegis on a committed run and it posts a kandryn/security check — a commit status on GitHub, a pull request status on Azure Repos. Require that check in a branch rule and the platform blocks the merge until a High or Critical finding is resolved. Until you do, the check reports but does not block. Kandryn never merges anything itself.' },
+  { title: 'The stop gate is yours to enforce', body: 'Run Aegis on a committed run and it posts a kandryn/security check, a commit status on GitHub and a pull request status on Azure Repos. Require that check in a branch rule and the platform blocks the merge until a High or Critical finding is resolved. Until you do, the check reports but does not block. Kandryn never merges anything itself.' },
 ];
 
 export const FAQS = [
   { q: 'Does Kandryn merge code?', a: 'No. It creates a branch named task/<id>, commits the suggestion you chose, and opens a pull request. Merging stays with your review rules and your CI.' },
   { q: 'How are credentials handled?', a: 'Tracker credentials (Jira, Azure DevOps) and repository credentials (GitHub, Azure Repos) are stored against your user, tested when you save them, and never written to a log line. Each one is encrypted with AES-256-GCM before it is written, under a key held in the environment rather than in the database, so a copy of the database on its own does not yield a usable credential. Model credentials are yours too: the agents run on the keys you or your workspace admin saved, so the usage appears on your own provider account and no key is shared between users. The Trust page names each provider and what it receives.' },
-  { q: 'How much of my repository do the agents see?', a: 'A handful of files — the ones the change planner selects as relevant to the work item — plus the detected stack profile. The planner is also shown the directory listing, so it can target paths that exist, but that is file names only and is capped. No other file contents leave the repository, and nothing outside the repository you bound to the project is read at all.' },
+  { q: 'How much of my repository do the agents see?', a: 'A handful of files, the ones the change planner selects as relevant to the work item, plus the detected stack profile. The planner is also shown the directory listing, so it can target paths that exist, but that is file names only and is capped. No other file contents leave the repository, and nothing outside the repository you bound to the project is read at all.' },
   { q: 'How does Kandryn know about our business?', a: 'It reads the work item, the parent story and epic above it, and the documents you choose to upload. Retrieval happens per run: Kandryn pulls the passages that mention the same things as the item, and the rest of a document is not sent. Documents are background material, not rules. Where a document and the acceptance criteria disagree, the acceptance criteria govern. Kandryn does not infer rules nobody wrote down, and the ranking agent scores whether a suggestion flagged an ambiguity in the criteria or quietly picked one reading, which is shown on the run.' },
   { q: 'Can reviewers see what context a run used?', a: 'Yes. Every run records what went into its prompts: how many parent items, how many document passages, and whether the project styling was used, with the tracker keys and passage ids behind each. Identifiers and counts only, never the text itself. The run page shows it as one line, so a reviewer can tell what informed the change without opening anything else.' },
   { q: 'What happens if a scheduled run fails?', a: 'The run row records the error, the item is left untouched, and the owner gets an email. Runs stuck longer than twenty minutes are swept to failed by the dispatcher.' },
   { q: 'Can it write to my tracker?', a: 'Only where you ask it to: new items and test cases you explicitly push, and a status change when an item closes. Nothing else propagates upstream.' },
   { q: 'Which providers work best?', a: 'GitHub is the primary, auto-synced provider. Azure Repos handles branches, commits to existing files, pull requests, stack detection and the security gate; adding a brand-new file can fail there, and the gate needs a pull request to attach to, where GitHub can post against the commit alone.' },
-  { q: 'Six agents. Why so many?', a: 'Each agent has a distinct role. Raptia and Fovea generate competing suggestions in parallel — they reason differently by design, so when one misreads the ticket, the other usually does not. Synthesia scores both and recommends the stronger answer out of 10. Veria reviews the committed code against the acceptance criteria after commit. Aegis scans for security vulnerabilities and fails its status check on a High finding, which blocks the merge once your branch rules require that check. Narratia writes the operational runbook. Together they cover the full delivery loop from generation to documentation.' },
-  { q: 'What does Aegis scan for?', a: 'Aegis checks for OWASP Top 10 (2021) vulnerabilities: injection flaws (SQL, NoSQL, command), authentication and authorisation flaws, cryptographic weaknesses, hardcoded secrets, insecure data exposure, missing input validation, and SSRF, XXE and deserialization issues. It reads one changed file at a time with no cross-file or dependency-manifest context, so categories that depend on how files relate — broken access control, vulnerable components — are largely out of its reach. Each finding has a severity (Critical, High, Medium, Low, Info), an OWASP category, a line reference, and a remediation step. High and Critical findings fail the status check Aegis posts to the pull request — a block once your branch rules require it. Medium and Low findings create tracker tickets.' },
-  { q: 'Can Kandryn fix its own security findings?', a: 'Yes — that is what Remediate Now is for. Click it on any Aegis finding and Kandryn creates the tracker ticket, syncs it to the board, and immediately starts a new run with the security finding and its remediation as the brief for Raptia and Fovea. The loop closes in the same session without switching tools.' },
+  { q: 'Six agents. Why so many?', a: 'Each agent has a distinct role. Raptia and Fovea generate competing suggestions in parallel. They reason differently by design, so when one misreads the ticket, the other usually does not. Synthesia scores both and recommends the stronger answer out of 10. Veria reviews the committed code against the acceptance criteria after commit. Aegis scans for security vulnerabilities and fails its status check on a High finding, which blocks the merge once your branch rules require that check. Narratia writes the operational runbook. Together they cover the full delivery loop from generation to documentation.' },
+  { q: 'What does Aegis scan for?', a: 'Aegis checks for OWASP Top 10 (2021) vulnerabilities: injection flaws (SQL, NoSQL, command), authentication and authorisation flaws, cryptographic weaknesses, hardcoded secrets, insecure data exposure, missing input validation, and SSRF, XXE and deserialization issues. It reads one changed file at a time with no cross-file or dependency-manifest context, so categories that depend on how files relate, broken access control, vulnerable components, are largely out of its reach. Each finding has a severity (Critical, High, Medium, Low, Info), an OWASP category, a line reference, and a remediation step. High and Critical findings fail the status check Aegis posts to the pull request, which blocks a merge once your branch rules require it. Medium and Low findings create tracker tickets.' },
+  { q: 'Can Kandryn fix its own security findings?', a: 'Yes, that is what Remediate Now is for. Click it on any Aegis finding and Kandryn creates the tracker ticket, syncs it to the board, and immediately starts a new run with the security finding and its remediation as the brief for Raptia and Fovea. The loop closes in the same session without switching tools.' },
   { q: 'What does Narratia put in the runbook?', a: 'Eight sections: a summary, what changed and why, deployment steps specific to this change, a rollback procedure referencing the branch and PR, validation commands to confirm it is working in production, the generated test cases, security findings from Aegis, and a references section with the work item key, branch, commit hash, and PR link. Pushed to Confluence, Notion, or committed as Markdown to the same PR branch.' },
   { q: 'What does Kandryn mean by business and domain context?', a: 'The material that says what a request actually means, rather than how it is coded. For a run that is the work item and its acceptance criteria, the parent story and epic above it, passages retrieved from documents your team uploaded to the project, the repository files the change planner selects as relevant, and the stack and styling already detected in that repository. Kandryn assembles those per run and records which of them it used. It does not infer rules nobody wrote down, and it does not go looking outside the project you connected.' },
   { q: 'Where does Kandryn get our rules?', a: 'From the material your team already has, and from nowhere else. The tracker supplies the work item, its acceptance criteria and the story and epic above it. You upload the documents that define your rules to the project, and a run retrieves the passages that mention the same things as the item. The repository supplies the code, the conventions and the tests. Kandryn ships no library of industry rules, does not infer a rule nobody wrote down, and reads nothing outside the project you connected. The examples on the industry pages are fictional illustrations of the kind of rule a customer supplies, not rules the product knows.', link: { label: 'How business and domain context is built', href: '/platform/business-domain-context' } },
@@ -388,7 +388,7 @@ export const FOOTER_COLS = [
     ],
   },
 ];
-// Demo mock data — used only in DemoSection (client component, no API calls)
+// Demo mock data, used only in DemoSection (client component, no API calls)
 export const DEMO_BOARD_ITEMS = [
   { key: 'PAY-201', type: 'EPIC', title: 'Refunds hardening', plmStatus: 'In Progress', col: 'progress', canRun: false },
   { key: 'PAY-214', type: 'STORY', title: 'Idempotency keys on the refund endpoint', plmStatus: 'To Do', col: 'open', canRun: true },
