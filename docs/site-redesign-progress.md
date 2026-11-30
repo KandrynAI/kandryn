@@ -131,5 +131,10 @@ and every open item with its file and line.
 Nothing on the site is waiting on a build step. What remains is either an
 owner or counsel decision (A9 items 1 to 8, with item 1 blocking the Company
 page), the never-supplied Industries dropdown reference image, the hero card
-and interactive sample telling two different stories, or writing the three
-pilot guides before their cards go back on `/resources`.
+and interactive sample telling two different stories, or the alt text on the
+social image, which still carries a tagline from before the repositioning.
+
+The three pilot guides were written at `5916d50` and their cards are back on
+`/resources`, which closes the one item on this list that was writing rather
+than a decision. Two ledger rows and one row extension went in first, as the
+copy rule requires.

@@ -28,8 +28,10 @@ e89f393 Phase 2: the industries overview and six industry pages
 db2ae1a docs: Phase 0 claim ledger re-keyed to rows a to r, plus the progress log
 ```
 
-**28 routes**, all in `app/sitemap.ts`: 15 written literally, 13 generated from
-`INDUSTRIES` (6), `USE_CASES` (4) and `LESSONS` (3).
+**34 routes**, all in `app/sitemap.ts`: 18 written literally, 16 generated
+from `INDUSTRIES` (6), `USE_CASES` (4), `LESSONS` (3) and `GUIDES` (3). It was
+28 until `5916d50`: three guides were added, and three pages that already
+existed were found missing from the sitemap. See section 5b.
 
 ```
 /                                     /platform/business-domain-context
@@ -188,7 +190,7 @@ the pattern as it stands.
 
 ## 4. Verification at the final commit
 
-Across all 28 routes: unique title, description and canonical; complete `og`
+Across the 28 routes the redesign shipped: unique title, description and canonical; complete `og`
 and `twitter` tags; exactly one H1; valid JSON-LD; no em dash in any
 metadata; no horizontal overflow at 1440, 1024, 390 and 320; every text node
 meets AA. 43 crawled URLs with no dead link and no missing anchor. All twelve
@@ -251,21 +253,59 @@ with itself. Resolve item 1 and the Company page can be completed in one pass.
   still the payments scenario, deliberately unchanged. Reworking the sample
   to match the hero is a self-contained piece of work.
 
-### Writing that would earn cards back
+### Writing that earned the cards back: done
 
 `/resources` lost twelve resource cards and a monthly newsletter in an earlier
-pass because none of the thirteen pieces existed: the cards rendered "Read →"
-as plain text with no link behind them, each with a reading time. Three guides
-a pilot actually needs are the obvious candidates: writing acceptance criteria
-an agent can implement, scoping a first work item, and configuring the
-security gate as a required check. **Write the guide, then add the card.**
-Cards first and writing later is exactly how the fabricated version happened.
+pass because none of the thirteen pieces existed: the cards rendered "Read" as
+plain text with no link behind them, each with a reading time.
+
+Three guides were written and three cards went back, at `5916d50`:
+`/resources/acceptance-criteria/`, `/resources/scope-a-work-item/` and
+`/resources/require-the-security-check/`. Each card is a real `<Link>`, and
+each card's count is read from the guide's own array, so a card cannot come to
+disagree with the page it points at. The spines live in
+`website/lib/content/guides.ts`; the prose lives in the three page files,
+because the three guides have genuinely different shapes and a shared template
+would have flattened them.
+
+**The rule that produced them still holds for any fourth guide: write the
+guide, then add the card.** Two ledger rows (`y`, how two proposals are
+ranked; `z`, generated test cases) and one extension to row `l` were added
+*before* a word of copy, each verified against the api-server rather than
+against CLAUDE.md. Row `y`'s weights are deliberately unpublishable: a prompt
+instruction to a model is not a measurement, and a published weight reads as a
+specification.
+
+If a fourth and fifth are ever wanted, the gaps a pilot still hits are reading
+a run's recorded context, and what to do when a proposal is wrong in a way the
+acceptance criteria did not anticipate.
 
 ---
 
+## 5b. Two defects found after the redesign was called complete
+
+Both were reported clean by the Phase 6 verification. Both were clean by the
+check that was run rather than by the facts, which is the part worth keeping.
+
+- **Three pages were absent from the sitemap.** `/use-cases/`,
+  `/resources/quickstart/` and `/resources/changelog/` were real, linked, and
+  declared canonicals. The audit compared the sitemap against itself, so it
+  could not see them. The check that does find it is now written into
+  `app/sitemap.ts`: compare against the page files,
+  `grep -rln canonical app --include=page.tsx`, not against the sitemap.
+- **`app/opengraph-image.alt.txt` held an em dash**, emitting `og:image:alt`
+  and `twitter:image:alt` with one on the 22 pages that inherit the parent
+  `openGraph`. The em-dash pass never scanned it because it is a `.txt`, and
+  `check:copy`'s ceilings cover two `.ts`/`.tsx` files. Fixed mechanically, to
+  a colon. **Still open, as a copy decision:** that alt text reads "the
+  backlog writes the code back to you", which predates the repositioning and
+  is not what `SITE.tagline` says. Rewriting it is a judgment call, not a
+  mechanical fix, so it was left.
+
 ## 6. Scope held throughout
 
-Nothing outside `website/` was changed except `docs/marketing-claims.md`,
+Nothing outside `website/` was changed except `docs/marketing-claims.md`
+(26 rows now, after `y`, `z` and the `l` extension),
 `docs/site-redesign-progress.md`, this file, and a Phase 6 block plus three
 factual corrections in `CLAUDE.md` §11. The app, `app.kandryn.com`, auth,
 agents, prompts, permissions, billing, the database, the product APIs, the

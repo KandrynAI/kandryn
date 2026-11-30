@@ -339,8 +339,12 @@ against a founder brief. What a later session needs to know:
   `review-against-requirements` · `/university` plus
   `choose-your-first-business-change`, `from-context-to-code`,
   `evaluate-a-governed-pilot` · `/resources` plus `quickstart`, `pilot-guide`,
-  `changelog` · `/faq` · `/company` · `/contact` · `/trust` · `/privacy` ·
-  `/terms`. 28 routes in the sitemap. Twelve permanent redirects live in
+  `changelog` and three guides (`acceptance-criteria`, `scope-a-work-item`,
+  `require-the-security-check`) · `/faq` · `/company` · `/contact` · `/trust` ·
+  `/privacy` · `/terms`. 34 routes in the sitemap. Check the sitemap against
+  the page files, never against itself: three real pages sat outside it for
+  weeks because the audit compared it with itself
+  (`grep -rln canonical app --include=page.tsx`). Twelve permanent redirects live in
   `website/vercel.json`, because `redirects()` is unsupported under
   `output: 'export'`. `/pilot` and `/pilot-guide` moved; `/resources` keeps its
   `#quickstart` and `#changelog` anchors and links forward.
@@ -355,8 +359,13 @@ against a founder brief. What a later session needs to know:
   `node --experimental-strip-types scripts/examples.test.ts`. There is no test
   runner in `website/` and adding one for six assertions was not worth a
   dependency. A page must never restate a figure the fixture does not produce.
-- **`docs/marketing-claims.md` is the claim ledger**, keyed a to r plus s to x,
-  each row verified against code rather than against this file. Three rows the
+- **`docs/marketing-claims.md` is the claim ledger**, keyed a to r plus s to z,
+  each row verified against code rather than against this file. A row goes in
+  **before** copy about that feature is written: rows `y` (how two proposals
+  are ranked) and `z` (generated test cases), and the extension to row `l`
+  (what fails the security gate and whether it can be waived), were all added
+  that way. Row `y`'s weights are deliberately unpublishable, because a prompt
+  instruction to a model is not a measurement. Three rows the
   brief itself got wrong, and the wording the ledger forces: the repository
   index refreshes **after a Kandryn commit** and is drained on a five-minute
   dispatcher tick, not "as commits land"; there is **no configuration switch**
