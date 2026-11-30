@@ -150,7 +150,7 @@ export const USE_CASES: NavMenu = {
 export const RESOURCES: NavMenu = {
   id: 'resources',
   label: 'Resources',
-  columns: 3,
+  columns: 4,
   groups: [
     {
       title: 'Learn',
@@ -164,6 +164,26 @@ export const RESOURCES: NavMenu = {
           label: 'Quickstart',
           href: '/resources/quickstart',
           blurb: 'Connect your tools and run a first work item.',
+        },
+      ],
+    },
+    {
+      title: 'Guides',
+      links: [
+        {
+          label: 'Writing acceptance criteria',
+          href: '/resources/acceptance-criteria',
+          blurb: 'Six tests for a draft work item.',
+        },
+        {
+          label: 'Scoping a first work item',
+          href: '/resources/scope-a-work-item',
+          blurb: 'Pick one that will tell you something.',
+        },
+        {
+          label: 'Requiring the security check',
+          href: '/resources/require-the-security-check',
+          blurb: 'Turn the status check into a merge gate.',
         },
       ],
     },

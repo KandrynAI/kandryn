@@ -1511,3 +1511,22 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--color-accent);
 
 /* The control-status table: the status column is narrow and never wraps. */
 .trust-table td:first-child { white-space: nowrap; }
+
+/* ---- Guides: a line that fails a test, beside the same line rewritten ----
+   Two labelled rows rather than two columns: at 320px a two-column compare
+   collapses to the same stack anyway, and the stack keeps the failing line
+   directly above its replacement, which is the comparison a reader is
+   actually making. The label carries the verdict in words; amber marks the
+   caution and the accent marks the rewrite, and neither is red. */
+.compare { margin: var(--space-5) 0 0; display: grid; gap: var(--space-3); max-width: 72ch; }
+.compare > div { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: var(--space-4); }
+.compare dt {
+  font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  padding-top: 2px;
+}
+.compare dd { margin: 0; font-size: 15.5px; line-height: 1.55; color: var(--color-text); }
+.compare .is-weak dt { color: var(--color-amber); }
+.compare .is-strong dt { color: var(--color-accent); }
+@media (max-width: 640px) {
+  .compare > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

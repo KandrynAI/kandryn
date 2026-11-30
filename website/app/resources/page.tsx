@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PageHero, Section } from '@/components/marketing/ui';
+import { GUIDES } from '@/lib/content/guides';
 
 export const metadata: Metadata = {
   alternates: { canonical: '/resources/' },
@@ -17,6 +18,16 @@ export const metadata: Metadata = {
  * They are their own routes now. The two ids stay on this page and link
  * forward, so an inbound /resources#quickstart still lands somewhere that
  * takes the reader where they meant to go.
+ *
+ * The guide cards below are a separate section rather than three more entries
+ * in PATHS, because PATHS answers "where do I start" and a guide answers one
+ * specific question. Eight cards in one list answers neither.
+ *
+ * Every card is a real link. An earlier version of this page carried twelve
+ * cards whose "Read" cue was plain text with nothing behind it, each with an
+ * invented reading time, for writing that did not exist. The counts here are
+ * read from the guides' own arrays, so a card cannot come to disagree with the
+ * page it points at.
  */
 const PATHS = [
   {
@@ -65,7 +76,7 @@ export default function ResourcesPage() {
         lead="Start with a guided lesson, look up setup requirements, or prepare a pilot for your team."
       />
 
-      <Section>
+      <Section h2="Where to start">
         <ul className="cols-2" style={{ marginTop: 'var(--space-2)' }}>
           {PATHS.map((p) => (
             <li key={p.id} id={p.id} style={{ scrollMarginTop: 96 }}>
@@ -75,6 +86,27 @@ export default function ResourcesPage() {
                 <span className="body-2" style={{ display: 'block', marginTop: 8 }}>{p.body}</span>
                 <span className="card-link-cue" style={{ display: 'block', marginTop: 14 }}>
                   Open &rarr;
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Section
+        quiet
+        h2="Guides"
+        lead="One question each, answered as far as the product goes. Written for the person who will run the work item, not for the person deciding whether to buy."
+      >
+        <ul className="cols-3" style={{ marginTop: 'var(--space-5)' }}>
+          {GUIDES.map((g) => (
+            <li key={g.slug}>
+              <Link href={`/resources/${g.slug}`} className="card-link">
+                <span className="eyebrow" style={{ display: 'block' }}>{g.kicker}</span>
+                <span className="h3" style={{ display: 'block', marginTop: 10 }}>{g.label}</span>
+                <span className="body-2" style={{ display: 'block', marginTop: 8 }}>{g.card}</span>
+                <span className="card-link-cue" style={{ display: 'block', marginTop: 14 }}>
+                  {g.count} {g.countLabel} &middot; Read &rarr;
                 </span>
               </Link>
             </li>
