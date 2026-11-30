@@ -1,5 +1,5 @@
 import { ReviewClock } from '@/components/marketing/visuals';
-import { IllustrativeTag } from '@/components/marketing/ui';
+import { FictionalTag } from '@/components/marketing/ui';
 import { CLAIMS_CLOCK, CLAIMS_RULE, countedDays, elapsedDays } from '@/lib/examples/claimsClock';
 
 /**
@@ -13,7 +13,7 @@ import { CLAIMS_CLOCK, CLAIMS_RULE, countedDays, elapsedDays } from '@/lib/examp
 export default function ClaimsExample() {
   return (
     <div className="panel panel-pad" style={{ marginTop: 32 }}>
-      <IllustrativeTag />
+      <FictionalTag />
 
       <dl className="kv" style={{ marginTop: 18 }}>
         <dt>Request</dt>

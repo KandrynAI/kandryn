@@ -97,7 +97,7 @@ export const CONTEXT = {
   points: [
     {
       title: 'Identify the context',
-      body: 'Kandryn follows a work item up to its parent story and initiative, and finds the repository files, document passages and existing behaviour that bear on it. The team starts from a change whose meaning was spread across several places.',
+      body: 'Kandryn follows a work item up to its parent story and initiative, and finds the repository files, document passages and existing behavior that bear on it. The team starts from a change whose meaning was spread across several places.',
     },
     {
       title: 'Build the context for the change',

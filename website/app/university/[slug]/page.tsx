@@ -71,7 +71,7 @@ export default async function LessonPage({ params }: { params: Promise<Params> }
         <p className="lead-2">{lesson.exercise}</p>
 
         {/* Lesson 3's exercise IS the scorecard, so the blank one is on the
-            page. Only the invented answer is behind the disclosure, which is
+            page. Only the fictional answer is behind the disclosure, which is
             what a sample answer should be. */}
         {!lesson.sampleAnswer && <BlankScorecard />}
 

@@ -16,7 +16,7 @@ import { AUTHOR_CORRECTION, PUBLIC_SAFETY_REPORTS, queueFor, SUPERVISORY_REVIEW 
  * by industry.
  *
  * Every number rendered on these pages comes from `lib/examples/`, so a page
- * and the homepage cannot drift apart. Every scenario is invented. No carrier,
+ * and the homepage cannot drift apart. Every scenario is fictional. No carrier,
  * agency, retailer, bank or plan named here exists, and none of these rules is
  * an industry standard, a regulation, or advice. They are examples of the KIND
  * of rule that decides what software should do, and Kandryn ships none of
@@ -132,21 +132,21 @@ export const INDUSTRIES: Industry[] = [
       'Referral to first service, the whole journey as a participant experiences it.',
       'Authorization to first service, the part the service team schedules and controls.',
     ],
-    rule: 'The fictional program measures the wait from service authorization to first service.',
+    rule: 'The program measures the wait from service authorization to first service.',
     humanDecision:
       'The rule settles which events bound the interval. It does not settle what to do with a participant who was authorized and is still waiting, and it does not settle which episode counts when a case is authorized more than once. Those stay with the program owner, and the useful thing a proposal can do is surface them rather than quietly choose.',
 
     help: [
       { label: 'The work item it starts from', body: 'The request for a service-wait measure, with its acceptance criteria and the population it names.' },
       { label: 'The background it follows', body: 'The parent initiative above the ticket, and the passages of the program reporting guide that mention the measure.' },
-      { label: 'The repository it reads', body: 'The files the change planner selects as relevant: the existing report, the case event model, and the tests around them. Field names shown on this page are illustrative.' },
+      { label: 'The repository it reads', body: 'The files the change planner selects as relevant: the existing report, the case event model, and the tests around them.' },
       { label: 'What it proposes', body: 'A calculation over the milestone events, and acceptance examples written in dates rather than in code, so the program owner can check them.' },
       { label: 'What reviewers get back', body: 'The proposed change on its own branch, and the run record of which material informed it, as identifiers and counts.' },
     ],
 
     exampleHeading: 'When does the wait for service begin?',
     example:
-      'A referral arrives May 1. Eligibility is confirmed May 4. Service is authorized May 6. The first service occurs May 10. Under the fictional program rule the measure begins at authorization.',
+      'A referral arrives May 1. Eligibility is confirmed May 4. Service is authorized May 6. The first service occurs May 10. Under the program rule the measure begins at authorization.',
     rows: [
       ['Request', 'Show how long participants wait for their first service.'],
       ['Source', 'Program reporting guide (fictional), service measures section'],
@@ -228,21 +228,21 @@ export const INDUSTRIES: Industry[] = [
       'Filter on the incident, so any incident with activity awaiting review appears.',
       'Filter on the report, so only the individual reports in supervisory review appear.',
     ],
-    rule: 'Under the fictional agency procedure a submitted report enters the supervisor queue, and a report returned for correction stays with its author until resubmitted.',
+    rule: 'Under the agency procedure a submitted report enters the supervisor queue, and a report returned for correction stays with its author until resubmitted.',
     humanDecision:
       'The procedure settles ownership per report. It does not settle what happens when a report is reassigned while a correction is outstanding, which is a question about who the agency considers responsible rather than a question about software.',
 
     help: [
       { label: 'The work item it starts from', body: 'The request for a supervisory queue, with the acceptance criteria describing what should and should not appear.' },
       { label: 'The background it follows', body: 'The parent initiative, and the passages of the records procedure that describe submission, return and resubmission.' },
-      { label: 'The repository it reads', body: 'The selected files behind the current queue and the report state model. Status names on this page are illustrative.' },
+      { label: 'The repository it reads', body: 'The selected files behind the current queue and the report state model.' },
       { label: 'What it proposes', body: 'A filter that reads report-level state, and transition tests that cover the return and the resubmission rather than only the happy path.' },
       { label: 'What reviewers get back', body: 'The proposed change on its own branch, with the record of which procedure passages and files informed it.' },
     ],
 
     exampleHeading: 'Which reports are ready for supervisory review?',
     example:
-      'Two reports belong to the same fictional incident. One has been submitted. The other was returned for correction and has not been resubmitted. The supervisor asks for a list of reports awaiting approval.',
+      'Two reports belong to the same incident. One has been submitted. The other was returned for correction and has not been resubmitted. The supervisor asks for a list of reports awaiting approval.',
     rows: [
       ['Request', 'Show reports awaiting supervisory approval.'],
       ['Source', 'Records procedure (fictional), report review section'],
@@ -292,7 +292,7 @@ export const INDUSTRIES: Industry[] = [
     },
 
     pilot: {
-      request: 'One queue, with a procedure the records supervisor can point at and a small set of fictional reports.',
+      request: 'One queue, with a procedure the records supervisor can point at and a small set of test reports.',
       people: 'A records supervisor who owns the procedure, and an application engineer who knows the state model.',
       measures: [
         'Incorrect inclusions and exclusions against an agreed set of test reports.',
@@ -337,20 +337,20 @@ export const INDUSTRIES: Industry[] = [
       "Refund the item's current price, which is simple and wrong whenever a price has moved.",
       'Refund the amount paid on the original transaction, after the discount allocated to that item.',
     ],
-    rule: 'The fictional returns policy refunds the original item amount after its allocated promotion discount.',
+    rule: 'The returns policy refunds the original item amount after its allocated promotion discount.',
     humanDecision:
       'The policy settles which amount. It does not settle how fractional cents are handled when a multi-quantity line is partially returned, and that rounding decision belongs to the retailer, because it is a question about money rather than about arithmetic.',
 
     help: [
       { label: 'The work item it starts from', body: 'The request to support partial bundle returns, with the acceptance criteria naming the channels.' },
       { label: 'The background it follows', body: 'The parent initiative, and the passages of the returns policy and promotion terms that bear on allocation.' },
-      { label: 'The repository it reads', body: 'The selected files behind the refund path and the transaction model. Field names on this page are illustrative.' },
+      { label: 'The repository it reads', body: 'The selected files behind the refund path and the transaction model.' },
       { label: 'What it proposes', body: 'A calculation that reads the recorded allocation rather than recomputing a discount, and an acceptance example stated in money.' },
       { label: 'What reviewers get back', body: 'The proposed change on its own branch, and the record of which policy passages and files informed it.' },
     ],
 
     exampleHeading: 'How much should the customer receive for one returned bundle item?',
-    example: `A retailer sells an item with a ${money(RETAIL_LINE.originalPrice)} original price as part of a promotional bundle. The transaction allocates ${money(RETAIL_LINE.allocatedDiscount)} of the bundle discount to that item. The fictional returns policy refunds the amount originally paid for the returned item.`,
+    example: `A retailer sells an item with a ${money(RETAIL_LINE.originalPrice)} original price as part of a promotional bundle. The transaction allocates ${money(RETAIL_LINE.allocatedDiscount)} of the bundle discount to that item. The returns policy refunds the amount originally paid for the returned item.`,
     rows: [
       ['Request', 'Support partial returns for promotional bundles.'],
       ['Source', 'Returns policy (fictional), promotional returns section'],
@@ -441,14 +441,14 @@ export const INDUSTRIES: Industry[] = [
       'Route on the pending status, which gathers every application that is not progressing.',
       'Route on the reason for the pending status, which separates an exception from a missing document.',
     ],
-    rule: 'Under the fictional bank policy a qualifying documented exception goes to second approval, and an application awaiting income documentation goes to document follow-up.',
+    rule: 'Under the bank policy a qualifying documented exception goes to second approval, and an application awaiting income documentation goes to document follow-up.',
     humanDecision:
       'The policy settles the two clean cases. It does not settle an application that has both a documented exception and a missing document, and the precedence between them is an operations decision. Asking before encoding it is cheaper than discovering the answer from a complaint.',
 
     help: [
       { label: 'The work item it starts from', body: 'The request for a second-approval queue, with acceptance criteria naming what qualifies.' },
       { label: 'The background it follows', body: 'The parent initiative, and the passages of the exception procedure that define the qualifying categories.' },
-      { label: 'The repository it reads', body: 'The selected files behind the current routing and the workflow state model. Category names on this page are illustrative.' },
+      { label: 'The repository it reads', body: 'The selected files behind the current routing and the workflow state model.' },
       { label: 'What it proposes', body: 'A routing condition that reads both the exception category and the workflow state, with a decision table the operations lead can check line by line.' },
       { label: 'What reviewers get back', body: 'The proposed change on its own branch, and the record of which procedure passages and files informed it.' },
     ],
@@ -500,10 +500,10 @@ export const INDUSTRIES: Industry[] = [
     },
 
     pilot: {
-      request: 'One routing rule, on fictional applications, with the exception procedure in writing.',
+      request: 'One routing rule, on test applications, with the exception procedure in writing.',
       people: 'A workflow owner who can settle precedence, and an engineer who knows the state model.',
       measures: [
-        'Routing accuracy against an agreed set of fictional applications.',
+        'Routing accuracy against an agreed set of test applications.',
         'Clarification effort before the rule was implementable.',
         'Whether the unresolved precedence question was raised rather than assumed.',
       ],
@@ -552,13 +552,13 @@ export const INDUSTRIES: Industry[] = [
     help: [
       { label: 'The work item it starts from', body: 'The request to add review days, with the acceptance criteria and the expected value.' },
       { label: 'The background it follows', body: 'The parent initiative, and the passages of the claims operating guide describing the pause.' },
-      { label: 'The repository it reads', body: 'The selected files behind the report and the status history model. State names on this page are illustrative.' },
+      { label: 'The repository it reads', body: 'The selected files behind the report and the status history model.' },
       { label: 'What it proposes', body: 'An interval calculation over the review states, and an acceptance example that an implementation subtracting two dates would fail.' },
       { label: 'What reviewers get back', body: 'The proposed change on its own branch, and the record of which guide passages and files informed it.' },
     ],
 
     exampleHeading: `${countedDays()} review days across ${elapsedDays()} elapsed days.`,
-    example: `A claim spends ${CLAIMS_CLOCK[0].days} days in review, ${CLAIMS_CLOCK[1].days} days waiting for documents, and ${CLAIMS_CLOCK[2].days} more day in review. The fictional carrier pauses the review clock while requested documents are outstanding. This is the same example the homepage uses, from the same fixture.`,
+    example: `A claim spends ${CLAIMS_CLOCK[0].days} days in review, ${CLAIMS_CLOCK[1].days} days waiting for documents, and ${CLAIMS_CLOCK[2].days} more day in review. The carrier pauses the review clock while requested documents are outstanding. This is the same example the homepage uses, from the same fixture.`,
     rows: [
       ['Request', 'Add review days to the claims operations report.'],
       ['Source', 'Claims Operating Guide (fictional), section 4.2'],
@@ -645,21 +645,21 @@ export const INDUSTRIES: Industry[] = [
       'The version effective when the claim was received, which is the version a current lookup returns.',
       'The version effective on the date of service, which is the version the care was given under.',
     ],
-    rule: 'Under the fictional plan the service date selects the effective configuration.',
+    rule: 'Under the plan the service date selects the effective configuration.',
     humanDecision:
       'The rule settles the ordinary case. It does not settle a claim with no service date recorded, and it does not settle a multi-line claim whose lines fall on either side of a version boundary. Both are plan-owner questions, and the second one is the kind that is cheaper to ask than to discover.',
 
     help: [
       { label: 'The work item it starts from', body: 'The request to display the applicable configuration, with the acceptance criteria.' },
       { label: 'The background it follows', body: 'The parent initiative, and the passages of the plan documentation describing the effective-date rule.' },
-      { label: 'The repository it reads', body: 'The selected files behind the review screen and the version lookup. Field names on this page are illustrative.' },
+      { label: 'The repository it reads', body: 'The selected files behind the review screen and the version lookup.' },
       { label: 'What it proposes', body: 'A lookup keyed on the service date, and a year-boundary acceptance example that a receipt-date implementation would fail.' },
       { label: 'What reviewers get back', body: 'The proposed change on its own branch, and the record of which passages and files informed it.' },
     ],
 
     exampleHeading: 'Which plan version applies to this claim?',
     example:
-      'A service occurs on December 29. The claim arrives on January 4, after the plan version changed on January 1. In the fictional plan the service date determines the configuration shown on the review screen.',
+      'A service occurs on December 29. The claim arrives on January 4, after the plan version changed on January 1. Under that plan the service date determines the configuration shown on the review screen.',
     rows: [
       ['Request', 'Display the applicable benefit configuration on the claim review screen.'],
       ['Source', 'Plan documentation (fictional), effective dates section'],
@@ -709,7 +709,7 @@ export const INDUSTRIES: Industry[] = [
     },
 
     pilot: {
-      request: 'One field on one review screen, with fictional claims that cross a version boundary.',
+      request: 'One field on one review screen, with test claims that cross a version boundary.',
       people: 'A benefits operations lead who owns the rule, and an engineer who knows the version lookup.',
       measures: [
         'Whether the year-boundary case was covered without being asked for.',

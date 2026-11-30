@@ -30,7 +30,7 @@ export default function IndustriesPage() {
         </p>
         <p className="body-2" style={{ marginTop: 'var(--space-5)', maxWidth: '68ch' }}>
           Each page below follows one request from the rule behind it to a change a team can review. Every scenario,
-          policy and organization on them is invented. Kandryn ships no library of industry rules and is not limited
+          policy and organization on them is fictional. Kandryn ships no library of industry rules and is not limited
           to these six: it works with the documented rules your own team supplies, in any sector.
         </p>
       </Section>

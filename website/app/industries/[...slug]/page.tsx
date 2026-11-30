@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Fragment } from 'react';
 import { notFound } from 'next/navigation';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
-import { CtaBlock, IllustrativeTag, LinkRow, PageHero, ReviewPair, Section } from '@/components/marketing/ui';
+import { CtaBlock, FictionalTag, LinkRow, PageHero, ReviewPair, Section } from '@/components/marketing/ui';
 import { INDUSTRIES, industryBySlug, type Industry } from '@/lib/content/industries';
 
 export function generateStaticParams() {
@@ -60,6 +60,15 @@ export default async function IndustryPage({ params }: { params: Promise<{ slug:
         />
         <p className="body-2" style={{ marginTop: 'var(--space-5)' }}>
           <strong style={{ color: 'var(--color-text)' }}>Written for:</strong> {industry.audience}
+        </p>
+        {/* Said once, here, so the prose below does not have to say it in
+            every other sentence. Six repetitions of "fictional" on one page
+            read as protesting too much; one declaration up front is what a
+            reader actually needs. */}
+        <p className="body-2" style={{ marginTop: 'var(--space-3)' }}>
+          <strong style={{ color: 'var(--color-text)' }}>The example on this page is fictional.</strong> No
+          organization, policy, rule or record named here exists, and Kandryn ships none of them. It works with the
+          documented rules your own team supplies.
         </p>
       </PageHero>
 
@@ -145,7 +154,7 @@ export default async function IndustryPage({ params }: { params: Promise<{ slug:
       {/* E. What reviewers see. */}
       <Section h2={industry.exampleHeading} lead={industry.example}>
         <div className="panel panel-pad" style={{ marginTop: 'var(--space-6)' }}>
-          <IllustrativeTag />
+          <FictionalTag />
           <dl className="kv" style={{ marginTop: 18 }}>
             {industry.rows.map(([k, v]) => (
               <Fragment key={k}>

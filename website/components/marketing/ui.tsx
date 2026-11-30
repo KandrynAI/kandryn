@@ -68,7 +68,7 @@ export function Section({
   );
 }
 
-/** The label every invented scenario on this site carries. */
+/** The label every fictional scenario on this site carries. */
 /**
  * The label every worked example carries.
  *
@@ -77,7 +77,7 @@ export function Section({
  * an industry page should not have to work out whether the policy quoted
  * belongs to a real organization.
  */
-export function IllustrativeTag() {
+export function FictionalTag() {
   return <div className="illus-note">Fictional example</div>;
 }
 
@@ -103,7 +103,7 @@ export function WorkedExample({
 }) {
   return (
     <div className="panel panel-pad" style={{ marginTop: 28 }}>
-      <IllustrativeTag />
+      <FictionalTag />
       <h3 className="h3" style={{ marginTop: 10 }}>{heading}</h3>
       <dl className="kv" style={{ marginTop: 20 }}>
         {rows.map(([k, v]) => (

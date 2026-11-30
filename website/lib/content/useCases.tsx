@@ -133,7 +133,7 @@ export const USE_CASES: UseCase[] = [
       'The unresolved combination is recorded as a question, not answered in code.',
     ],
     pilotMeasure:
-      'Routing accuracy against an agreed set of fictional cases, and how many rounds of clarification it took before the rule was implementable.',
+      'Routing accuracy against an agreed set of test cases, and how many rounds of clarification it took before the rule was implementable.',
 
     related: [
       { label: 'Banking & Financial Services', href: '/industries/banking-financial-services' },
@@ -239,7 +239,7 @@ export const USE_CASES: UseCase[] = [
 
     example: {
       heading: 'One incident, two reports, two owners',
-      body: `Two reports belong to the same fictional incident. One is submitted and sits with the supervisor. The other was returned for correction and sits with its author. A filter that reads incident-level state puts both in the supervisor's queue, and the supervisor stops trusting the queue.`,
+      body: `Two reports belong to the same incident. One is submitted and sits with the supervisor. The other was returned for correction and sits with its author. A filter that reads incident-level state puts both in the supervisor's queue, and the supervisor stops trusting the queue.`,
       result: `${PUBLIC_SAFETY_REPORTS[0].reference} in ${SUPERVISORY_REVIEW.toLowerCase()}. ${PUBLIC_SAFETY_REPORTS[1].reference} in the ${AUTHOR_CORRECTION.toLowerCase()}.`,
       convention: 'State is held on the report, not on the incident. No personal data appears in this example.',
     },
@@ -276,7 +276,7 @@ export const USE_CASES: UseCase[] = [
       'Every state in the table has exactly one responsible role.',
     ],
     pilotMeasure:
-      'Incorrect inclusions and exclusions against an agreed set of fictional records, and whether the resubmission transition was covered without being asked for.',
+      'Incorrect inclusions and exclusions against an agreed set of test records, and whether the resubmission transition was covered without being asked for.',
 
     related: [
       { label: 'Public Safety', href: '/industries/government/public-safety' },

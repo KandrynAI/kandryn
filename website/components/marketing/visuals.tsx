@@ -1,5 +1,5 @@
 /**
- * The illustrative artifacts.
+ * The worked-example artifacts.
  *
  * One per industry, deliberately. The brief's warning is the right one: six
  * pages built from one component with the noun swapped teach a reader

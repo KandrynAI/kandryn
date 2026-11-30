@@ -299,7 +299,7 @@ export default function TrustPage() {
       <section id="status" className="sec">
         <H2>Control status</H2>
         <Sub>
-          Fifteen controls, each with its current status in words as well as colour, and a link to the section that
+          Fifteen controls, each with its current status in words as well as color, and a link to the section that
           explains it. This is the table to screenshot for a vendor questionnaire.
         </Sub>
         {/* A real table, with real column headers and a caption. It was a div
@@ -345,7 +345,7 @@ export default function TrustPage() {
         </div>
         <p className="meta" style={{ marginTop: 16, maxWidth: '82ch' }}>
           Live means in place and verifiable today. In progress carries a target date. Planned is not built. The word
-          is the status; the colour repeats it. We update this table when a status changes.
+          is the status; the color repeats it. We update this table when a status changes.
         </p>
       </section>
 
@@ -706,14 +706,14 @@ where: and(
           Where we are. Where we are going.
         </H2>
         <Sub>
-          We do not claim certifications we do not have. Here is the honest status of each compliance programme.
+          We do not claim certifications we do not have. Here is the honest status of each compliance program.
         </Sub>
         <div className="cellgrid grid-2 stack-1" style={{ marginTop: 28 }}>
           {[
             { t: 'SOC 2 Type II', badge: ['IN PROGRESS', 'amber'] as const, b: 'We have engaged a compliance automation platform and begun the readiness assessment. The observation period for Type II certification begins Q4 2026. Expected completion: mid-2027. Enterprise customers can request our current security controls documentation as a bridge.' },
             { t: 'Penetration Test', badge: ['SCHEDULED', 'amber'] as const, b: 'An external penetration test of the Kandryn web application and API is scheduled for Q4 2026. We will publish the test scope, date, and findings summary upon completion.' },
             { t: 'CCPA (California)', badge: ['COMPLIANT', 'green'] as const, b: 'Kandryn does not process California consumer personal data (end-user PII). Developer accounts are covered under our privacy policy. Kandryn operates as a service provider under CCPA: data is processed on your behalf, not for our own commercial purposes.' },
-            { t: 'ISO 27001', badge: ['PLANNED', 'grey'] as const, b: 'ISO 27001 certification is planned as part of our EU expansion programme. We will begin this process after SOC 2 Type II is complete.' },
+            { t: 'ISO 27001', badge: ['PLANNED', 'grey'] as const, b: 'ISO 27001 certification is planned as part of our EU expansion program. We will begin this process after SOC 2 Type II is complete.' },
           ].map((blk) => (
             <div key={blk.t}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -741,7 +741,7 @@ where: and(
             We respond to security questions within 1 business day.
           </p>
           <p style={{ fontSize: 13, lineHeight: 1.6, marginTop: 14, color: 'var(--color-accent-200)', maxWidth: 720 }}>
-            Found a vulnerability? Please disclose responsibly. We do not currently have a formal bug bounty programme,
+            Found a vulnerability? Please disclose responsibly. We do not currently have a formal bug bounty program,
             but we acknowledge and credit responsible disclosures.
           </p>
         </div>

@@ -3,7 +3,7 @@ import { socialMeta } from '@/lib/meta';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
-import { CtaBlock, IllustrativeTag, LinkRow, PageHero, Section } from '@/components/marketing/ui';
+import { CtaBlock, FictionalTag, LinkRow, PageHero, Section } from '@/components/marketing/ui';
 import { USE_CASES, useCaseBySlug } from '@/lib/content/useCases';
 
 export function generateStaticParams() {
@@ -45,6 +45,12 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
     <>
       <PageHero eyebrow="Use case" h1={uc.h1} lead={uc.lead}>
         <Breadcrumbs trail={[{ label: 'Use cases', href: '/use-cases' }, { label: uc.label }]} />
+        {/* Once, here. The same rule as the industry pages: the declaration
+            belongs up front, not threaded through every paragraph. */}
+        <p className="body-2" style={{ marginTop: 'var(--space-5)' }}>
+          <strong style={{ color: 'var(--color-text)' }}>The example on this page is fictional.</strong> No
+          organization, policy or record named here exists.
+        </p>
       </PageHero>
 
       <Section h2="The task">
@@ -71,7 +77,7 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
 
       <Section quiet h2={uc.example.heading} lead={uc.example.body}>
         <div className="panel panel-pad" style={{ marginTop: 'var(--space-6)' }}>
-          <IllustrativeTag />
+          <FictionalTag />
           <div style={{ marginTop: 22 }}>{uc.artifact}</div>
           <p className="result-line">{uc.example.result}</p>
           <p className="body-2" style={{ marginTop: 8 }}>

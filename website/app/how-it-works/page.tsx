@@ -201,7 +201,7 @@ export default function HowItWorksPage() {
           ranking and the scores somewhere other than the business story. */}
       <Section
         h2="A deeper sample, end to end."
-        lead="A different scenario from the claims example elsewhere on this site: one payments story, two ranked proposals, and the pull request a commit would open. Sample project, with illustrative scores."
+        lead="A different scenario from the claims example elsewhere on this site: one payments story, two ranked proposals, and the pull request a commit would open. The project and the scores are fictional."
       >
         <ProductPreview />
       </Section>
