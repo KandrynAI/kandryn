@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Breadcrumbs from '@/components/marketing/Breadcrumbs';
 import { PageHero, Section, CtaBlock, LinkRow } from '@/components/marketing/ui';
 import ProductPreview from '@/components/home/ProductPreview';
 import { HOW_SECTIONS, LIMITS } from '@/lib/site';
@@ -18,35 +19,69 @@ export const metadata: Metadata = {
  * product and re-writing it for the redesign would put accuracy at the
  * mercy of layout. What changed is the order it is read in.
  */
-const STEPS: { h: string; body: string; stages: string[] }[] = [
+/**
+ * Each step says four things separately: what goes in, what Kandryn does,
+ * what a person decides, and what comes out. Keeping "what a person decides"
+ * as its own field is the point. In a single paragraph it is the sentence
+ * most easily lost, and it is the one a governance reviewer is reading for.
+ */
+const STEPS: {
+  h: string;
+  body: string;
+  input: string;
+  does: string;
+  decides: string;
+  output: string;
+  stages: string[];
+}[] = [
   {
     h: 'Select the work item and acceptance criteria.',
     body:
       'Point Kandryn at one scoped item on your board. Its acceptance criteria are what the run treats as governing, and what your reviewers judge the result against.',
+    input: 'One work item from the tracker project you connected, with its acceptance criteria.',
+    does: 'Reads the item and treats its acceptance criteria as governing for the run.',
+    decides: 'Which item to run, and whether its criteria are clear enough to be judged against.',
+    output: 'A run, queued against that item.',
     stages: ['01'],
   },
   {
     h: 'Assemble business and repository context.',
     body:
       'The run reads the parent story and initiative above the item, the repository files the change planner selects, and passages from documents your team uploaded. Where a background document and the acceptance criteria disagree, the criteria win.',
+    input: 'The ancestor chain up to three levels, the repository index and stack profile, and any documents uploaded to the project.',
+    does: 'Selects relevant files and retrieves passages that mention the same things as the item, then records what it used as identifiers and counts.',
+    decides: 'Nothing yet, unless the plan scores as weak. Then the run parks and waits for a person to approve, edit or reject it before anything is generated.',
+    output: 'A plan, and a context record a reviewer can read later.',
     stages: ['01'],
   },
   {
     h: 'Prepare and compare proposals where configured.',
     body:
       'Two generation agents attempt the same change independently, and a ranking agent scores them against each other. The second proposal depends on a second model key: with only one key saved, or if one agent fails, the run continues with a single candidate and records the failure.',
+    input: 'The plan and the assembled context, given to both generation agents in the same form.',
+    does: 'Generates independently, then scores and ranks. Both proposals stay on the run for comparison.',
+    decides: 'Nothing. Ranking recommends; it does not select.',
+    output: 'One or two proposals with a score and an explanation, plus a record of any agent that failed.',
     stages: ['02', '03'],
   },
   {
     h: 'Choose a change and open a pull request.',
     body:
       'Committing a proposal writes it to a branch of its own and opens a pull request. A run can be set to commit its top-ranked proposal automatically; that setting is off unless someone turns it on. Kandryn never merges.',
+    input: 'The proposal a person chose, or the top-ranked one where auto-commit was turned on for that run.',
+    does: 'Writes the change to the run\'s own branch and opens a pull request. It never writes to your default branch.',
+    decides: 'Which proposal, and whether to commit at all. Auto-commit changes who presses the button, not who approves.',
+    output: 'A branch, a commit and a pull request, in your repository.',
     stages: ['04'],
   },
   {
     h: 'Review the result and run available post-commit checks.',
     body:
       'Review, security scanning and runbook generation are separate actions, each triggered by a person on a committed run. A run nobody follows up on has had none of them.',
+    input: 'A committed run, and whichever check somebody asks for.',
+    does: 'Reviews the committed code against the criteria, scans it, or writes a runbook. None of the three runs on its own.',
+    decides: 'Which checks to run, what to do about the findings, and whether to merge. The security check blocks a merge only where your repository rules require it.',
+    output: 'A review, a status check, or a runbook, and a pull request your team decides on.',
     stages: ['05', '06', '07', '08'],
   },
 ];
@@ -64,7 +99,9 @@ export default function HowItWorksPage() {
         eyebrow="Platform"
         h1="From a business request to a change your team can review."
         lead="Start with one scoped work item. Kandryn gathers relevant project context, prepares a proposed implementation, and carries the selected change into your existing review workflow."
-      />
+      >
+        <Breadcrumbs trail={[{ label: 'Platform' }, { label: 'How Kandryn Works' }]} />
+      </PageHero>
 
       <Section h2="The five steps">
         <p className="lead-2">
@@ -84,6 +121,17 @@ export default function HowItWorksPage() {
                   <div>
                     <h3 className="h3">{step.h}</h3>
                     <p className="body-2" style={{ marginTop: 9 }}>{step.body}</p>
+
+                    <dl className="step-parts">
+                      <dt>In</dt>
+                      <dd>{step.input}</dd>
+                      <dt>Kandryn does</dt>
+                      <dd>{step.does}</dd>
+                      <dt>A person decides</dt>
+                      <dd>{step.decides}</dd>
+                      <dt>Out</dt>
+                      <dd>{step.output}</dd>
+                    </dl>
 
                     {stages.map((s) => (
                       <details className="disclose" key={s.n} style={{ marginTop: 14 }}>

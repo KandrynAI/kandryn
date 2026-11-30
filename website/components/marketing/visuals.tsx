@@ -302,3 +302,76 @@ export function ReportQueues({
     </figure>
   );
 }
+
+/**
+ * D: a metric definition worksheet, blank and printable.
+ *
+ * The brief asks for something a team can actually use, not a picture of a
+ * worksheet. It is a real table with empty cells, it prints without the site
+ * chrome, and the prompts are the six things that have to be agreed before a
+ * measure can be implemented at all.
+ */
+export function MetricWorksheet({
+  rows,
+  caption,
+}: {
+  rows: { field: string; prompt: string }[];
+  caption: string;
+}) {
+  return (
+    <figure style={{ margin: 0 }} className="worksheet">
+      <div className="scroll-x" style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', minWidth: 520, borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={HEAD} scope="col">What to agree</th>
+              <th style={HEAD} scope="col">The question it answers</th>
+              <th style={HEAD} scope="col">Your answer</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.field}>
+                <th style={{ ...CELL, fontWeight: 650, textAlign: 'left' }} scope="row">{r.field}</th>
+                <td style={CELL}>{r.prompt}</td>
+                <td style={{ ...CELL, minWidth: 160 }}>
+                  <span className="worksheet-blank" aria-label="blank, to fill in" />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <figcaption className="body-2" style={{ marginTop: 12 }}>{caption}</figcaption>
+    </figure>
+  );
+}
+
+/**
+ * E: one review comment, as a reviewer would leave it.
+ *
+ * The point of the review use case is that a correction is easier to write
+ * when the source rule is at hand, so the example shows the comment rather
+ * than describing one. Quoted as a blockquote with its author line, because
+ * it is somebody speaking.
+ */
+export function ReviewComment({
+  author,
+  role,
+  children,
+}: {
+  author: string;
+  role: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <figure className="rev-comment">
+      <blockquote>{children}</blockquote>
+      <figcaption>
+        <strong>{author}</strong>
+        <span>{role}</span>
+        <span className="rev-comment-note">Fictional example</span>
+      </figcaption>
+    </figure>
+  );
+}

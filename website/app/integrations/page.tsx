@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Breadcrumbs from '@/components/marketing/Breadcrumbs';
 import PageHeader from '@/components/layout/PageHeader';
 import Btn from '@/components/ui/Btn';
 import { Section, Band, SectionHead, CellGrid, Cell } from '@/components/ui/Section';
@@ -50,6 +51,9 @@ export default function IntegrationsPage() {
 
   return (
     <>
+      <div className="container" style={{ paddingTop: 'var(--space-6)' }}>
+        <Breadcrumbs trail={[{ label: 'Platform' }, { label: 'Integrations' }]} />
+      </div>
       <PageHeader
         title="Connect the tools where your team defines and reviews work."
         lead="Connect a tracker project to its repository so Kandryn can read the request, gather project context, and prepare a change for review. Every credential is stored against your user record or held by your workspace admin, tested before it is saved, and the page below says plainly what each one can reach."

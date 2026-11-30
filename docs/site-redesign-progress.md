@@ -17,12 +17,27 @@ names, on the founder's instruction. Worked-example fixtures live in
 `website/lib/examples/` with `website/scripts/examples.test.ts`, run with
 `node --experimental-strip-types`.
 
-**Phase 2 (industries overview and six industry pages): complete, awaiting
-review.** Each page runs the A to H template at 1,183 to 1,304 words, with
+**Phase 2 (industries overview and six industry pages): complete and merged
+to main on 2026-11-30** (`e89f393`). Each page runs the A to H template at 1,183 to 1,304 words, with
 its own artifact, three or more boundary cases, at least one explicit
 question for the domain owner, a "when the rule changes" section and pilot
 measures. A mechanical content gate in the Phase 2 commit message describes
 what it checks.
+
+**Phase 3 (platform pages and use cases): complete, awaiting review.**
+Business & Domain Context carries the five-source table with a "who maintains
+it" column and the A4 wording split into refreshed, selected, recorded and
+maintained. Review & Governance is built around a six-row table with four
+separate columns, so an action that does not happen on its own cannot be
+described as though it does. How Kandryn Works states input, action, decision
+and output per step, with the decision row tinted. The four use-case pages
+each carry the artifact the brief names: a decision table with an
+undecided row, a printable metric worksheet, a full transition table, and an
+example review comment.
+
+A9 items 9 to 12 are closed and were verified rather than assumed: 9 and 10
+already carry corrected wording, 11 survives only as a code comment nothing
+renders, and 12 names no agents in the metadata.
 
 **Important inherited state.** This branch, `claude/repo-setup-6osjsy`, already
 carries a substantially complete redesign built against two earlier versions of

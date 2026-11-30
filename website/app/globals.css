@@ -1383,3 +1383,99 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--color-accent);
 .queue-state { font-size: 14px; color: var(--color-text); }
 .queue-next { font-size: 13px; color: var(--color-neutral-700); }
 .queue-empty { font-size: 14px; color: var(--color-neutral-600); }
+
+/* The metric worksheet. Blank cells are real and printable: a ruled box, so
+   the row still reads as fillable on paper where a background tint drops out. */
+.worksheet-blank {
+  display: block;
+  min-height: 26px;
+  border-bottom: 1px solid var(--color-neutral-400);
+}
+@media print {
+  .worksheet-blank { min-height: 30px; border-bottom: 1px solid #000; }
+  .worksheet table { page-break-inside: avoid; }
+}
+
+/* An example review comment. */
+.rev-comment {
+  margin: var(--space-5) 0 0;
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+  border-left: 3px solid var(--color-accent-300);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  padding: var(--space-5) var(--space-6);
+  max-width: 68ch;
+}
+.rev-comment blockquote { margin: 0; font-size: 16px; line-height: 1.6; color: var(--color-text); }
+.rev-comment blockquote p + p { margin-top: var(--space-3); }
+.rev-comment figcaption {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-divider);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
+  font-size: 13px; color: var(--color-neutral-700);
+}
+.rev-comment-note {
+  margin-left: auto;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--color-neutral-600);
+}
+
+/* The failure mode. Amber, never red: it is a caution about a way of working,
+   not a fault report, and the heading carries the meaning in words. */
+.failure {
+  margin-top: var(--space-5);
+  background: var(--color-amber-bg);
+  border: 1px solid var(--color-amber);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-6);
+  max-width: 72ch;
+}
+.failure .h3 { color: var(--color-amber); }
+
+/* A reviewer's checklist. Each item is something to confirm, so each gets a
+   mark rather than a bullet. */
+.checklist { list-style: none; margin: var(--space-6) 0 0; padding: 0; max-width: 70ch; }
+.checklist li {
+  position: relative;
+  padding: var(--space-3) 0 var(--space-3) var(--space-7);
+  border-top: 1px solid var(--color-divider);
+  font-size: 16px; line-height: 1.55; color: var(--color-neutral-800);
+}
+.checklist li::before {
+  content: '';
+  position: absolute; left: 4px; top: 20px;
+  width: 16px; height: 9px;
+  border-left: 2px solid var(--color-accent);
+  border-bottom: 2px solid var(--color-accent);
+  transform: rotate(-45deg);
+}
+
+/* The four parts of a step. The decision row is tinted because it is the one
+   a governance reviewer is reading for, and in a paragraph it disappears. */
+.step-parts {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 0 var(--space-5);
+  margin: var(--space-4) 0 0;
+  border-top: 1px solid var(--color-divider);
+}
+.step-parts dt {
+  padding: var(--space-3) 0;
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--color-neutral-600);
+  border-bottom: 1px solid var(--color-divider);
+}
+.step-parts dd {
+  margin: 0;
+  padding: var(--space-3) 0;
+  font-size: 15px; line-height: 1.55; color: var(--color-neutral-800);
+  border-bottom: 1px solid var(--color-divider);
+}
+.step-parts dt:nth-of-type(3), .step-parts dt:nth-of-type(3) + dd { background: var(--color-accent-100); }
+.step-parts dt:nth-of-type(3) { padding-left: var(--space-3); margin-left: calc(var(--space-3) * -1); color: var(--color-accent-700); }
+.step-parts dt:nth-of-type(3) + dd { padding-right: var(--space-3); margin-right: calc(var(--space-3) * -1); color: var(--color-text); }
+@media (max-width: 680px) {
+  .step-parts { grid-template-columns: minmax(0, 1fr); }
+  .step-parts dt { padding-bottom: 0; border-bottom: none; }
+}
