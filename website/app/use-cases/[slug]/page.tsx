@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { socialMeta } from '@/lib/meta';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
@@ -17,7 +18,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     alternates: { canonical: `/use-cases/${uc.slug}/` },
     title: uc.metaTitle,
     description: uc.metaDescription,
-    openGraph: { title: `${uc.metaTitle} | Kandryn`, description: uc.metaDescription },
+    ...socialMeta(uc.metaTitle, uc.metaDescription),
   };
 }
 

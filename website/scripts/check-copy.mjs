@@ -132,6 +132,26 @@ const OVERCLAIMS = [
   /knowledge\s+base\s+that\s+grows/i,
   /\bfine-?tuned\b/i,
   /kandryn\s+(merges|deploys|approves)\b/i,
+  // Added for the phased redesign, section A3. These are the phrases the
+  // founder ruled out outright, so they sit with the overclaims rather than
+  // in the allowlistable list: there is no page, disclosure included, where
+  // any of them would be true.
+  /transform\s+(your\s+)?operations/i,
+  /unlock\s+(value|potential)/i,
+  /revolutioni[sz]e/i,
+  /\bproprietary\s+(model|ai|llm)\b/i,
+  /\bour\s+own\s+(model|llm)\b/i,
+  // Affirmative only. The first version fired on "Kandryn ships NO library
+  // of industry rules", which is the site saying the true thing, so the
+  // lookbehinds exclude the denial. A banned-phrase check that cannot tell a
+  // claim from its negation trains people to allowlist true sentences.
+  /(?<!\bno\s)(?<!\bnot\s)(?<!\bnever\s)library\s+of\s+(industry|agency|bank|retailer|health[- ]plan)\s+rules/i,
+  /\bseamless(ly)?\b/i,
+  /\bleverage[sd]?\b/i,
+  /\bsupercharge[sd]?\b/i,
+  /\beffortless(ly)?\b/i,
+  /\bgame[- ]changing\b/i,
+  /\bcutting[- ]edge\b/i,
 ];
 
 function allowed(keep, file, text) {

@@ -52,7 +52,8 @@ CTA. The FAQ gained the two questions the brief names that had none, and
 links on the security and commercial answers. A9 item 14 was already clean:
 the FAQ names no model vendor.
 
-**Phase 5 (Trust, Privacy, Terms, Contact): complete, awaiting review.** The
+**Phase 5 (Trust, Privacy, Terms, Contact): complete and merged to main on
+2026-11-30** (`1609f7e`). The
 Trust control status is a real table with column headers, row headers and a
 caption; the security contact moved to the top of the page. Privacy and Terms
 are byte-identical in text: the before/after diff of the rendered pages shows
@@ -105,6 +106,11 @@ See the A9 list in the Phase 0 report and the final section of
 `docs/marketing-claims.md`. Nothing in that list has been changed.
 
 ---
+
+**Phase 6 (release readiness): complete, awaiting review.** The redesign is
+finished. Metadata, redirects, overflow, contrast, keyboard, print and the
+legal comparison all pass across the full route set. Four defects were found
+and fixed in this phase, listed in the Phase 6 commit.
 
 ## Verification scripts
 

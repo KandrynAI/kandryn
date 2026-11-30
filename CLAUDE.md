@@ -327,6 +327,54 @@ Renders open views as tab chips (icon + label + close ✕) with a "+" dropdown t
 
 `website/` — Next.js 15 **static export** (`output:'export'` → `out/`, `trailingSlash:true`), app router. Sans-serif design; fonts **Archivo** (display/body) + **JetBrains Mono** (mono). Layout wraps: `SiteHeader`, `CtaBanner`, `SiteFooter`, plus JSON-LD (`organizationLd` + `softwareApplicationLd`). Pages: home (`app/page.tsx`), `how-it-works`, `faq`, `security`, `contact`, `privacy`, `terms`; metadata routes `sitemap.ts` / `robots.ts` / `opengraph-image.tsx` (both metadata routes need `export const dynamic = 'force-static'` under static export). Central copy is **final** in `lib/site.ts` (`SITE`, nav, FAQ, steps, benefits, security rows). Contact/Request-Access + Book-a-Walkthrough → `POST /api/contact` → `emailService` (Resend) → `arvind.kandula@venakaninfo.com` + `accounts@venakaninfo.com`. Waitlist → `POST /api/waitlist`. **Marketing copy must avoid fabricated metrics/traction** — product-fact/directional framing only. Build: `cd website && npm install && npm run build`.
 
+**Phased redesign, complete 2026-11-30.** The site was rebuilt in six phases
+against a founder brief. What a later session needs to know:
+
+- **Route map.** `/` · `/platform/{business-domain-context,review-governance}` ·
+  `/how-it-works` · `/integrations` · `/industries` plus six detail pages under
+  `government/health-human-services`, `government/public-safety`, `retail`,
+  `banking-financial-services`, `property-casualty-insurance`,
+  `health-insurance` · `/use-cases` plus `implement-a-business-rule`,
+  `change-an-operational-report`, `update-a-workflow`,
+  `review-against-requirements` · `/university` plus
+  `choose-your-first-business-change`, `from-context-to-code`,
+  `evaluate-a-governed-pilot` · `/resources` plus `quickstart`, `pilot-guide`,
+  `changelog` · `/faq` · `/company` · `/contact` · `/trust` · `/privacy` ·
+  `/terms`. 28 routes in the sitemap. Twelve permanent redirects live in
+  `website/vercel.json`, because `redirects()` is unsupported under
+  `output: 'export'`. `/pilot` and `/pilot-guide` moved; `/resources` keeps its
+  `#quickstart` and `#changelog` anchors and links forward.
+- **Tokens: `website/app/globals.css` `:root`, and nowhere else.** The palette
+  is the wordmark's blue (`#1D4E76` in `public/logos/logo-slate.svg`), with the
+  whole ramp generated at that hue. A token named for a hue it no longer holds
+  is how a palette starts lying about itself, so the pale layer is
+  `--color-wash`, not `--color-mint`. Cautions are amber; **no red anywhere**,
+  and status always carries its word as well as its colour.
+- **Every number on the site comes from `website/lib/examples/`**, with six
+  assertions in `website/scripts/examples.test.ts`. Run them with
+  `node --experimental-strip-types scripts/examples.test.ts`. There is no test
+  runner in `website/` and adding one for six assertions was not worth a
+  dependency. A page must never restate a figure the fixture does not produce.
+- **`docs/marketing-claims.md` is the claim ledger**, keyed a to r plus s to x,
+  each row verified against code rather than against this file. Three rows the
+  brief itself got wrong, and the wording the ledger forces: the repository
+  index refreshes **after a Kandryn commit** and is drained on a five-minute
+  dispatcher tick, not "as commits land"; there is **no configuration switch**
+  for competing proposals, they simply need a key for each provider; and the
+  post-commit review, security scan and runbook are each **started by a
+  person**. Rows q, v and w are shipped in code and not live: do not publish.
+- **`docs/site-redesign-progress.md`** is the phase log. A fresh session should
+  be able to resume from it.
+- **`cd website && npm run check:copy`** fails on a model vendor name outside
+  `website/scripts/copy-allowlist.json`, on an em-dash regression in
+  `lib/site.ts` against a ceiling, and on a list of non-allowlistable
+  overclaims. It is **not wired into `build`**. `npm run lint` is `next lint`
+  with no ESLint config and drops into an interactive prompt, so it cannot run
+  unattended; `npm run build` does the typecheck.
+- **Examples are labelled "Fictional example"**, and no page may name a real
+  customer, agency, carrier, retailer, bank or plan. Pricing figures appear
+  nowhere.
+
 **Positioning (2026-11-26):** Kandryn helps teams deliver business improvements
 **sooner** by identifying, building and maintaining the **business context**
 behind software changes. The homepage leads with that outcome and names the

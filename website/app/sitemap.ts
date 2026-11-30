@@ -39,7 +39,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     ...USE_CASES.map((u) => page(`/use-cases/${u.slug}/`, 0.8, 'monthly')),
     page('/university/', 0.8, 'monthly'),
     ...LESSONS.map((l) => page(`/university/${l.slug}/`, 0.7, 'monthly')),
-    page('/pilot-guide/', 0.8, 'monthly'),
+    page('/resources/pilot-guide/', 0.8, 'monthly'),
     page('/trust/', 0.8, 'monthly'),
     page('/resources/', 0.7, 'weekly'),
     page('/faq/', 0.7, 'monthly'),

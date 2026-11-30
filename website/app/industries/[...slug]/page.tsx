@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { socialMeta } from '@/lib/meta';
 import Link from 'next/link';
 import { Fragment } from 'react';
 import { notFound } from 'next/navigation';
@@ -22,7 +23,7 @@ export async function generateMetadata({
     alternates: { canonical: `/industries/${industry.slug}/` },
     title: industry.metaTitle,
     description: industry.metaDescription,
-    openGraph: { title: `${industry.metaTitle} | Kandryn`, description: industry.metaDescription },
+    ...socialMeta(industry.metaTitle, industry.metaDescription),
   };
 }
 

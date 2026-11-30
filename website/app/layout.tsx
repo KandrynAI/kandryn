@@ -23,7 +23,7 @@ const jetbrainsMono = JetBrains_Mono({
 const SITE_URL = `https://${SITE.domain}`;
 const TITLE = 'Kandryn | Deliver business improvements sooner';
 const DESC =
-  'Kandryn identifies the business rules behind a software request and connects them to your requirements and existing code. Your engineers get a proposed change to review, and your business team can see how it reflects the way you work.';
+  'Kandryn connects the business rules behind a software request to your requirements and existing code. Your engineers get a proposed change to review, and your business team can see how it reflects the way you work.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

@@ -1075,8 +1075,20 @@ details[open] > .faq-q::after { content: '–'; }
 .card-link:hover { border-color: var(--color-accent-300); background: var(--color-accent-100); }
 
 /* Reduced motion: the only transitions here are hover tints and the chevron. */
+/* Reduced motion, globally rather than selector by selector.
+   The scoped version missed the skip link and the footer links, which is the
+   problem with naming the things to calm down: the list is only correct until
+   somebody adds a transition. A near-zero duration rather than `none` so a
+   transitionend listener still fires. */
 @media (prefers-reduced-motion: reduce) {
-  .hdr-chev, .card-link, .btn { transition: none !important; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Contact and pilot: prose beside the form. One column below 900px, with the
