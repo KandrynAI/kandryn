@@ -52,6 +52,16 @@
       "source": "/university/take-a-request-from-context-to-code/",
       "destination": "/university/from-context-to-code/",
       "permanent": true
+    },
+    {
+      "source": "/pilot",
+      "destination": "/contact/?intent=pilot",
+      "permanent": true
+    },
+    {
+      "source": "/pilot/",
+      "destination": "/contact/?intent=pilot",
+      "permanent": true
     }
   ]
 }

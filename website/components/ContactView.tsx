@@ -30,6 +30,24 @@ const PILOT_PREFIX = 'Pilot on one work item.';
  */
 const TOPIC_MAX = 80;
 
+/**
+ * The suggestions behind the industry-or-use-case field. Written out rather
+ * than imported from lib/nav so this client component does not pull the whole
+ * navigation tree into the bundle for ten strings.
+ */
+const TOPIC_OPTIONS = [
+  'Health & Human Services (HHS)',
+  'Public Safety',
+  'Retail',
+  'Banking & Financial Services',
+  'Property & Casualty (P&C) Insurance',
+  'Health Insurance',
+  'Implement a Business Rule',
+  'Change an Operational Report',
+  'Update a Workflow or Approval Queue',
+  'Review a Change Against Requirements',
+];
+
 function paramsFromLocation(): URLSearchParams | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -57,7 +75,17 @@ function intentFromLocation(fallback: Intent): Intent {
   return raw === 'pilot' || raw === 'walkthrough' ? raw : fallback;
 }
 
-export default function ContactView({ defaultIntent = 'walkthrough' }: { defaultIntent?: Intent }) {
+export type { Intent };
+
+export default function ContactView({
+  defaultIntent = 'walkthrough',
+  onIntentChange,
+}: {
+  defaultIntent?: Intent;
+  /** Lets the page title follow the choice, so the headline and the form
+   *  cannot say different things. */
+  onIntentChange?: (intent: Intent) => void;
+}) {
   const [intent, setIntent] = useState<Intent>(defaultIntent);
   const [topic, setTopic] = useState('');
   const [name, setName] = useState('');
@@ -72,8 +100,10 @@ export default function ContactView({ defaultIntent = 'walkthrough' }: { default
   // visitor and the field still fills in for the one who followed a link.
   useEffect(() => {
     setTopic(topicFromLocation());
-    setIntent(intentFromLocation(defaultIntent));
-  }, [defaultIntent]);
+    const fromUrl = intentFromLocation(defaultIntent);
+    setIntent(fromUrl);
+    onIntentChange?.(fromUrl);
+  }, [defaultIntent, onIntentChange]);
 
   /**
    * This used to set `sent` in a `finally`, so a network error or a 500 both
@@ -219,7 +249,10 @@ export default function ContactView({ defaultIntent = 'walkthrough' }: { default
                 name="c-intent"
                 value={value}
                 checked={intent === value}
-                onChange={() => setIntent(value)}
+                onChange={() => {
+                  setIntent(value);
+                  onIntentChange?.(value);
+                }}
                 style={{ marginTop: 4 }}
               />
               <span>
@@ -239,11 +272,21 @@ export default function ContactView({ defaultIntent = 'walkthrough' }: { default
         <input
           id="c-topic"
           className="input"
+          list="c-topic-options"
           value={topic}
           maxLength={TOPIC_MAX}
           onChange={(e) => setTopic(e.target.value)}
           placeholder="Property & Casualty Insurance"
         />
+        {/* A datalist rather than a select: the ten we have pages for are
+            offered, and anything else can still be typed. A select would
+            force a visitor whose domain is not on the list to pick a wrong
+            one or leave it blank. */}
+        <datalist id="c-topic-options">
+          {TOPIC_OPTIONS.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
       </div>
       <div className="field">
         <label htmlFor="c-msg">What would you point it at first?</label>
@@ -251,7 +294,7 @@ export default function ContactView({ defaultIntent = 'walkthrough' }: { default
       </div>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         {/* The intent the visitor picked above is the prominent action. It
-            used to be "Request access", which on /pilot/ gave the page's own
+            used to be "Request access", which on the pilot page gave its own
             purpose the quieter button. */}
         <button className="btn btn-primary" disabled={busy} onClick={() => submit('walkthrough')}>
           {intent === 'pilot' ? 'Request a pilot' : 'Request a walkthrough'}

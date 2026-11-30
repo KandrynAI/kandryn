@@ -1484,3 +1484,18 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--color-accent);
    this it only works where the parent already has a definite width, which is
    not true inside a grid or flex item. */
 .scroll-x { max-width: 100%; min-width: 0; }
+
+/* Available to assistive technology, off screen for everyone else. Used for
+   table captions that would be redundant beside a visible heading. */
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The control-status table: the status column is narrow and never wraps. */
+.trust-table td:first-child { white-space: nowrap; }

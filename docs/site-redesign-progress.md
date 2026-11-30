@@ -41,7 +41,7 @@ already carry corrected wording, 11 survives only as a code comment nothing
 renders, and 12 names no agents in the metadata.
 
 **Phase 4 (resources, University, pilot guide, quickstart, changelog, FAQ,
-company): complete, awaiting review.** Lessons gained an objective and a
+company): complete and merged to main on 2026-11-30** (`85f365a`). Lessons gained an objective and a
 worked example before the exercise, and lesson 3's blank scorecard is on the
 page rather than behind the sample answer. Quickstart states success and the
 relevant limitation per step. Five changelog entries were added for shipped
@@ -51,6 +51,19 @@ sample brief, a prerequisites checklist, the two roles and an industry-aware
 CTA. The FAQ gained the two questions the brief names that had none, and
 links on the security and commercial answers. A9 item 14 was already clean:
 the FAQ names no model vendor.
+
+**Phase 5 (Trust, Privacy, Terms, Contact): complete, awaiting review.** The
+Trust control status is a real table with column headers, row headers and a
+caption; the security contact moved to the top of the page. Privacy and Terms
+are byte-identical in text: the before/after diff of the rendered pages shows
+no line added or removed on either. `/pilot` folded into `/contact`, which
+reads `?intent=`, `?industry=` and `?useCase=` and swaps its headline to match.
+
+**Before/after baseline.** The Phase 0 and Phase 5 text captures live in the
+session scratchpad and are reproducible: strip script, style, header and
+footer from the built HTML, split on tags, and sort unique. Trust shows
+additions only, except one colour legend reworded so the status word leads
+and the colour repeats it.
 
 **Important inherited state.** This branch, `claude/repo-setup-6osjsy`, already
 carries a substantially complete redesign built against two earlier versions of

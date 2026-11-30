@@ -255,6 +255,16 @@ export default function TrustPage() {
         <p style={{ fontFamily: 'var(--font-mono), monospace', fontSize: 12, color: 'var(--color-neutral-600)', marginTop: 18 }}>
           Last reviewed: September 2026
         </p>
+        {/* The contact belongs at the top. A reviewer working through a
+            questionnaire should not have to read the whole page to find out
+            where to send the question the page did not answer. */}
+        <p style={{ marginTop: 20, fontSize: 15, lineHeight: 1.6, color: 'var(--color-neutral-800)' }}>
+          Security questions, vulnerability reports, or a request for our security controls documentation:{' '}
+          <a href="mailto:security@kandryn.com" style={{ color: 'var(--color-accent)', fontWeight: 700 }}>
+            security@kandryn.com
+          </a>
+          . We respond within one business day.
+        </p>
         </div>
       </header>
 
@@ -288,36 +298,54 @@ export default function TrustPage() {
 
       <section id="status" className="sec">
         <H2>Control status</H2>
+        <Sub>
+          Fifteen controls, each with its current status in words as well as colour, and a link to the section that
+          explains it. This is the table to screenshot for a vendor questionnaire.
+        </Sub>
+        {/* A real table, with real column headers and a caption. It was a div
+            grid, which meant a screen reader read fifteen rows of
+            unassociated text and a questionnaire reviewer tabbing through it
+            got no column context at all. */}
         <div className="scroll-x" style={{ overflowX: 'auto', marginTop: 24 }}>
-          <div style={{ minWidth: 760 }}>
-            {TRUST_ROWS.map((r) => (
-              <div
-                key={r.control}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '20px 96px 200px 1fr 150px',
-                  alignItems: 'center',
-                  gap: 16,
-                  padding: '13px 0',
-                  borderBottom: '1px solid var(--color-neutral-300)',
-                }}
-              >
-                <Dot tone={r.tone} />
-                <div style={{ fontSize: 12, fontWeight: 700, color: STATUS[r.tone], whiteSpace: 'nowrap' }}>
-                  {STATUS_WORD[r.tone]}
-                </div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--color-text)' }}>{r.control}</div>
-                <div style={{ fontSize: 14, color: 'var(--color-neutral-800)', lineHeight: 1.6 }}>{r.status}</div>
-                <a href={r.anchor} style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-accent)', whiteSpace: 'nowrap' }}>
-                  ↓ {r.link}
-                </a>
-              </div>
-            ))}
-          </div>
+          <table className="table trust-table">
+            <caption className="visually-hidden">
+              Kandryn control status: each control, whether it is live, in progress or planned, and where it is
+              described in detail.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Status</th>
+                <th scope="col">Control</th>
+                <th scope="col">What is in place today</th>
+                <th scope="col">Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TRUST_ROWS.map((r) => (
+                <tr key={r.control}>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <Dot tone={r.tone} />{' '}
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: STATUS[r.tone] }}>
+                      {STATUS_WORD[r.tone]}
+                    </span>
+                  </td>
+                  <th scope="row" style={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                    {r.control}
+                  </th>
+                  <td>{r.status}</td>
+                  <td>
+                    <a href={r.anchor} style={{ fontWeight: 700, color: 'var(--color-accent)', whiteSpace: 'nowrap' }}>
+                      {r.link}
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        <p style={{ fontSize: 12, color: 'var(--color-neutral-600)', marginTop: 16, lineHeight: 1.6 }}>
-          Green = live and verifiable · Amber = in progress with target date · Grey = planned. We update this table when
-          status changes.
+        <p className="meta" style={{ marginTop: 16, maxWidth: '82ch' }}>
+          Live means in place and verifiable today. In progress carries a target date. Planned is not built. The word
+          is the status; the colour repeats it. We update this table when a status changes.
         </p>
       </section>
 
