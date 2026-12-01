@@ -382,9 +382,13 @@ against a founder brief. What a later session needs to know:
   overclaims. It is **not wired into `build`**. `npm run lint` is `next lint`
   with no ESLint config and drops into an interactive prompt, so it cannot run
   unattended; `npm run build` does the typecheck.
-- **Examples are labelled "Fictional example"**, and no page may name a real
-  customer, agency, carrier, retailer, bank or plan. Pricing figures appear
-  nowhere.
+- **Examples are labelled "Sample"**, the word "fictional" having been removed
+  from the site on 2026-12-01 at the owner's instruction. The badge is
+  `SampleTag` in `components/marketing/ui.tsx`, and the industry, use-case and
+  guide pages open with "No organization, policy, rule or record named here is
+  real", which leads with what is not real rather than with a label. No page
+  may name a real customer, agency, carrier, retailer, bank or plan. Pricing
+  figures appear nowhere.
 
 **Positioning (2026-11-26):** Kandryn helps teams deliver business improvements
 **sooner** by identifying, building and maintaining the **business context**
@@ -403,8 +407,11 @@ twice to defuse that citation, and removing the invented specificity was what
 let the word go. The six-days-versus-three figures are a worked illustration of
 a rule of a kind every claims operation has, not a customer's data. Never add a
 real carrier, a real policy, a section number, or anything that reads as
-regulatory interpretation; if a citation ever goes back in, the word
-"fictional" goes with it. The interactive
+regulatory interpretation; if a citation ever goes back in, a qualifier goes
+with it. The one citation that remains, on the `ClaimsExample` panel below the
+hero, reads "Claims Operating Guide (sample), section 4.2" and is followed by
+"This excerpt is written for this page. It is not a real carrier document.",
+which is the sentence doing the work. The interactive
 sample below it (`components/home/ProductPreview.tsx` + `components/demo/*`,
 data in `lib/site.ts` `DEMO_*`) is still the payments scenario and is
 deliberately unchanged, so the hero card and the sample tell two different

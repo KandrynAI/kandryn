@@ -180,10 +180,14 @@ the pattern as it stands.
   `walkthrough` with a first message line reading "Pilot on one work item."
   Widening the enum needs an api-server change and a deploy of the app
   project.
-- **"Fictional example" is said once per page, in one word.** The final pass
-  reduced 41 prose instances across five different phrasings to 12 in one
-  word, declared in the page hero. Six repetitions on one page read as
-  protesting too much. No page may name a real customer, agency, carrier,
+- **Examples are labelled "Sample", once per page.** The redesign's final pass
+  reduced 41 prose instances of "fictional" across five phrasings to 12 in one
+  word, because six repetitions on one page read as protesting too much. On
+  2026-12-01 the owner removed the word itself: the badge is now `SampleTag`
+  rendering "Sample", source lines read "(sample)", and the page declaration
+  leads with "No organization, policy, rule or record named here is real"
+  rather than with a label for the example. Nothing on the site uses
+  "fictional" any more. No page may name a real customer, agency, carrier,
   retailer, bank or plan, and pricing figures appear nowhere.
 
 ---

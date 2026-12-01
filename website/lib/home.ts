@@ -41,6 +41,7 @@ export const HERO = {
  * amount of describing that is as convincing as showing it.
  *
  * The card carried the word "fictional" twice and a citation, "section 4.2".
+ * That word is gone from the site now; examples are labelled "Sample".
  * The word was there to defuse the citation, which is the one shape a reader
  * assumes is real. The citation is gone, so the word is not needed: there is
  * no company, no document and no section number left to mistake for a

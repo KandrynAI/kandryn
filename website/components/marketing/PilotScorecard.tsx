@@ -2,7 +2,7 @@
  * The pilot scorecard, as a usable artifact.
  *
  * Two tables rather than one. The blank one is what a team fills in; the
- * worked one is fictional. Merging them would put a sample
+ * worked one is a sample. Merging them would put a sample
  * number in the row a reader is about to write a measured number into, and
  * the two would become indistinguishable the moment anyone screenshots it.
  */
@@ -100,12 +100,12 @@ export function BlankScorecard() {
   );
 }
 
-/** The fictional column, which is the sample answer and stays collapsed. */
+/** The worked column, which is the sample answer and stays collapsed. */
 export function SampleScorecard() {
   return (
     <Card
-      title="A worked column, filled in with fictional values"
-      note="These values are fictional. They show the shape of a useful answer, not a result anyone measured. Nothing here is a claim about how fast Kandryn is."
+      title="A worked column, filled in with sample values"
+      note="These are sample values. They show the shape of a useful answer, not a result anyone measured. Nothing here is a claim about how fast Kandryn is."
       rows={SAMPLE}
     />
   );

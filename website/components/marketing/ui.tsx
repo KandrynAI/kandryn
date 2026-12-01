@@ -68,17 +68,15 @@ export function Section({
   );
 }
 
-/** The label every fictional scenario on this site carries. */
 /**
  * The label every worked example carries.
  *
- * "Fictional example" rather than "Illustrative example": illustrative says
- * how the thing is being used, fictional says what it is. A reader skimming
- * an industry page should not have to work out whether the policy quoted
- * belongs to a real organization.
+ * One word, on the panel itself, so a reader skimming an industry page can
+ * see at a glance that the policy quoted belongs to no real organization
+ * without reading a disclaimer first.
  */
-export function FictionalTag() {
-  return <div className="illus-note">Fictional example</div>;
+export function SampleTag() {
+  return <div className="illus-note">Sample</div>;
 }
 
 /**
@@ -103,7 +101,7 @@ export function WorkedExample({
 }) {
   return (
     <div className="panel panel-pad" style={{ marginTop: 28 }}>
-      <FictionalTag />
+      <SampleTag />
       <h3 className="h3" style={{ marginTop: 10 }}>{heading}</h3>
       <dl className="kv" style={{ marginTop: 20 }}>
         {rows.map(([k, v]) => (

@@ -96,7 +96,9 @@ mechanism. Three things constrain how far that can be taken:
 - **The claims example** lives in `website/lib/home.ts` (`HERO_PREVIEW`),
   labelled "Example" on screen, and names no company, no document and no
   section. It originally cited "section 4.2" and carried the word "fictional"
-  twice to defuse it; the citation went, so the word was not needed. The
+  twice to defuse it; the citation went, so the word was not needed. That word
+  is gone from the whole site as of 2026-12-01; examples are labelled
+  "Sample". The
   six-days-versus-three figures are a worked illustration, not measured data
   and not a customer's. Do not add a carrier name, a policy title, a section
   number, or anything that reads as regulatory interpretation. If a citation

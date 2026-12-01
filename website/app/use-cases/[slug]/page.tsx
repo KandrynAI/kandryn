@@ -3,7 +3,7 @@ import { socialMeta } from '@/lib/meta';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
-import { CtaBlock, FictionalTag, LinkRow, PageHero, Section } from '@/components/marketing/ui';
+import { CtaBlock, SampleTag, LinkRow, PageHero, Section } from '@/components/marketing/ui';
 import { USE_CASES, useCaseBySlug } from '@/lib/content/useCases';
 
 export function generateStaticParams() {
@@ -48,8 +48,10 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
         {/* Once, here. The same rule as the industry pages: the declaration
             belongs up front, not threaded through every paragraph. */}
         <p className="body-2" style={{ marginTop: 'var(--space-5)' }}>
-          <strong style={{ color: 'var(--color-text)' }}>The example on this page is fictional.</strong> No
-          organization, policy or record named here exists.
+          <strong style={{ color: 'var(--color-text)' }}>
+            No organization, policy or record named here is real.
+          </strong>{' '}
+          The example is written for this page.
         </p>
       </PageHero>
 
@@ -77,7 +79,7 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
 
       <Section quiet h2={uc.example.heading} lead={uc.example.body}>
         <div className="panel panel-pad" style={{ marginTop: 'var(--space-6)' }}>
-          <FictionalTag />
+          <SampleTag />
           <div style={{ marginTop: 22 }}>{uc.artifact}</div>
           <p className="result-line">{uc.example.result}</p>
           <p className="body-2" style={{ marginTop: 8 }}>

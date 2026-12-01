@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
 import { INDUSTRY_LINKS } from '@/lib/nav';
-import { PageHero, Section, CtaBlock, LinkRow, FictionalTag } from '@/components/marketing/ui';
+import { PageHero, Section, CtaBlock, LinkRow, SampleTag } from '@/components/marketing/ui';
 import PilotScorecard from '@/components/marketing/PilotScorecard';
 
 export const metadata: Metadata = {
@@ -56,7 +56,7 @@ export default function PilotGuidePage() {
           during it.
         </p>
         <div className="panel panel-pad" style={{ marginTop: 'var(--space-6)' }}>
-          <FictionalTag />
+          <SampleTag />
           <dl className="kv kv-wide" style={{ marginTop: 18 }}>
             <dt>The request</dt>
             <dd>Add review days to the claims operations report.</dd>

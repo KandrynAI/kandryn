@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
-import { PageHero, Section, ReviewPair, CtaBlock, LinkGrid, FictionalTag, LinkRow } from '@/components/marketing/ui';
+import { PageHero, Section, ReviewPair, CtaBlock, LinkGrid, SampleTag, LinkRow } from '@/components/marketing/ui';
 import { ReviewClock } from '@/components/marketing/visuals';
 import { INDUSTRY_LINKS } from '@/lib/nav';
 import { CLAIMS_CLOCK, CLAIMS_RULE, countedDays, elapsedDays } from '@/lib/examples/claimsClock';
@@ -123,12 +123,12 @@ export default function BusinessDomainContextPage() {
         </div>
 
         <div className="panel panel-pad" style={{ marginTop: 'var(--space-7)' }}>
-          <FictionalTag />
+          <SampleTag />
           <dl className="kv" style={{ marginTop: 18 }}>
             <dt>Request</dt>
             <dd>Show the number of days a claim spent in review.</dd>
             <dt>Source</dt>
-            <dd>Claims Operating Guide (fictional), section 4.2</dd>
+            <dd>Claims Operating Guide (sample), section 4.2</dd>
             <dt>Operating rule</dt>
             <dd>{CLAIMS_RULE}</dd>
           </dl>

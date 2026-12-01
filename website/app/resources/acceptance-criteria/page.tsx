@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Fragment } from 'react';
 import { socialMeta } from '@/lib/meta';
 import Breadcrumbs from '@/components/marketing/Breadcrumbs';
-import { CtaBlock, FictionalTag, LinkRow, PageHero, Section } from '@/components/marketing/ui';
+import { CtaBlock, SampleTag, LinkRow, PageHero, Section } from '@/components/marketing/ui';
 import { AC_INPUTS, AC_REWRITE, AC_TESTS, guideBySlug } from '@/lib/content/guides';
 
 const GUIDE = guideBySlug('acceptance-criteria')!;
@@ -34,8 +34,10 @@ export default function AcceptanceCriteriaPage() {
           trail={[{ label: 'Resources', href: '/resources' }, { label: GUIDE.label }]}
         />
         <p className="body-2" style={{ marginTop: 'var(--space-5)' }}>
-          <strong style={{ color: 'var(--color-text)' }}>The examples on this page are fictional.</strong> No
-          organization, policy or record named here exists.
+          <strong style={{ color: 'var(--color-text)' }}>
+            No organization, policy or record named here is real.
+          </strong>{' '}
+          The examples are written for this page.
         </p>
       </PageHero>
 
@@ -92,7 +94,7 @@ export default function AcceptanceCriteriaPage() {
         lead="Nothing in the second version is new information. All of it was known to the person who wrote the first, and none of it reached the run."
       >
         <div className="panel panel-pad" style={{ marginTop: 'var(--space-6)' }}>
-          <FictionalTag />
+          <SampleTag />
           <dl className="kv kv-wide" style={{ marginTop: 18 }}>
             <dt>The request</dt>
             <dd>{AC_REWRITE.request}</dd>

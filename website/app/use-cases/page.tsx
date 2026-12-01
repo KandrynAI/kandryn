@@ -33,7 +33,7 @@ export default function UseCasesOverviewPage() {
       <PageHero
         eyebrow="Use cases"
         h1="Start with the change your team needs to make."
-        lead="Choose the task in front of you. Each one shows the request, the business context that affects it, and a result your team can evaluate. The examples are fictional operating rules, written so the correct answer is not a matter of opinion."
+        lead="Choose the task in front of you. Each one shows the request, the business context that affects it, and a result your team can evaluate. The examples are sample operating rules, written so the correct answer is not a matter of opinion."
       />
 
       <Section>

@@ -1,7 +1,7 @@
 /**
  * Shared types for the worked examples.
  *
- * Every example on the site is a fictional operating rule applied to fictional
+ * Every example on the site is a sample operating rule applied to sample
  * data. The pages render these values; they never restate a number in prose
  * that the fixture does not produce, which is what stops the homepage and the
  * P&C page drifting apart.

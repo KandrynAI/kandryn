@@ -370,7 +370,7 @@ export function ReviewComment({
       <figcaption>
         <strong>{author}</strong>
         <span>{role}</span>
-        <span className="rev-comment-note">Fictional example</span>
+        <span className="rev-comment-note">Sample</span>
       </figcaption>
     </figure>
   );

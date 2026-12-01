@@ -23,9 +23,9 @@ export const metadata: Metadata = {
  * competent team would work out; that interaction between "someone triggers
  * it" and "your repository requires it" is the one that costs a week.
  *
- * It carries no fictional-example declaration because there is no example on
+ * It carries no sample declaration because there is no example on
  * it. Every name on the page is a real product or provider setting, and
- * labelling a GitHub ruleset as fictional would be false.
+ * labelling a GitHub ruleset as a sample would be false.
  */
 export default function RequireSecurityCheckPage() {
   return (

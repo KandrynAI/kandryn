@@ -16,7 +16,7 @@ import { AUTHOR_CORRECTION, PUBLIC_SAFETY_REPORTS, queueFor, SUPERVISORY_REVIEW 
  * by industry.
  *
  * Every number rendered on these pages comes from `lib/examples/`, so a page
- * and the homepage cannot drift apart. Every scenario is fictional. No carrier,
+ * and the homepage cannot drift apart. Every scenario is a sample. No carrier,
  * agency, retailer, bank or plan named here exists, and none of these rules is
  * an industry standard, a regulation, or advice. They are examples of the KIND
  * of rule that decides what software should do, and Kandryn ships none of
@@ -149,7 +149,7 @@ export const INDUSTRIES: Industry[] = [
       'A referral arrives May 1. Eligibility is confirmed May 4. Service is authorized May 6. The first service occurs May 10. Under the program rule the measure begins at authorization.',
     rows: [
       ['Request', 'Show how long participants wait for their first service.'],
-      ['Source', 'Program reporting guide (fictional), service measures section'],
+      ['Source', 'Program reporting guide (sample), service measures section'],
       ['Operating rule', 'The measure begins at service authorization.'],
     ],
     result: `${waitFromAuthorization()} elapsed days from authorization. Measured from referral instead, the same case reads ${waitFromReferral()}.`,
@@ -196,7 +196,7 @@ export const INDUSTRIES: Industry[] = [
     cta: 'Discuss a program reporting rule.',
     metaTitle: 'Government Health & Human Services',
     metaDescription:
-      'A service-wait measure depends on which milestone starts the clock. A fictional worked example showing how a program definition changes the implementation and the acceptance test.',
+      'A service-wait measure depends on which milestone starts the clock. A sample worked example showing how a program definition changes the implementation and the acceptance test.',
   },
 
   // ──────────────────────────────────────────────────────────────────────
@@ -245,7 +245,7 @@ export const INDUSTRIES: Industry[] = [
       'Two reports belong to the same incident. One has been submitted. The other was returned for correction and has not been resubmitted. The supervisor asks for a list of reports awaiting approval.',
     rows: [
       ['Request', 'Show reports awaiting supervisory approval.'],
-      ['Source', 'Records procedure (fictional), report review section'],
+      ['Source', 'Records procedure (sample), report review section'],
       ['Operating rule', 'Submitted reports go to the supervisor. Returned reports stay with the author until resubmitted.'],
     ],
     result: 'One report in supervisory review. One in the author correction queue. The incident appears in both views, and in neither queue twice.',
@@ -305,7 +305,7 @@ export const INDUSTRIES: Industry[] = [
     cta: 'Discuss a records workflow.',
     metaTitle: 'Public Safety',
     metaDescription:
-      'A supervisory queue depends on report-level state, not incident-level state. A fictional worked example showing how an agency procedure changes the filter and the transition tests.',
+      'A supervisory queue depends on report-level state, not incident-level state. A sample worked example showing how an agency procedure changes the filter and the transition tests.',
   },
 
   // ──────────────────────────────────────────────────────────────────────
@@ -353,7 +353,7 @@ export const INDUSTRIES: Industry[] = [
     example: `A retailer sells an item with a ${money(RETAIL_LINE.originalPrice)} original price as part of a promotional bundle. The transaction allocates ${money(RETAIL_LINE.allocatedDiscount)} of the bundle discount to that item. The returns policy refunds the amount originally paid for the returned item.`,
     rows: [
       ['Request', 'Support partial returns for promotional bundles.'],
-      ['Source', 'Returns policy (fictional), promotional returns section'],
+      ['Source', 'Returns policy (sample), promotional returns section'],
       ['Operating rule', RETAIL_RULE],
     ],
     result: `${money(RETAIL_LINE.originalPrice)} original price minus ${money(RETAIL_LINE.allocatedDiscount)} allocated discount is a ${money(expectedRefund())} refund.`,
@@ -409,7 +409,7 @@ export const INDUSTRIES: Industry[] = [
     cta: 'Discuss a retail operating rule.',
     metaTitle: 'Retail',
     metaDescription:
-      'A partial return from a promotional bundle depends on the recorded discount allocation. A fictional worked example showing how a returns policy changes the calculation and the test.',
+      'A partial return from a promotional bundle depends on the recorded discount allocation. A sample worked example showing how a returns policy changes the calculation and the test.',
   },
 
   // ──────────────────────────────────────────────────────────────────────
@@ -458,7 +458,7 @@ export const INDUSTRIES: Industry[] = [
       'Two applications are pending. One carries a documented policy exception in a qualifying category. The other is waiting for income documentation. Only the first belongs in the second-approval queue.',
     rows: [
       ['Request', 'Add a queue for applications requiring second approval.'],
-      ['Source', 'Exception procedure (fictional), qualifying categories section'],
+      ['Source', 'Exception procedure (sample), qualifying categories section'],
       ['Operating rule', 'Qualifying documented exceptions go to second approval. Missing documents go to follow-up.'],
     ],
     result: 'Two applications, one status, two destinations. The reason is what routes them.',
@@ -513,7 +513,7 @@ export const INDUSTRIES: Industry[] = [
     cta: 'Discuss a financial workflow exception.',
     metaTitle: 'Banking & Financial Services',
     metaDescription:
-      'Two applications can share a pending status and need different teams. A fictional worked example showing how an exception procedure changes the routing condition and the decision table.',
+      'Two applications can share a pending status and need different teams. A sample worked example showing how an exception procedure changes the routing condition and the decision table.',
   },
 
   // ──────────────────────────────────────────────────────────────────────
@@ -561,7 +561,7 @@ export const INDUSTRIES: Industry[] = [
     example: `A claim spends ${CLAIMS_CLOCK[0].days} days in review, ${CLAIMS_CLOCK[1].days} days waiting for documents, and ${CLAIMS_CLOCK[2].days} more day in review. The carrier pauses the review clock while requested documents are outstanding. This is the same example the homepage uses, from the same fixture.`,
     rows: [
       ['Request', 'Add review days to the claims operations report.'],
-      ['Source', 'Claims Operating Guide (fictional), section 4.2'],
+      ['Source', 'Claims Operating Guide (sample), section 4.2'],
       ['Operating rule', CLAIMS_RULE],
     ],
     result: `${countedDays()} review days across ${elapsedDays()} elapsed days.`,
@@ -613,7 +613,7 @@ export const INDUSTRIES: Industry[] = [
     cta: 'Discuss a claims reporting change.',
     metaTitle: 'Property & Casualty Insurance',
     metaDescription:
-      'Review days and elapsed days are not the same measure. A fictional worked example showing how a carrier rule that pauses the clock changes the calculation and the acceptance test.',
+      'Review days and elapsed days are not the same measure. A sample worked example showing how a carrier rule that pauses the clock changes the calculation and the acceptance test.',
   },
 
   // ──────────────────────────────────────────────────────────────────────
@@ -662,7 +662,7 @@ export const INDUSTRIES: Industry[] = [
       'A service occurs on December 29. The claim arrives on January 4, after the plan version changed on January 1. Under that plan the service date determines the configuration shown on the review screen.',
     rows: [
       ['Request', 'Display the applicable benefit configuration on the claim review screen.'],
-      ['Source', 'Plan documentation (fictional), effective dates section'],
+      ['Source', 'Plan documentation (sample), effective dates section'],
       ['Operating rule', 'The service date selects the effective configuration.'],
     ],
     result: `Display the ${versionForServiceDate(PLAN_CLAIM.serviceDate).label}. A lookup using the receipt date would show the ${versionForServiceDate(PLAN_CLAIM.receiptDate).label}.`,
@@ -722,7 +722,7 @@ export const INDUSTRIES: Industry[] = [
     cta: 'Discuss a plan effective-date scenario.',
     metaTitle: 'Health Insurance',
     metaDescription:
-      'A claim received in January may be governed by December’s plan version. A fictional worked example showing how an effective-date rule changes the lookup and the acceptance test.',
+      'A claim received in January may be governed by December’s plan version. A sample worked example showing how an effective-date rule changes the lookup and the acceptance test.',
   },
 ];
 

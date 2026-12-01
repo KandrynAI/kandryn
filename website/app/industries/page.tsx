@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/industries/' },
   title: 'Industries',
   description:
-    'Six fictional worked examples where a program definition, operating procedure or policy exception changes the correct implementation of a software request.',
+    'Six sample worked examples where a program definition, operating procedure or policy exception changes the correct implementation of a software request.',
 };
 
 const GROUPS = ['Government', 'Retail & Financial Services', 'Insurance'] as const;
@@ -30,8 +30,8 @@ export default function IndustriesPage() {
         </p>
         <p className="body-2" style={{ marginTop: 'var(--space-5)', maxWidth: '68ch' }}>
           Each page below follows one request from the rule behind it to a change a team can review. Every scenario,
-          policy and organization on them is fictional. Kandryn ships no library of industry rules and is not limited
-          to these six: it works with the documented rules your own team supplies, in any sector.
+          policy and organization on them is a sample. Kandryn ships no library of industry rules and is not
+          limited to these six: it works with the documented rules your own team supplies, in any sector.
         </p>
       </Section>
 
