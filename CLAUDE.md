@@ -325,7 +325,7 @@ Renders open views as tab chips (icon + label + close ✕) with a "+" dropdown t
 
 ## 11. UI/UX — the marketing website (`/`, Next.js)
 
-`website/` — Next.js 15 **static export** (`output:'export'` → `out/`, `trailingSlash:true`), app router. Sans-serif design; fonts **Archivo** (display/body) + **JetBrains Mono** (mono). Layout wraps: `SiteHeader`, `CtaBanner`, `SiteFooter`, plus JSON-LD (`organizationLd` + `softwareApplicationLd`). Pages: see the route map in the redesign block below (28 routes); metadata routes `sitemap.ts` / `robots.ts` / `opengraph-image.tsx` (both metadata routes need `export const dynamic = 'force-static'` under static export). Central copy is **final** in `lib/site.ts` (`SITE`, nav, FAQ, steps, benefits, security rows). Contact/Request-Access + Book-a-Walkthrough → `POST /api/contact` → `emailService` (Resend) → `arvind.kandula@venakaninfo.com` + `accounts@venakaninfo.com`. Waitlist → `POST /api/waitlist`. **Marketing copy must avoid fabricated metrics/traction** — product-fact/directional framing only. Build: `cd website && npm install && npm run build`.
+`website/` — Next.js 15 **static export** (`output:'export'` → `out/`, `trailingSlash:true`), app router. Sans-serif design; fonts **Archivo** (display/body) + **JetBrains Mono** (mono). Layout wraps: `SiteHeader`, `CtaBanner`, `SiteFooter`, plus JSON-LD (`organizationLd` + `softwareApplicationLd`). Pages: see the route map in the redesign block below (34 routes); metadata routes `sitemap.ts` / `robots.ts` / `opengraph-image.tsx` (both metadata routes need `export const dynamic = 'force-static'` under static export). Central copy is **final** in `lib/site.ts` (`SITE`, nav, FAQ, steps, benefits, security rows). Contact/Request-Access + Book-a-Walkthrough → `POST /api/contact` → `emailService` (Resend) → `arvind.kandula@venakaninfo.com` + `accounts@venakaninfo.com`. Waitlist → `POST /api/waitlist`. **Marketing copy must avoid fabricated metrics/traction** — product-fact/directional framing only. Build: `cd website && npm install && npm run build`.
 
 **Phased redesign, complete 2026-11-30.** The site was rebuilt in six phases
 against a founder brief. What a later session needs to know:
@@ -382,6 +382,20 @@ against a founder brief. What a later session needs to know:
   overclaims. It is **not wired into `build`**. `npm run lint` is `next lint`
   with no ESLint config and drops into an interactive prompt, so it cannot run
   unattended; `npm run build` does the typecheck.
+- **Two site-wide strings were repointed at the positioning (2026-12-01).**
+  `SITE.tagline`, rendered in the footer brand column of every page, read "An
+  AI delivery assistant for teams whose backlog is bigger than their week."
+  from before the repositioning; it now reads "Deliver business improvements
+  sooner, with the business context behind each change." Its length is
+  constrained, not free: below 640px the footer is a two-column grid and the
+  brand column is about 150px wide, so the full hero sentence ran to 6 and 7
+  lines there. `app/opengraph-image.alt.txt`, the Next file convention behind
+  `og:image:alt` and `twitter:image:alt` on the 22 pages that inherit the
+  parent `openGraph`, carried the same stale line **and an em dash**; the
+  em-dash pass never scanned it because it is a `.txt` and `check:copy`'s
+  ceilings cover two `.ts`/`.tsx` files. Write that file with **no trailing
+  newline**: Next reads it verbatim, so one puts a literal line break inside
+  the `content` attribute of both meta tags.
 - **Examples are labelled "Sample"**, the word "fictional" having been removed
   from the site on 2026-12-01 at the owner's instruction. The badge is
   `SampleTag` in `components/marketing/ui.tsx`, and the industry, use-case and
@@ -659,17 +673,20 @@ nobody sends. The page is now the quickstart and the changelog, both real.
 
 Still open:
 
-- **Write two or three real guides, then bring the cards back.** The obvious
-  candidates are the ones a pilot actually needs: writing acceptance criteria
-  an agent can implement, scoping a first work item, and configuring the
-  security gate as a required check. Cards first and writing later is exactly
-  how the fabricated version happened — write the guide, then add the card.
+- **Done (`5916d50`): the three guides were written and the cards are back.**
+  `/resources/acceptance-criteria/`, `/resources/scope-a-work-item/` and
+  `/resources/require-the-security-check/`, with their spines in
+  `website/lib/content/guides.ts` and each card's count read from the array it
+  describes. The rule that produced them holds for any fourth: write the guide,
+  then add the card. Cards first is exactly how the fabricated version
+  happened.
 - **Phase 3 design pass** — extending the homepage's one-idea-per-section
-  pattern to `/how-it-works`, `/integrations` and `/security`. Claims on those
+  pattern to `/how-it-works`, `/integrations` and `/trust`. Claims on those
   pages are now correct; their layout is not yet rebuilt. `/resources` was
-  rebuilt alongside its content cut.
-- The homepage and these corrections live on `claude/repo-setup-6osjsy` and are
-  deliberately **not** merged to `main`.
+  rebuilt alongside its content cut. (`/security` is **not** one of them: it is
+  a `noindex` stub that 308s to `/trust/#boundaries`, not a page.)
+- Everything here is **merged to `main`** as of 2026-12-02. The branch
+  `claude/repo-setup-6osjsy` and `main` point at the same commit.
 
 ---
 
