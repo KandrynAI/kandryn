@@ -4,7 +4,9 @@
 > the **UI/UX**, the **functional flows**, and the **technical architecture**. Kept current
 > with the shipped app (kandryn.com + app.kandryn.com). Sections 1 to 10 were
 > reconciled line by line against the code on **2026-12-02**, through migration
-> `0053`. Where this file and the code disagree, the code won and this file was
+> `0053`; sections 11 to 15 the same day. §11 (the marketing site) was checked
+> and needed no correction: its route count, redirect count, fixture count and
+> ledger keys all match. Where this file and the code disagree, the code won and this file was
 > corrected; the corrections are noted inline so a reader can see what moved.
 
 ---
@@ -524,8 +526,12 @@ DevOps are later phases.**
   the default CSP requires every script and asset to come from the same
   resource. `static/` is **gitignored**: `forge deploy` uploads what is on disk,
   so a deploy without `npm run build` ships a blank panel.
-- `manifest.yml` ships **without `app.id`** — `forge register` writes it, and
-  that change is committed (`2c22b02`). **`app.runtime` is required as well**,
+- `manifest.yml` **now carries `app.id`** —
+  `ari:cloud:ecosystem::app/f593edde-9bc1-4f0d-8c98-ab8d85494979`, written by
+  `forge register` and committed (`2c22b02`). This file said it "ships without
+  `app.id`" until 2026-12-02, which was true before the register ran and is the
+  opposite of what is on disk now. **So `forge register` is done**; see §14 for
+  what that leaves. **`app.runtime` is required as well**,
   even with no Forge functions: `forge lint` refuses the manifest without it,
   and `nodejs24.x` is the recommended value. The Forge CLI also pins a Node
   **patch** floor (`^24.22.1` at the time of writing), so Node 24.16 is refused
@@ -569,7 +575,10 @@ DevOps are later phases.**
 | `RUN_EVENTS_ENABLED` | ❌ | Kill switch for the live run timeline (0044). `"false"` ⇒ `createRunEmitter` hands back the identity emitter and nothing is recorded. Run behaviour is identical either way |
 | `GRAPHIFY_SERVICE_URL` | ❌ | Graphify microservice base URL (optional; enables server-side auto-indexing) |
 | `GRAPHIFY_SERVICE_SECRET` | ❌ | Shared secret for Graphify microservice auth (`x-service-secret`) |
-| `SESSION_SECRET` | ❌ | Session signing |
+| `CONFIG_ENCRYPTION_KEY` | ⚠️ | **Was missing from this table entirely.** AES-256-GCM at rest for `integration_configs` (§6). Unset means every stored credential sits in the clear, and nothing warns you |
+| `CORS_ALLOWED_ORIGINS` | ❌ | Declared in `lib/env.ts`; also absent from this table before 2026-12-02 |
+| `GIT_PROVIDER` / `LOG_LEVEL` | ❌ | Read from `process.env` but **not declared in `lib/env.ts`**, so startup validation does not know about them |
+| `SESSION_SECRET` | ❌ | **Declared and unused.** `lib/env.ts` lists it `critical: false` and nothing reads it: there is no `express-session`, no cookie-session and no signed cookie anywhere in the server. The "Session signing" note here implied a mechanism that does not exist |
 | `KANDRYN_ANTHROPIC_API_KEY` / `KANDRYN_OPENAI_API_KEY` | ❌ | The platform credentials behind **Use Kandryn Agents** (0045). **Both** must be set or the option is unavailable and the server refuses to save it. Read only by `services/modelKey.ts`; never sent to a browser, never stored, never logged. Deliberately NOT named `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` — see the row below |
 | `KANDRYN_AGENTS_DAILY_RUN_CAP` | ❌ | Daily ceiling on Kandryn-funded runs, counted **per workspace** since 0046 (the workspace is what chose to spend Kandryn's money; a per-user cap on a shared decision lets a ten-person team spend ten times a one-person team). Falls back to per-user with no workspace. Unset, `0`, negative or unparseable = **off** (the default). Enforced at run creation in `routes/runs.ts`, beside the pending-run cap |
 | `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` | ❌ | **Read by nothing in this codebase**, but both provider SDKs default `apiKey` from exactly these names, and a JS default parameter fires on `undefined`. Setting either here silently funds any call whose resolved key is absent, with no record of it. Leave them unset. Real per-user values live in `integration_configs` |
@@ -586,6 +595,7 @@ pnpm --filter @workspace/api-server run typecheck
 pnpm --filter @workspace/dev-copilot run typecheck
 PORT=3000 BASE_PATH=/api node artifacts/api-server/build.mjs               # esbuild bundle (verify API build)
 PORT=3000 BASE_PATH=/app pnpm --filter @workspace/dev-copilot run build    # Vite build (needs PORT + BASE_PATH)
+pnpm run test                 # every artifact's own test script (node --test), excl. mockup-sandbox
 pnpm run db:migrate           # drizzle-kit push (prod additive: apply docs/db/*.sql in Supabase)
 cd website && npm run build   # Next.js static export
 ```
@@ -599,23 +609,27 @@ These are the natural next tasks; none are blocking today:
 - **Work-item inline edit UI** — `PATCH /api/work-items/:id` exists (local edit; only `done` propagates to the PLM), but there's no board/detail edit form or drag-between-columns yet.
 - **PLM status propagation beyond `done`** (e.g. mark In Progress when a run starts) — deferred; adds write scope.
 - **Legacy vs. new flow** — the single-task flow (`/tasks`, `/workspace`, `taskActions.ts`, OpenAPI codegen) coexists with the project/board/runs flow; eventual consolidation.
-- **Shell consistency** — the sidebar was quieted (Claude-Code style); TabBar and page headers could follow.
+- **Shell consistency** — this item referred to a `Sidebar.tsx` that **no longer exists** (see §10: the rail is `CommandRail.tsx`). Restated: the rail and TopBar are quiet; `TabBar` and the page headers have not been brought to the same register.
 - **Git-provider auth errors surface raw.** A commit against an expired PAT
   renders GitHub's own string — `Bad credentials - https://docs.github.com/rest`
-  — in the toast (`run-detail.tsx:297`, same shape in `TestStage.tsx:113` and
-  `WorkspacePage.tsx:207`). It names neither the cause nor the remedy, and PATs
+  — in the toast (**`run-detail.tsx:319`**; this file said line 297, which is
+  now blank. Same shape in `TestStage.tsx:113` and `WorkspacePage.tsx:207`,
+  both still accurate). It names neither the cause nor the remedy, and PATs
   expire by design, so this recurs for every pilot. A 401 from the git provider
   should read "Your GitHub token is invalid or expired — update it in Settings",
   with a link. Confirmed in production once already.
 - **`github-sync` can overwrite a working PAT with a dead token.**
-  `routes/config.ts:105-110` comments "Verify the token is usable", computes
-  `ghRes.ok` on line 109 — and then calls `saveConfigs` on line 110 regardless.
+  **`routes/config.ts:166-173`** (this file said 105-110; the handler moved to
+  line 148). It comments "Verify the token is usable", computes `ghRes.ok` on
+  line 170 **only to pick the login name**, then calls `saveConfigs`
+  unconditionally on line 171. **Re-confirmed live on 2026-12-02.**
   `useGitHubSync` runs once per browser session after sign-in, so a stale Clerk
   OAuth token can silently replace a PAT the user pasted. Only fires when GitHub
   social login is enabled for that Clerk user, which is why it has not bitten
   yet. Fix: make the save conditional on `ghRes.ok`, and do not downgrade a
   credential that already works.
-- **Two Archivo weights are dead payload.** `website/app/layout.tsx:12` loads
+- **Two Archivo weights are dead payload.** `website/app/layout.tsx:5` (this
+  file said line 12) loads
   `['400','500','600','700','800','900']`, but the lighter type scale dropped
   800 and 900 from use — nothing on the site sets either. They still ship as
   `@font-face` rules and downloadable files (three subsets each: latin,
@@ -629,7 +643,7 @@ These are the natural next tasks; none are blocking today:
 - **Jira backlog rank is not synced**, so the `out_of_rank` finding is Azure-DevOps-only. Jira's rank is a LexoRank string on a per-site custom field, which needs a `/field` discovery request per sync — skipped for the weakest of the eight finding types.
 - **`projects.confidence_threshold` default 0.6 is still uncalibrated**, and there is now one real data point against it: run #36 scored **exactly 0.6** and passed the gate (`score < threshold`), then failed on a hallucinated edit anchor. The signal called the plan marginal and was right. `runs.agent_failures` (0039) accumulates similar evidence — `SELECT agent_failures FROM runs WHERE agent_failures IS NOT NULL` says whether a dropped agent is a one-off or a pattern.
 - **UI style profile: shipped, deterministic only** (0042). The profile is read by static parsing — postcss for CSS variables, `@babel/parser` for Tailwind and theme configs, a file-marker scan for UI roots — and nothing in the customer's repository is executed, imported or evaluated. A value that is not statically readable becomes a warning, not a guess. PR-B injects it into generation only, after planning, and only when the plan touches interface files. Later, if it earns its way: a model-written conventions summary, Figma token import, and a style-check agent that reviews a diff against the profile.
-- **Jira app (Forge): phase 1 backend shipped (0043), panel not yet.** `forgeAuth`, the installation registry, the typed-code linking flow and the read-only issue endpoint are in, with the data-layer checks in `scripts/jiraext-verify/`. The `/integrations/jira/link` page shipped with PR-B and the Forge app with PR-C (`integrations/jira-forge/`, §11b). **What remains is not code:** `forge register` on a machine with an Atlassian login, `FORGE_APP_ID` into Vercel, then deploy and install on a site. Until that id is set, every ext route answers 503. Nothing in the sandbox could run `forge lint`, `forge deploy` or `forge install` — the CLI needs a login — so the manifest is verified against the current docs and a typecheck, not against a real deploy. Deliberately out of phase 1: a Run button, any write to Jira, board or project pages, Azure DevOps, and a Marketplace listing. Two accepted limits, both recorded above: matching is by Jira **key** (a moved issue breaks until re-sync) and declaring a remote **forfeits "Runs on Atlassian"**. Open question for before any Marketplace step: **Atlassian's personal-data-reporting duties could not be verified** — the official API page 404'd during the investigation and only stale community threads were reachable, which disagree on whether an account id alone is personal data.
+- **Jira app (Forge): phase 1 backend shipped (0043), panel not yet.** `forgeAuth`, the installation registry, the typed-code linking flow and the read-only issue endpoint are in, with the data-layer checks in `scripts/jiraext-verify/`. The `/integrations/jira/link` page shipped with PR-B and the Forge app with PR-C (`integrations/jira-forge/`, §11b). **What remains is not code, and is now shorter than it was:** `forge register` **has been run** and the resulting `app.id` is committed in `manifest.yml` (see §11b), so what is left is `FORGE_APP_ID` into Vercel, then `npm run build` (the panel's `static/` is gitignored, so a deploy without it ships a blank panel), `forge deploy` and `forge install` on a site. Until that id is set, every ext route answers 503. Nothing in the sandbox could run `forge lint`, `forge deploy` or `forge install` — the CLI needs a login — so the manifest is verified against the current docs and a typecheck, not against a real deploy. Deliberately out of phase 1: a Run button, any write to Jira, board or project pages, Azure DevOps, and a Marketplace listing. Two accepted limits, both recorded above: matching is by Jira **key** (a moved issue breaks until re-sync) and declaring a remote **forfeits "Runs on Atlassian"**. Open question for before any Marketplace step: **Atlassian's personal-data-reporting duties could not be verified** — the official API page 404'd during the investigation and only stale community threads were reachable, which disagree on whether an account id alone is personal data.
 - **Domain context at connect (schema and extractor shipped; review and injection are not).** The plumbing shipped first: ancestor context (0040), uploaded reference documents with retrieval (0041), the UI style profile (0042). **PR 2a** added the schema and the review gate as database CHECKs (0052); **PR 2b** added the extractor, which writes `proposed` rules with evidence. What remains: **2c**, the review queue where a workspace admin confirms or rejects, and **2d**, injecting only `confirmed` rules into prompts. Until 2c exists the rows are inert by construction, and documents remain reference material, deliberately not authority.
 
 ### Domain context at connect — design notes
@@ -766,7 +780,7 @@ Still open:
 - **Postgres `jsonb` reorders object keys.** A value round-tripped through the database comes back deep-equal but not string-equal, so anything hashed or compared must be canonicalised first (`sequenceRecordHash.canonicalJson`) — hashing the stored form would never match hashing what was written.
 - **`drizzle-kit push` creates tables but not triggers** (see §6). It also does not fail or warn, so the gap is invisible.
 - **`drizzle-kit push` DROPS an index it cannot see in the Drizzle schema.** A partial unique index or a GIN index written only in a `docs/db/*.sql` migration is deleted by the next `db:migrate`, silently — 0041's `knowledge_sources_hash_uq` and `knowledge_chunks_tsv_idx` were both proposed for deletion until they were declared in the schema (`uniqueIndex().where(sql…)` and `index().using("gin", t.tsv)`). A stored generated column survives if declared via `customType`. Verify any new index by running push against a throwaway database and reading the statement list — push prints what it is about to drop.
-- **Data-layer checks live in `artifacts/api-server/scripts/sequence-verify/`**, not `pnpm test` — they need `DATABASE_URL` and they truncate the tables they use. Its README has the throwaway-Postgres recipe; `artifacts/api-server/tsconfig.json` includes `scripts` so they are typechecked.
+- **Data-layer checks live in `artifacts/api-server/scripts/`**, not `pnpm test` — **nine suites**, not just `sequence-verify` (see §9 for the list). They need `DATABASE_URL` and they truncate the tables they use. Its README has the throwaway-Postgres recipe; `artifacts/api-server/tsconfig.json` includes `scripts` so they are typechecked.
 - **Knowledge upload "The related resource does not exist" means the bucket is wrong.** Supabase Storage answers `POST /object/upload/sign/<bucket>/<path>` with a 404 worded that way when the bucket is not in the project `SUPABASE_URL` points at — check the bucket name against `KNOWLEDGE_BUCKET` (default `project-knowledge`) and that both belong to the same Supabase project. The route now returns `503 STORAGE_BUCKET_MISSING` naming the bucket instead of relaying that string.
 - **Never execute, import, `require` or `eval` anything from a customer repository.** The UI style extractor (0042) reads Tailwind and theme configs with `@babel/parser` and CSS with postcss, statically. Running a config would run the customer's code inside the API function; a value that is not statically readable is recorded as a warning and skipped.
 - **`stack_profile.frontend` is not a framework detector.** It is `has("angular.json") ? "angular" : has("vue.config") ? "vue" : has("package.json") ? "react" : "none"`, so every repository with a `package.json` reports `react`, and Next/Svelte/Solid/Razor have no value at all. Do not use it to decide whether a feature applies — scan for file markers (what `uiStyle/components.ts` does).
