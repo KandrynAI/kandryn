@@ -328,11 +328,45 @@ Global `Toaster`. Routing = **wouter**, data = **TanStack Query** + a plain-`fet
 client. **The workspace nav is Dashboard / Repositories / History / Reports** —
 Tasks is no longer on it, and Reports was never in this file.
 
-### Design language (Claude-Code-inspired)
-- Dense, quiet, monochrome. Tokens live in **`src/index.css`** (dark is default `.dark`; light mirrors). Accent is **teal** `--accent-blue:#19c39a` (misnamed). Key dark tokens: `--bg-app:#0b1110`, `--bg-surface:#0f1614`, `--bg-raised:#141b18`, `--bg-hover:#1b2420`, `--hairline:#1e2a26`, `--text-primary:#e6efea`, `--text-secondary:#8fa39a`, `--text-muted:#5c6e66`. Type scale `--fs-2xl…--fs-xs` (22→11px). Fonts **Inter** + **JetBrains Mono**. **Do not** re-point to the legacy `src/styles/tokens.css` blue palette.
+### Design language
+**Rewritten 2026-12-02: every value this section carried was stale.** It
+described a dark-default, teal-accented palette. The app is now **light by
+default with a blue accent**, and the old token names survive only as aliases,
+which is why they still grep while their values do not match.
 
-### Sidebar (`components/layout/Sidebar.tsx`)
-Small type, **monochrome single-color SVG icons** (muted, brighten to primary on hover/active), quiet bordered actions. Top→bottom: logo + "Kandryn" wordmark; **Projects** switcher (dropdown → board / "New project…"); **repository** switcher (dropdown → set active / "Manage"); a quiet bordered **New task** button; **Search tasks** (⌘K → `/tasks`); **Workspace** nav (Dashboard/Tasks/Repositories/History) with a subtle active background; footer with **Azure/Jira** status dots (green when connected), **theme toggle** ("Light/Dark mode"), user avatar+name, and **Settings** + **Sign out** icon buttons. Collapses to an icon rail below 1100px.
+- Tokens live in **`src/index.css`**, in a single **`:root`**. There is **no
+  `.dark` block**: the only mention of `dark` is the Tailwind
+  `@custom-variant` on line 6, so the "dark is default, light mirrors" note was
+  backwards.
+- The real base palette is the **`--c-*`** set: `--c-bg:#ffffff`,
+  `--c-surface:#f7f8f9`, `--c-raised:#f0f2f4`, `--c-border:#e2e5e9`,
+  `--c-ink:#141618`, **`--c-blue:#1a56db`**, plus `--c-green`, `--c-red` and
+  `--c-amber` with their `-bg` pairs.
+- **The old names are aliases now**, not literals: `--bg-surface:
+  var(--c-surface)`, `--hairline: var(--c-border)`, `--text-primary:
+  var(--c-ink)` and, the one most likely to mislead, **`--accent-blue:
+  var(--c-blue)`** — a name that was called "misnamed" for being teal and is
+  now accurate. `--bg-app` is a literal `#ffffff`.
+- Fonts **Inter** + **JetBrains Mono**.
+- `src/styles/tokens.css` still exists and **nothing imports it**. The old
+  warning here said not to re-point at its "legacy blue palette"; the live
+  palette is blue, from `index.css`, so that warning now reads as the opposite
+  of the truth. Treat the file as dead until someone deletes it.
+
+### CommandRail (`components/layout/CommandRail.tsx`)
+The left rail, and **the file that replaced `Sidebar.tsx`**. Monochrome
+single-colour icons, muted, brightening on hover and active. Top to bottom: the
+logo, linking to Dashboard, then **Repositories, History, Reports**; at the foot,
+**Help**, **Settings** and an account menu.
+
+**What the old `Sidebar.tsx` description claimed that is now nowhere:** a
+Projects switcher, a repository switcher, a "New task" button, a ⌘K task search,
+Azure and Jira status dots, a theme toggle, and a Tasks entry in the nav. The
+project switching and the credential hints moved to `ContextPanel.tsx`; the rest
+has no equivalent in the current shell. A 2026-12-02 pass replaced the §10
+shell paragraph but left this subsection standing, so the file described a
+deleted component twenty lines after saying it did not exist. If you find
+another description of a `Sidebar`, it is this one's sibling and it is wrong.
 
 ### TabBar (`components/layout/TabBar.tsx`)
 Renders open views as tab chips (icon + label + close ✕) with a "+" dropdown to open Tasks/Repositories/Dashboard/History/Settings. `open(href)` focuses an existing tab or opens a new one.
