@@ -848,13 +848,13 @@ function mdToHtml(md: string): string {
   const blocks: string[] = [];
   const src = md.replace(/```(\w+)?\n([\s\S]*?)```/g, (_m, _lang, code) => {
     blocks.push(`<pre><code>${esc(code)}</code></pre>`);
-    return ` BLOCK${blocks.length - 1} `;
+    return `\u0000BLOCK${blocks.length - 1}\u0000`;
   });
   const out: string[] = [];
   let inList = false;
   const closeList = () => { if (inList) { out.push("</ul>"); inList = false; } };
   for (const raw of src.split("\n")) {
-    const bm = raw.match(/^ BLOCK(\d+) $/);
+    const bm = raw.match(/^\u0000BLOCK(\d+)\u0000$/);
     if (bm) { closeList(); out.push(blocks[Number(bm[1])]); continue; }
     const inline = esc(raw.trimEnd())
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
