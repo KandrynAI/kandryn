@@ -2,8 +2,10 @@
 
 > Single source of truth for continuing development. Covers **what the product does**,
 > the **UI/UX**, the **functional flows**, and the **technical architecture**. Kept current
-> with the shipped app (kandryn.com + app.kandryn.com). Last reconciled against the
-> codebase on 2026-11-18, through migration `0051`.
+> with the shipped app (kandryn.com + app.kandryn.com). Sections 1 to 10 were
+> reconciled line by line against the code on **2026-12-02**, through migration
+> `0053`. Where this file and the code disagree, the code won and this file was
+> corrected; the corrections are noted inline so a reader can see what moved.
 
 ---
 
@@ -22,7 +24,7 @@ Three deployables share one backend + database:
 - **App** (`artifacts/dev-copilot`) — authenticated React SPA at `/` on app.kandryn.com
 - **API** (`artifacts/api-server`) — Express 5 REST server at `/api` on app.kandryn.com
 
-> `artifacts/kandryn` (older Vite marketing site) and `artifacts/mockup-sandbox` still exist but are **not deployed** — the Next.js `website/` superseded the Vite site.
+> `artifacts/blue-mantis` (older Vite marketing site) and `artifacts/mockup-sandbox` still exist but are **not deployed** — the Next.js `website/` superseded the Vite site. The directory is `blue-mantis`, not `kandryn`; this file called it `artifacts/kandryn` until 2026-12-02 and no such directory has ever existed.
 
 ---
 
@@ -40,7 +42,7 @@ root of app.kandryn.com (`/sign-in`, not `/app/sign-in`). It also needs
 `ENABLE_EXPERIMENTAL_COREPACK=1` and Node 24 — Vercel otherwise infers pnpm 9 from
 `lockfileVersion: 9.0` and the pnpm-workspace overrides fail to match.
 
-- **Cron:** `vercel.json → crons: [{ path: "/api/internal/dispatch-runs", schedule: "*/5 * * * *" }]`.
+- **Cron: there are TWO**, both in the root `vercel.json` — `/api/internal/dispatch-runs` every five minutes (`*/5 * * * *`), and `/api/internal/audit-cleanup` daily at 03:00 UTC (`0 3 * * *`). Only the first was documented here before 2026-12-02.
 - Always use **relative URLs** (`/api/...`) or `import.meta.env.BASE_URL` in app code.
 - **Runtime testing happens on the Vercel deploy.** The sandbox has no live Supabase/Clerk/PLM/Git/Resend/cron — verify with typecheck + build + the esbuild bundle, then smoke-test flows after deploy. (You *can* stand up an ephemeral local Postgres for data-layer checks: `initdb`/`pg_ctl` as the `nobody` user, `drizzle-kit push`, then a `tsx` script inside `artifacts/api-server`.)
 
@@ -52,18 +54,26 @@ root of app.kandryn.com (`/sign-in`, not `/app/sign-in`). It also needs
 website/            Next.js 15 marketing site (/) — standalone npm project, NOT in the pnpm workspace
 artifacts/
   api-server/       Express 5 REST API (/api); esbuild → dist/serverless.mjs for Vercel
-  dev-copilot/      React + Vite app (/app)
-  kandryn/      Legacy Vite marketing site — not deployed
+  dev-copilot/      React + Vite app (app.kandryn.com, built with BASE_PATH=/)
+  blue-mantis/      Legacy Vite marketing site — not deployed
   mockup-sandbox/   Local component preview — not deployed
+graphify-service/   Python knowledge-graph microservice (clones a repo, runs
+                    `graphify extract`, POSTs the graph back). Top level, not in
+                    artifacts/, and not in the pnpm workspace
 integrations/
   jira-forge/       Jira Cloud app (Forge) — standalone npm project, NOT in the pnpm workspace
 lib/
   api-spec/  api-client-react/  api-zod/   OpenAPI + Orval codegen (LEGACY task flow only)
-  db/               Drizzle ORM schema + Supabase Postgres client
-shared/types/       task.ts, codeSuggestion.ts, stack.ts
+  db/               Drizzle ORM schema + Supabase Postgres client (24 schema files)
+shared/types/       21 files, not the three this file used to name. task.ts,
+                    codeSuggestion.ts and stack.ts plus aegisResult, agentKey,
+                    auditLog, branding, changePlan, coherence, domainRule,
+                    graphifyGraph, logo, narratiaResult, repoSetup, reviewResult,
+                    reviewScan, runEvent, scoreBreakdown, sequence, team, testCase
+attached_assets/    Static design assets; nothing imports from it at build time
 docs/
   ARCHITECTURE.md   End-to-end structure (companion doc)
-  db/*.sql          Idempotent DDL to apply in Supabase by hand
+  db/*.sql          Idempotent DDL to apply in Supabase by hand (49 files)
 scripts/            @workspace/scripts
 ```
 
@@ -73,8 +83,8 @@ scripts/            @workspace/scripts
 
 | Layer | Choice |
 |---|---|
-| Runtime | Node.js 24 · TypeScript 5.9 (strict) |
-| Package manager | pnpm workspaces (except `website/` = npm) |
+| Runtime | Node.js 24 · TypeScript `~5.9.2` at the root (strict). **`website/` pins its own `typescript@5.7.3`** because it is outside the workspace |
+| Package manager | pnpm **11.8.0** (`packageManager` in the root package.json), workspaces, except `website/` = npm. Shared dependency versions live in the **`catalog:`** block of `pnpm-workspace.yaml`, so a package.json showing `drizzle-orm: catalog:` is resolved there (currently `^0.45.2`) |
 | API | Express 5 |
 | DB | PostgreSQL (Supabase) + Drizzle ORM |
 | Validation | Zod (`zod/v4`) — inline in newer routes; `drizzle-zod` for insert schemas |
@@ -91,8 +101,8 @@ scripts/            @workspace/scripts
 Standalone **Clerk production instance** (`pk_live_…`), Frontend API at `clerk.kandryn.com`, not Replit-managed.
 - **The publishable key is the single source of truth** — it base64-encodes its own Frontend API host. Do **not** derive it from the request/browser host (removed in `d2f13ed`): on app.kandryn.com that yields `clerk.app.kandryn.com`, which does not exist. `CLERK_PUBLISHABLE_KEY` must be set server-side or `clerkMiddleware()` throws "Publishable key is missing" on every request.
 - **Backend:** `@clerk/express` — `clerkMiddleware` in `app.ts`; `requireAuth` gates all authenticated `/api` routes and sets `req.userId`.
-- **Frontend:** `@clerk/react` — `ClerkProvider` wraps the app; unauthenticated → `/app/sign-in`.
-- **Sign-in is intentionally simplified** (`App.tsx` + `HideClerkDevBadge`): Clerk "Development mode" badge hidden, GitHub/Google social logins hidden, "Sign up" replaced by **"Request Your Access"** → a full-page link to the marketing **`/contact/`** page. Clerk sign-up still exists at `/app/sign-up`.
+- **Frontend:** `@clerk/react` — `ClerkProvider` wraps the app; unauthenticated → **`/sign-in`**. `App.tsx` derives it as `import.meta.env.BASE_URL` with the trailing slash stripped, and the app project builds with `BASE_PATH=/`, so in production there is no `/app` prefix. This file said `/app/sign-in` until 2026-12-02, contradicting §2 two screens earlier.
+- **Sign-in is intentionally simplified** (`App.tsx` + `HideClerkDevBadge`): Clerk "Development mode" badge hidden, GitHub/Google social logins hidden, "Sign up" replaced by **"Request Your Access"** → a full-page link to the marketing **`/contact/`** page. Clerk sign-up still exists at **`/sign-up`** (not `/app/sign-up`; same `BASE_URL` derivation).
 - **GitHub OAuth auto-sync:** `POST /api/auth/github-sync` upserts the Clerk-held token as `GITHUB_TOKEN` (via `useGitHubSync`). Since GitHub login is hidden, in practice users paste a `GITHUB_TOKEN` PAT in **Settings**.
 - Env: `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_PUBLISHABLE_KEY`.
 
@@ -102,7 +112,7 @@ Standalone **Clerk production instance** (`pk_live_…`), Frontend API at `clerk
 
 PostgreSQL on **Supabase**. Schema in `lib/db/src/schema/`. **All PKs are `serial` integers** (a uuid FK can't reference a serial PK). **Every query scoped to `userId`** — no global data.
 
-`pnpm run db:migrate` = **`drizzle-kit push`**. For **additive** prod changes, also add an idempotent `docs/db/NNNN_*.sql` and apply it in the Supabase SQL editor before deploying (else the new column 500s the write path). Applied so far: `0001_projects_runs_hierarchy.sql`, `0002_runs_committed_suggestion.sql`. Later additive migrations to apply in Supabase before deploy: `0007_test_cases.sql`, `0008_score_breakdown.sql`, `0009_veria_review.sql`, `0010_graphify_graph.sql`, `0011_run_graph_context.sql`, `0012_test_script.sql`, `0013_run_stack.sql`, `0014_aegis.sql`, `0015_narratia.sql`, `0016_aegis_remediation.sql`, `0017_multitenancy.sql`, `0018_audit_log.sql`, `0019_repositories_project_scope.sql`, `0020_per_project_repositories.sql`, `0021_graph_status.sql`, `0022_suggestion_files.sql`, `0023_suggestion_file_source_sha.sql`, `0024_suggestion_file_diff.sql`, `0025_change_plans.sql`, `0026_suggestion_file_deviation.sql`, `0027_suggestion_superseded.sql`, `0028_coherence.sql`, `0029_confidence_gate.sql`, `0030_model_pinning.sql`, `0031_audit_retention_override.sql`, `0032_segregation_of_duties.sql`, `0033_audit_hash_chain.sql`, `0034_aegis_override.sql`, `0035_baseline_scan.sql`, `0036_baseline_file_paths.sql`, `0037_baseline_model.sql`, `0038_sequence_guard.sql`, `0039_agent_failures.sql`, `0040_context_manifest.sql`, `0041_project_knowledge.sql`, `0042_ui_style_profiles.sql`, `0043_jira_forge.sql`, `0044_run_events.sql`, `0045_agent_key_source.sql`, `0046_workspace_settings.sql`, `0047_graph_index_claim.sql`, `0048_repository_setup_choice.sql`, `0049_baseline_scan_scope.sql`, `0050_baseline_actual_cost.sql`, `0051_review_scans.sql`, `0052_domain_rules.sql`, `0053_personal_credentials_default.sql`.
+`pnpm run db:migrate` = **`drizzle-kit push`**. For **additive** prod changes, also add an idempotent `docs/db/NNNN_*.sql` and apply it in the Supabase SQL editor before deploying (else the new column 500s the write path). Applied so far: `0001_projects_runs_hierarchy.sql`, `0002_runs_committed_suggestion.sql`. Later additive migrations to apply in Supabase before deploy: `0007_test_cases_rich.sql` (**that is the filename on disk**; this file said `0007_test_cases.sql`), `0008_score_breakdown.sql`, `0009_veria_review.sql`, `0010_graphify_graph.sql`, `0011_run_graph_context.sql`, `0012_test_script.sql`, `0013_run_stack.sql`, `0014_aegis.sql`, `0015_narratia.sql`, `0016_aegis_remediation.sql`, `0017_multitenancy.sql`, `0018_audit_log.sql`, `0019_repositories_project_scope.sql`, `0020_per_project_repositories.sql`, `0021_graph_status.sql`, `0022_suggestion_files.sql`, `0023_suggestion_file_source_sha.sql`, `0024_suggestion_file_diff.sql`, `0025_change_plans.sql`, `0026_suggestion_file_deviation.sql`, `0027_suggestion_superseded.sql`, `0028_coherence.sql`, `0029_confidence_gate.sql`, `0030_model_pinning.sql`, `0031_audit_retention_override.sql`, `0032_segregation_of_duties.sql`, `0033_audit_hash_chain.sql`, `0034_aegis_override.sql`, `0035_baseline_scan.sql`, `0036_baseline_file_paths.sql`, `0037_baseline_model.sql`, `0038_sequence_guard.sql`, `0039_agent_failures.sql`, `0040_context_manifest.sql`, `0041_project_knowledge.sql`, `0042_ui_style_profiles.sql`, `0043_jira_forge.sql`, `0044_run_events.sql`, `0045_agent_key_source.sql`, `0046_workspace_settings.sql`, `0047_graph_index_claim.sql`, `0048_repository_setup_choice.sql`, `0049_baseline_scan_scope.sql`, `0050_baseline_actual_cost.sql`, `0051_review_scans.sql`, `0052_domain_rules.sql`, `0053_personal_credentials_default.sql`.
 
 > **`drizzle-kit push` does not create triggers.** `0033` (audit hash chain) and `0038` (override immutability) both install one, and a database brought up by push alone has the tables without them — every other check passes while the rows are silently mutable. Those two must be applied by hand.
 
@@ -111,7 +121,7 @@ PostgreSQL on **Supabase**. Schema in `lib/db/src/schema/`. **All PKs are `seria
 | `repositories` | `id`, `user_id`, `name`, `provider` (`github`\|`azure-repos`), `url` (nullable — cleared when flagged), `default_branch`, `project_id` (**owning project — single source of truth for the binding (0020); resolve via `repositories WHERE project_id=…`**, plain int FK in SQL only), `needs_reconfiguration` bool, `needs_verification` bool (set on migration-cloned rows), `stack_profile` jsonb, `graph_json`/`graph_built_at`/`graph_node_count`, `graph_status` (`idle`→`queued`→`indexing`→`succeeded`\|`failed`\|`stale`; `queued` added 0048)/`graph_error`, `graph_started_at`/`graph_triggered_by` (**0047 — what makes `indexing` a CLAIM rather than a state; stale after 30 min so a lost callback cannot wedge a repository**), `setup_choice`/`setup_completed_at`/`setup_error` (0048 — the connect-time instruction, whether it was acted on, and why not), `created_at` |
 | `projects` | `id`, `user_id`, `name`, `plm_provider` (`jira`\|`azure-devops`), `plm_project_key`, `plm_project_name`, `repository_id` (**@deprecated 0020 — no longer written; nullable; the binding lives on `repositories.project_id`**), `default_target`, `setup_choice` (0048 — the wizard's answer, kept as a DEFAULT because the wizard asks before a repository exists), `last_synced_at`. **Unique (user_id, plm_provider, plm_project_key)** |
 | `tasks` (= work items) | base task fields + `project_id` FK (cascade), `parent_id` self-FK (set null), `item_type` (`epic`/`story`/`task`/`bug`/`test_case`), `plm_url`, `plm_status`, `plm_updated_at`. Status: `open`/`in-progress`/`review`/`done`/`blocked`. Indexed on user_id, project_id, parent_id |
-| `runs` | `id`, `user_id`, `project_id`, `work_item_id`, `repository_id` (**snapshot of the target repo taken at run creation (0020); `executeRun`/`commitFromSuggestion` read it via `getRunRepository`**, plain int FK in SQL), `status` (`scheduled`/`queued`/`running`/`succeeded`/`failed`/`canceled`), `trigger` (`manual`\|`scheduled`), `refine_prompt`, `auto_commit`, `scheduled_at`/`started_at`/`finished_at`, `error`, `pr_url`, `commit_hash`, `committed_suggestion_id` (plain int, no FK — avoids a schema import cycle), `agent_key_source` (`own`\|`kandryn`, 0045 — **whose model credentials this run spent, stamped at creation from the run OWNER's preference; the source only, never a key**; null = created before the column), `context_manifest` jsonb (**what project context the run's prompts carried (0040) — identifiers, paths and counts only, never the pack text**). Indexed on user_id, (status, scheduled_at) |
+| `runs` | `id`, `user_id`, `project_id`, `work_item_id`, `repository_id` (**snapshot of the target repo taken at run creation (0020); `executeRun`/`commitFromSuggestion` read it via `getRunRepository`**, plain int FK in SQL), `status` — the full `RunStatus` union is `scheduled`/`queued`/`running`/**`awaiting_review`** (the confidence gate parked it, 0029)/**`held`** (Sequence Guard held a scheduled run, 0038)/`succeeded`/`failed`/`canceled`. **Both middle states were missing from this row until 2026-12-02** even though §9 describes them: each is deliberately NOT `running` so the dispatcher's stuck-run sweep cannot reap something waiting on a person. `trigger` (`manual`\|`scheduled`), `trigger_context`/`parent_run_id` (the Aegis remediation link, 0016), `run_by_user_id`, `approved_by_user_id`/`approved_at` (the gate decision), `refine_prompt`, `auto_commit`, `scheduled_at`/`started_at`/`finished_at`, `error`, `pr_url`, `commit_hash`, `committed_suggestion_id` (plain int, no FK — avoids a schema import cycle), `agent_key_source` (`own`\|`kandryn`, 0045 — **whose model credentials this run spent, stamped at creation from the run OWNER's preference; the source only, never a key**; null = created before the column), `context_manifest` jsonb (**what project context the run's prompts carried (0040) — identifiers, paths and counts only, never the pack text**), `event_seq` (the counter `run_events.seq` is claimed from, 0044), `stack_desc` (0013), `used_graph_context` (0011), `agent_failures` (0039), `review`/`review_status` (Veria, 0009), `security_scan`/`security_scan_status`/`security_gate` (Aegis, 0014), `runbook`/`runbook_status`/`runbook_target`/`runbook_url` (Narratia, 0015). Indexed on user_id, (status, scheduled_at). **The agent-result and counter columns are on `runs` itself, not on side tables** — this row named only a third of them before 2026-12-02 |
 | `suggestions` | `id`, `run_id` FK, `agent` (`claude`/`openai`/`copilot`/`antigravity`), `explanation`, `language`, `score`, `recommendation`. **`code`/`file_path` @deprecated (0022) — nullable, no longer written; the change set lives in `suggestion_files`** |
 | `suggestion_files` | `id`, `suggestion_id` FK (cascade), `seq`, `op` (`create`/`edit`/`delete`), `file_path`, `content` (resolved content for create/edit), `hunks` jsonb (edit search/replace pairs, 0023), `source_blob_sha` (source read at generation, for staleness, 0023), `diff` jsonb (structured server-computed diff, 0024), `resolved`, `apply_status` (`pending`/`applied`/`failed`), `apply_error`, `lines_added`, `lines_removed` (0022). **Unique (suggestion_id, seq)**. Generation emits one file. Read via `loadSuggestionFiles`/`suggestionPrimaryFile` (`services/suggestionFiles.ts`) |
 | `teams` / `team_members` / `team_invites` / `team_integrations` | multi-tenancy (0017). `teams.audit_retention_days` (0031), `teams.sequence_policy` (`off`\|`warn`\|`admin_override_only`, 0038), **`teams.agent_key_source`** (`kandryn`\|`workspace_keys`, 0046; null = the default `workspace_keys`) and **`teams.allow_personal_credentials`** (0046; **not null, default false**, but every workspace that existed before 0046 was backfilled `true` so nothing broke) |
@@ -136,7 +146,7 @@ PostgreSQL on **Supabase**. Schema in `lib/db/src/schema/`. **All PKs are `seria
 | `waitlist` | marketing signups |
 
 ### Config keys (`configService.ts → CONFIG_KEYS`)
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GEMINI_API_KEY`, `GITHUB_COPILOT_TOKEN`, `GITHUB_TOKEN`, `AZURE_REPOS_ORG`, `AZURE_REPOS_TOKEN`, `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_PROJECT`, `AZURE_DEVOPS_PAT`, `JIRA_DOMAIN`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `CONFLUENCE_DOMAIN`, `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_SPACE_KEY`, `NOTION_API_TOKEN`, `NOTION_PARENT_PAGE`, `AGENT_KEY_SOURCE` (**not a credential** — the person's own preference, `own`\|`workspace`; the retired `kandryn` value reads as `workspace`). **Ownership split (0046): admins own workspace credentials and policy, users own identity only.** `TEAM_CONFIG_KEYS` (`routes/teams.ts`) now includes `GITHUB_TOKEN`, `AZURE_REPOS_ORG`, `AZURE_REPOS_TOKEN`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` — **the note that these stay personal is gone**; a personal copy is an override the workspace permits, not the only home. The Zod schema for `PUT/PATCH /api/config` is auto-built from this array.
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GEMINI_API_KEY`, `GITHUB_COPILOT_TOKEN`, `GITHUB_TOKEN`, `AZURE_REPOS_ORG`, `AZURE_REPOS_TOKEN`, `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_PROJECT`, `AZURE_DEVOPS_PAT`, `JIRA_DOMAIN`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `CONFLUENCE_DOMAIN`, `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_SPACE_KEY`, `NOTION_API_TOKEN`, `NOTION_PARENT_PAGE`, **`AEGIS_JIRA_ISSUE_TYPE`** (the Jira issue type Aegis files a finding as; missing from this list until 2026-12-02), `AGENT_KEY_SOURCE` (**not a credential** — the person's own preference, `own`\|`workspace`; the retired `kandryn` value reads as `workspace`). **Ownership split (0046): admins own workspace credentials and policy, users own identity only.** `TEAM_CONFIG_KEYS` (`routes/teams.ts`) holds **15 keys**, not the five this file used to name: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GITHUB_TOKEN`, `AZURE_REPOS_ORG`, `AZURE_REPOS_TOKEN`, `AZURE_DEVOPS_ORG`, `AZURE_DEVOPS_PROJECT`, `AZURE_DEVOPS_PAT`, `JIRA_DOMAIN`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `CONFLUENCE_DOMAIN`, `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_SPACE_KEY`. In other words **every credential a workspace could own is ownable by the workspace**; what is NOT in the list is `AGENT_KEY_SOURCE` (a personal preference) and the Notion/Gemini/Copilot keys. **The note that these stay personal is gone**; a personal copy is an override the workspace permits, not the only home. The Zod schema for `PUT/PATCH /api/config` is auto-built from this array.
 
 ---
 
@@ -171,7 +181,16 @@ Public (mounted **before** `requireAuth`): `POST /api/waitlist`, `POST /api/cont
 - **Legacy task flow (still mounted):** `POST /api/tasks/:taskId/suggestions` (rate-limited 20/min), `.../commit`, `.../complete`; `GET/POST /api/tasks`, `GET/PATCH/DELETE /api/tasks/:id`.
 - **Internal (cron):** `GET|POST /api/internal/dispatch-runs` — `CRON_SECRET` bearer-guarded, before `requireAuth`.
 - **Agent credentials source ("Use Kandryn Agents"):** `GET /api/config/agents` → `{source, platformAvailable, entitled}` (**no key material, no env var name**), `PUT /api/config/agents` body `{source}`. Its own pair rather than a key on `/api/config`, because this one setting needs validation, an availability check, a refusal and its own audit action. The server **refuses `kandryn`** when the platform keys are absent or the account is not entitled, so a client ignoring `platformAvailable` cannot park a user in a mode the deployment cannot serve.
-- **Config/stats/health:** `GET /api/config`, `PUT|PATCH /api/config`, `DELETE /api/config/:key`, `POST /api/config/test/:integration`, `POST /api/auth/github-sync`, `GET /api/dashboard/stats`, `GET /api/healthz`.
+- **Config/stats/health:** `GET /api/config`, `PUT|PATCH /api/config`, `DELETE /api/config/:key`, `GET|POST /api/config/test/:integration` (**both verbs exist**), `POST /api/auth/github-sync`, **`GET /api/stats/dashboard`** — note the order: this file said `/api/dashboard/stats` until 2026-12-02 and no such route exists — plus `GET /api/stats/tasks-by-status`, `/api/stats/tasks-by-source`, `/api/stats/recent-activity`, and `GET /api/health` and `GET /api/healthz`.
+
+**Six route families this section never documented.** They are real, mounted and in use; the list above was written feature by feature and nobody swept the router afterwards. The server mounts **146 routes** in total.
+
+- **Reports (`routes/reports.ts`), ~20 endpoints, the largest undocumented surface.** Manager reads: `GET /api/reports/summary`, `/executive`, `/throughput`, `/time-to-pr`, `/agent-win`, `/coherence`, `/plan-acceptance`, `/planning-cost`, `/confidence-distribution`, `/retrieval-attribution`, `/security-posture`. Admin reads under `/api/reports/admin/`: `access-changes`, `aegis-failures`, `aegis-overrides`, `baseline-scans`, `config-audit`, `failed-by-stage`, `parked-runs`, `repo-health`.
+- **Teams (`routes/teams.ts`):** `GET /api/teams/me`, `POST /api/teams`, `POST /api/teams/bootstrap`, `GET/PATCH/PUT /api/teams/:teamId/settings`, `GET /api/teams/:teamId/members`, `PATCH|DELETE /api/teams/:teamId/members/:userId`, `GET|POST /api/teams/:teamId/invites`, `DELETE /api/teams/:teamId/invites/:inviteId`, `GET|POST /api/teams/:teamId/integrations`, and `POST /api/invites/accept`.
+- **Audit (`routes/audit.ts`):** `GET /api/audit`, `/api/audit/actions`, `/api/audit/export.csv`, `/api/audit/verify` (the hash-chain check from 0033).
+- **Baseline security scan (`routes/baseline.ts`):** `GET /api/repositories/:repoId/baseline`, `GET /api/repositories/:repoId/baseline/estimate`, `POST /api/repositories/:repoId/baseline`, `GET /api/baseline-scans/:id`, `POST /api/baseline-scans/:id/push`, `POST /api/baseline-findings/:id/acknowledge`. The code-review family (0051) was documented; its security twin was not.
+- **More on runs:** `GET /api/runs/:id/tree`, `POST /api/runs/:id/security/override` and `GET /api/runs/:id/security/overrides` (the audited gate clearance, 0034), `POST /api/runs/:id/remediation-draft`.
+- **More internal and repositories:** `POST /api/repositories/:id/verify`; `GET|POST /api/internal/audit-cleanup` (**the second cron**), `GET|POST /api/internal/encrypt-configs`, `POST /api/internal/graphify-callback`.
 
 ---
 
@@ -184,8 +203,9 @@ artifacts/api-server/src/
   lib/env.ts         Startup env validation      lib/logger.ts  pino singleton
   middlewares/       requireAuth.ts, team.ts (attachTeam + requireAdmin), clerkProxyMiddleware.ts,
                      forgeAuth.ts (Forge invocation tokens — the Jira app's only gate)
-  routes/            index.ts (mounts: public before requireAuth, then attachTeam, rest after)
-                     repositories, projects, runs, sequence, workItems, knowledge, tests, baseline,
+  routes/            index.ts (mounts: public before requireAuth, then attachTeam, rest after).
+                     All 25: repositories, projects, runs, sequence, workItems, knowledge,
+                     tests, baseline, review, domain, uiStyle, extJira, integrationsJira,
                      teams, reports, audit, tasks, taskActions, stats, config,
                      waitlist, contact, internal, health
   services/
@@ -235,9 +255,18 @@ artifacts/api-server/src/
     sequenceRecordHash  pure canonical hash for the decision record
     auditService     fire-and-forget audit log + retention + chain verification
     teamService / resourceAdmin               teams, and canAdminister(actor, resource)
+    workspaceSettings  the workspace's agent source + personal-credential policy (0046)
+    gitToken         resolveGitCreds — THE one place a git credential is chosen (see §15)
+    gitCredsCore     pure: gitWriteRefusal, the refusal every git WRITE must call first
+    repoSetup        the connect-time setup choice (0048)
+    suggestionFilesUtil  pure helpers beside suggestionFiles
     emailService     Resend: contact, waitlist, run-completed/failed/parked/held
   adapters/          gitService, azureDevOpsAdapter, jiraAdapter  (LEGACY task flow only)
-  scripts/           sequence-verify/  data-layer checks needing DATABASE_URL (see its README)
+  scripts/           NINE data-layer check suites, not one. Each needs DATABASE_URL and
+                     truncates the tables it uses: agentkey-verify, context-verify,
+                     domain-verify, jiraext-verify, knowledge-verify, reposetup-verify,
+                     runevents-verify, sequence-verify, uistyle-verify. sequence-verify's
+                     README has the throwaway-Postgres recipe the others assume
   stack/             detector.ts (path-based StackProfile), prompts.ts
 ```
 
@@ -278,7 +307,24 @@ artifacts/api-server/src/
 
 ## 10. UI/UX — the app (`/app`, dev-copilot)
 
-**Shell** = `AppShell` (Sidebar + TabBar + scrollable `<main>`), a **tabbed** interface driven by `TabsContext.open(href)`. Global `Toaster`. Routing = **wouter** (base `/app`), data = **TanStack Query** + a plain-`fetch` client.
+**Shell** = `AppShell`, which composes **six** layout components and four providers.
+**There is no `Sidebar.tsx`.** This section described one in detail until
+2026-12-02; the file does not exist and the features it listed (a ⌘K task search,
+Azure/Jira status dots, a theme toggle) are not in the components that replaced it.
+Read the real ones before trusting any older description:
+
+| Component | What it is |
+|---|---|
+| `CommandRail.tsx` | The narrow icon rail on the left. Logo to Dashboard, then **Repositories, History, Reports**, with Help, Settings and an account menu at the foot |
+| `TopBar.tsx` | A thin bar across the top; carries a link to the in-app guide. Slot-filled per page via `TopBarContext` |
+| `TabBar.tsx` | The open-views chips, with an "Open a view" menu. Still driven by `TabsContext.open(href)` |
+| `ContextPanel.tsx` | The project panel: Board, Runs, Repository, Bugs, Manage. **The GitHub and Jira credential hints live here now**, not on a rail |
+| `RightPanel.tsx` | The contextual right-hand panel (All / Open / Bugs), via `RightPanelContext` |
+| `ReportsSidebar.tsx` | The Reports section's own nav |
+
+Global `Toaster`. Routing = **wouter**, data = **TanStack Query** + a plain-`fetch`
+client. **The workspace nav is Dashboard / Repositories / History / Reports** —
+Tasks is no longer on it, and Reports was never in this file.
 
 ### Design language (Claude-Code-inspired)
 - Dense, quiet, monochrome. Tokens live in **`src/index.css`** (dark is default `.dark`; light mirrors). Accent is **teal** `--accent-blue:#19c39a` (misnamed). Key dark tokens: `--bg-app:#0b1110`, `--bg-surface:#0f1614`, `--bg-raised:#141b18`, `--bg-hover:#1b2420`, `--hairline:#1e2a26`, `--text-primary:#e6efea`, `--text-secondary:#8fa39a`, `--text-muted:#5c6e66`. Type scale `--fs-2xl…--fs-xs` (22→11px). Fonts **Inter** + **JetBrains Mono**. **Do not** re-point to the legacy `src/styles/tokens.css` blue palette.
@@ -292,7 +338,7 @@ Renders open views as tab chips (icon + label + close ✕) with a "+" dropdown t
 ### Routes & pages (`src/App.tsx`)
 | Route | Page | UX |
 |---|---|---|
-| `/dashboard` | `dashboard.tsx` | Stats overview (`GET /api/dashboard/stats`) |
+| `/dashboard` | `dashboard.tsx` | Stats overview via `useGetDashboardStats()` → **`GET /api/stats/dashboard`** (not `/api/dashboard/stats`, which this file claimed until 2026-12-02 and which does not exist) |
 | `/projects/new` | `new-project.tsx` | **3-step wizard**: Name → PLM project → Repository. Stepper header (check/active states). Step 2 = provider toggle (Jira/ADO) + live project list (skeletons; not-connected → link to Settings; error; empty). Step 3 = repo list (empty → connect link), plus one line: "Next you can add documents for background (optional)." Create → **Project settings → Knowledge with `&welcome=1`** (the optional post-create document step), not the board. **On 409 duplicate → "Already connected" toast + "Open project" action** (unchanged). |
 | `/p/:projectId/board` | `project-board.tsx` | **Kanban**: header (name, provider·key, N items, last-synced) + actions (Runs, Sync, New item). Epic **filter pills**. 4 columns: Open(+blocked)/In progress/Review/Done. Cards: type badge, externalId, title, plmStatus, external PLM link, **scheduled clock badge**; hover actions **Break down** (epic/story) and **Run** (non-epic). States: loading skeletons, empty ("Click Sync…"), error. |
 | `/p/:projectId/runs` | `runs.tsx` | Runs list — rows (title, #id, trigger, time, status badge, cancel ✕ for scheduled/queued); live-refresh while any run is active; empty state; click → run detail |
@@ -307,7 +353,13 @@ Renders open views as tab chips (icon + label + close ✕) with a "+" dropdown t
 | `/history` | `HistoryPage.tsx` | Past activity |
 | `/settings` | `SettingsPage.tsx` | **Two tabs, split by who owns the decision (0046), plus Audit log.** **Workspace** (`?tab=workspace`, team members only): the agent source and the personal-credentials policy (`WorkspaceAgentsSection`), then `TeamTab` with members, invites, roles and the workspace credentials — agents, repository access (GitHub and Azure Repos), trackers, documentation. Readable by every member as status only; **writes are admin-only and enforced on the server**, not by hiding a control. **My account** (`?tab=account`): an identity block (workspace, role), then the person's own credentials, shown only when the workspace policy allows them and replaced by one line when it does not. `?tab=team` and `?tab=personal` still resolve, so old links and bookmarks land where they meant to. A user with no workspace sees My account alone, exactly as before |
 | `/help` | `HelpPage.tsx` | **The in-app guide for people who execute runs.** Static content in the bundle: `src/help/content.ts` is the typed section array, `src/help/filter.ts` the pure filter/outline/link logic (a `.tsx` cannot be tested), `HelpPage.tsx` the markup. Outline plus anchor scroll, a client-side filter over titles and step text, and a "Where you are" link per section; the outline collapses to a select below 900px. Reached from the rail's Help icon, a Help link in the TopBar, and one quiet line in the board's empty state. No modal, no auto-open, no stored dismissal. **Any screen change changes the guide too:** `src/help/content.test.ts` fails the build when a label the guide quotes no longer exists in the app (allowlisting only strings that are real on screen but not literals here, each with its reason), and also guards against a model vendor name, an em dash, a duplicate anchor and a link to a route `App.tsx` does not declare |
-| `/sign-in`, `/sign-up` | Clerk pages (simplified, see §5) | |
+| `/sign-in`, `/sign-up` | Clerk pages (simplified, see §5) | Declared with a `:rest*` sibling each so Clerk's own sub-routes resolve |
+| `/reports`, `/reports/:tab` | `ReportsPage.tsx` + `pages/reports/` | **The whole Reports section, undocumented here until 2026-12-02.** `ExecutiveReports.tsx` and `AdminReports.tsx` with their `managerPanels.tsx` / `adminPanels.tsx`, over the ~20 `/api/reports/*` endpoints in §8 |
+| `/runs/:runId/report` | `run-report.tsx` | A single run's printable report |
+| `/invite` | `AcceptInvitePage.tsx` | Accepts a team invite (`POST /api/invites/accept`) |
+| `/setup` | `TeamSetupPage.tsx` | First-run workspace setup (`POST /api/teams/bootstrap`) |
+| `/p/:projectId/repositories`, `/p/:projectId/repositories/:id` | same pages as the unscoped pair | Project-scoped repository list and detail |
+| `/` | — | Root; resolves to the dashboard |
 
 ### Key dialogs/panels
 - **RunPanel** (`components/runs/RunPanel.tsx`, Sheet) — refinement textarea, **auto-commit** checkbox (off by default), **Schedule for later** checkbox → `datetime-local` (default +1h, ≤30d), footer **Run now** / **Schedule run**. **Run now navigates immediately** (0044 PR3): the create call answers `202` with the run id, the execute call is fired **without `await`**, and the reader lands on the live timeline instead of watching a spinner in the dialog for the length of the run. Schedule → toast + refresh the board's scheduled badges.
@@ -319,7 +371,12 @@ Renders open views as tab chips (icon + label + close ✕) with a "+" dropdown t
 - **TestStage** (`components/tests/TestStage.tsx`) — **Generate tests** → editable test **script** (filePath + code, framework badge, Regenerate, **Commit to PR**) + **test cases** (Given/When/Then checkbox rows, **Push to PLM**; blocked with a note + **Push item to PLM** promote button when the work item isn't PLM-linked). Generated cases + script persist on the committed suggestion (`suggestions.test_cases`/`test_script`, migration `0012`), so the run detail **rehydrates** them on reload; per-case PLM push status (`plmKey`/`plmUrl`, stored on each `test_cases` entry) shows as a **Pushed · KEY** badge across reloads. Regenerate replaces both and clears push status.
 
 ### Contexts + client
-`ConfigContext` (loads `/api/config`; `isAzureConnected`/`isJiraConnected`), `RepoContext` (active repo), `TabsContext` (tabs). API client = `src/services/api.ts` — `request<T>` + **`ApiError { status, body }`** (now carries the parsed error body), relative URLs, covering repositories/tasks/projects/work-items/runs/tests. Toasts via `hooks/use-toast` (+ `ToastAction`).
+**Eight contexts, not the three this file used to name.** `ConfigContext` (loads
+`/api/config`; `isAzureConnected`/`isJiraConnected`), `RepoContext` and
+`RepositoryContext` (**two separate files** — check which one a component takes
+before adding a third), `TabsContext` (tabs), `ActiveProjectContext` (the project
+the shell is scoped to), `TeamContext` (workspace and role), `RightPanelContext`
+(what the right panel shows), `TopBarContext` (per-page TopBar slots). API client = `src/services/api.ts` — `request<T>` + **`ApiError { status, body }`** (now carries the parsed error body), relative URLs, covering repositories/tasks/projects/work-items/runs/tests. Toasts via `hooks/use-toast` (+ `ToastAction`).
 
 ---
 
