@@ -1,6 +1,7 @@
 import type { StackProfile } from '@/components/dc';
 import type { RunEventDTO } from '../../../../shared/types/runEvent';
 import type { RepoSetupChoice } from '../../../../shared/types/repoSetup';
+import type { ChangePreview, ChangePreviewStatus } from '../../../../shared/types/changePreview';
 
 /**
  * A timeline event (0044). Imported from shared/types rather than redeclared:
@@ -648,6 +649,13 @@ export interface RunSuggestion {
   coherenceFindings?: CoherenceFinding[] | null;
   testCases?: TestCase[];
   testScript?: TestScript | null;
+  /**
+   * Change preview (PV-1): which kinds of change this suggestion contains.
+   * Null on rows written before the feature, and on a row whose stored preview
+   * did not validate on the way out.
+   */
+  preview?: ChangePreview | null;
+  previewStatus?: ChangePreviewStatus | null;
   createdAt: string;
 }
 

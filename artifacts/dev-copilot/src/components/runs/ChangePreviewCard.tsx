@@ -1,0 +1,210 @@
+import { useState } from "react";
+import { ChevronDown, ChevronRight, Layers, Loader2 } from "lucide-react";
+import type { RunSuggestion } from "@/services/api";
+import {
+  CARD_SUBTITLE,
+  CARD_TITLE,
+  OTHER_FILES_LABEL,
+  PARTIAL_NOTE,
+  PREPARING_NOTE,
+  previewCardState,
+} from "@/lib/changePreview";
+
+/**
+ * The Change preview card (PV-1).
+ *
+ * Says which kinds of change the selected suggestion contains, and which files
+ * are in each. Nothing more: the detailed previews land in PV-2 to PV-6 and
+ * fill the `detail` slot this PR leaves null.
+ *
+ * Markup, state and keyboard behaviour only — every decision (which state to
+ * show, the labels, the order, the counts) lives in `lib/changePreview.ts`,
+ * because a `.tsx` cannot be tested by the dev-copilot runner.
+ *
+ * Existing tokens only. A caution is AMBER, as everywhere else on this page;
+ * there is no red here, and status always carries its own word so it does not
+ * depend on colour.
+ */
+export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | null }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const state = previewCardState(suggestion);
+
+  if (state.kind === "hidden") return null;
+
+  return (
+    <div style={{ border: "1px solid var(--c-border)", borderRadius: 6, background: "var(--c-surface)" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "10px 14px",
+          borderBottom: "1px solid var(--c-border)",
+        }}
+      >
+        <Layers size={13} style={{ color: "var(--c-blue)", flexShrink: 0 }} />
+        <span
+          style={{
+            fontFamily: "var(--mono)",
+            fontSize: "var(--fs-sm)",
+            fontWeight: 700,
+            color: "var(--c-ink-3)",
+          }}
+        >
+          {CARD_TITLE}
+        </span>
+      </div>
+
+      {state.kind === "preparing" && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "12px 14px",
+            fontSize: "var(--fs-sm)",
+            color: "var(--c-ink-3)",
+          }}
+        >
+          <Loader2 size={13} className="animate-spin" style={{ color: "var(--c-blue)" }} />
+          {PREPARING_NOTE}
+        </div>
+      )}
+
+      {state.kind === "failed" && (
+        <div style={{ padding: "12px 14px", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>
+          {state.message}
+        </div>
+      )}
+
+      {state.kind === "list" && (
+        <div style={{ padding: "10px 14px 12px" }}>
+          <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginBottom: 8 }}>{CARD_SUBTITLE}</div>
+
+          {state.incomplete && (
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)", marginBottom: 8, lineHeight: 1.5 }}>
+              {PARTIAL_NOTE}
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            {state.rows.map((row) => {
+              const isOpen = open[row.kind] ?? false;
+              return (
+                <div key={row.kind}>
+                  <button
+                    type="button"
+                    onClick={() => setOpen((o) => ({ ...o, [row.kind]: !isOpen }))}
+                    aria-expanded={isOpen}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      width: "100%",
+                      background: "none",
+                      border: "none",
+                      padding: "5px 0",
+                      cursor: "pointer",
+                      textAlign: "left",
+                      fontSize: "var(--fs-sm)",
+                    }}
+                  >
+                    {isOpen ? (
+                      <ChevronDown size={13} style={{ color: "var(--c-ink-4)", flexShrink: 0 }} />
+                    ) : (
+                      <ChevronRight size={13} style={{ color: "var(--c-ink-4)", flexShrink: 0 }} />
+                    )}
+                    <span style={{ flex: 1, color: "var(--c-ink)", fontWeight: 600 }}>{row.label}</span>
+                    <span style={{ color: "var(--c-ink-4)", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)" }}>
+                      {row.countLabel}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <ul style={{ listStyle: "none", margin: "2px 0 6px", padding: "0 0 0 19px" }}>
+                      {row.files.map((f) => (
+                        <li
+                          key={`${f.path}:${f.rule}`}
+                          style={{
+                            display: "flex",
+                            gap: 8,
+                            alignItems: "baseline",
+                            padding: "2px 0",
+                            fontSize: "var(--fs-xs)",
+                            lineHeight: 1.5,
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontFamily: "var(--mono)",
+                              color: "var(--c-ink-2)",
+                              wordBreak: "break-all",
+                            }}
+                          >
+                            {f.path}
+                          </span>
+                          <span style={{ color: "var(--c-ink-4)", flexShrink: 0 }}>{f.opLabel}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+
+            {state.otherFiles.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setOpen((o) => ({ ...o, __other: !(o.__other ?? false) }))}
+                  aria-expanded={open.__other ?? false}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    width: "100%",
+                    background: "none",
+                    border: "none",
+                    padding: "5px 0",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    fontSize: "var(--fs-sm)",
+                  }}
+                >
+                  {(open.__other ?? false) ? (
+                    <ChevronDown size={13} style={{ color: "var(--c-ink-4)", flexShrink: 0 }} />
+                  ) : (
+                    <ChevronRight size={13} style={{ color: "var(--c-ink-4)", flexShrink: 0 }} />
+                  )}
+                  <span style={{ flex: 1, color: "var(--c-ink-3)", fontWeight: 600 }}>{OTHER_FILES_LABEL}</span>
+                  <span style={{ color: "var(--c-ink-4)", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)" }}>
+                    {state.otherFiles.length === 1 ? "1 file" : `${state.otherFiles.length} files`}
+                  </span>
+                </button>
+                {(open.__other ?? false) && (
+                  <ul style={{ listStyle: "none", margin: "2px 0 6px", padding: "0 0 0 19px" }}>
+                    {state.otherFiles.map((p) => (
+                      <li
+                        key={p}
+                        style={{
+                          padding: "2px 0",
+                          fontSize: "var(--fs-xs)",
+                          fontFamily: "var(--mono)",
+                          color: "var(--c-ink-2)",
+                          lineHeight: 1.5,
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {p}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -66,6 +66,55 @@ export interface PersistedScoreBreakdown {
 }
 
 /**
+ * Persisted change preview (PV-1). Mirrors shared/types/changePreview.ts,
+ * defined locally because lib/db is a composite project rooted at src/ and
+ * cannot import from ../../../../shared.
+ *
+ * Paths, operations and rule ids only — no file CONTENT is ever stored here.
+ */
+export type PersistedPreviewKindName =
+  | "behavior"
+  | "api"
+  | "database"
+  | "ui"
+  | "query"
+  | "integration"
+  | "config";
+
+export interface PersistedPreviewFile {
+  path: string;
+  op: "create" | "edit" | "delete";
+  /** Id of the rule that fired, e.g. "db.flyway". */
+  rule: string;
+  /** The rule is a weak signal (a folder name, an annotation regex). */
+  weak?: boolean;
+}
+
+export interface PersistedPreviewKind {
+  kind: PersistedPreviewKindName;
+  files: PersistedPreviewFile[];
+  /** Filled by PV-2 to PV-6. Always null in PV-1. */
+  detail: null;
+}
+
+export interface PersistedChangePreview {
+  version: 1;
+  generatedAt: string;
+  kinds: PersistedPreviewKind[];
+  ignored: Array<{ path: string; reason: string }>;
+  unclassified: string[];
+  /** A fixed code and sentence chosen by code, never a raw error. */
+  failure?: { code: "classifier_error" | "files_unavailable"; message: string };
+}
+
+export type PersistedPreviewStatus =
+  | "not_applicable"
+  | "preparing"
+  | "ready"
+  | "partial"
+  | "failed";
+
+/**
  * A persisted agent suggestion produced by a run. Mirrors the CodeSuggestion
  * shape (shared/types/codeSuggestion.ts) so runs can be committed from later.
  */
@@ -104,6 +153,10 @@ export const suggestionsTable = pgTable(
     coherenceScore: numeric("coherence_score"),
     coherenceStatus: text("coherence_status").$type<"passed" | "warnings" | "failed" | null>(),
     coherenceFindings: jsonb("coherence_findings").$type<PersistedCoherenceFinding[] | null>(),
+    // Change preview (PV-1): which kinds of change this suggestion contains.
+    // Null on rows written before the feature — the card does not render then.
+    preview: jsonb("preview").$type<PersistedChangePreview | null>(),
+    previewStatus: text("preview_status").$type<PersistedPreviewStatus | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("suggestions_run_id_idx").on(t.runId)],

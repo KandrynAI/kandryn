@@ -401,11 +401,63 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
   const plan = await loadRunPlanDTO(run.id);
   res.json({
     run,
-    suggestions: suggestions.map((s) => ({ ...s, files: detailFiles[s.id] ?? [] })),
+    suggestions: suggestions.map((s) => ({
+      ...s,
+      files: detailFiles[s.id] ?? [],
+      // The change preview (PV-1) is stored jsonb, so it is validated on the
+      // way out as well as on the way in: a row written by another version, or
+      // edited by hand, must not be able to break the run page.
+      preview: safePreview(s.preview),
+      previewStatus: safePreviewStatus(s.previewStatus),
+    })),
     workItem: workItem ?? null,
     plan,
   });
 });
+
+/**
+ * `suggestions.preview` as it must look to reach a browser (PV-1).
+ *
+ * Deliberately loose on the parts later PRs own (`detail` is `unknown`) and
+ * strict on the parts the card reads. A row that does not parse is served as
+ * null, which renders no card — never a half-read preview.
+ */
+const PreviewOut = z.object({
+  version: z.literal(1),
+  generatedAt: z.string(),
+  kinds: z.array(
+    z.object({
+      kind: z.enum(["behavior", "api", "database", "ui", "query", "integration", "config"]),
+      files: z.array(
+        z.object({
+          path: z.string(),
+          op: z.enum(["create", "edit", "delete"]),
+          rule: z.string(),
+          weak: z.boolean().optional(),
+        }),
+      ),
+      detail: z.unknown().nullish(),
+    }),
+  ),
+  ignored: z.array(z.object({ path: z.string(), reason: z.string() })),
+  unclassified: z.array(z.string()),
+  failure: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+
+function safePreview(value: unknown): z.infer<typeof PreviewOut> | null {
+  if (value == null) return null;
+  const parsed = PreviewOut.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+const PREVIEW_STATUSES = ["not_applicable", "preparing", "ready", "partial", "failed"] as const;
+
+/** `preview_status` is free text in the database, so it is checked on the way out too. */
+function safePreviewStatus(value: unknown): (typeof PREVIEW_STATUSES)[number] | null {
+  return typeof value === "string" && (PREVIEW_STATUSES as readonly string[]).includes(value)
+    ? (value as (typeof PREVIEW_STATUSES)[number])
+    : null;
+}
 
 // ---------------------------------------------------------------------------
 // GET /runs/:id/events — the live run timeline (0044)

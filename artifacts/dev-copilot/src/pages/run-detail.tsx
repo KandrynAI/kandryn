@@ -9,6 +9,7 @@ import { TestStage } from "@/components/tests/TestStage";
 import { DiffViewer } from "@/components/diff/DiffViewer";
 import { GeneratingProgress } from "@/components/runs/GeneratingProgress";
 import RunTimeline from "@/components/runs/RunTimeline";
+import { ChangePreviewCard } from "@/components/runs/ChangePreviewCard";
 import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
@@ -146,6 +147,9 @@ export default function RunDetailPage() {
   const [aegisLoading, setAegisLoading] = useState(false);
   const [narratiaLoading, setNarratiaLoading] = useState(false);
   const [runbookTarget, setRunbookTarget] = useState<RunbookTarget>("markdown");
+  // The suggestion the diff viewer is showing, so the change-preview card
+  // follows the same selection (PV-1). The viewer owns the selection.
+  const [previewSug, setPreviewSug] = useState<RunSuggestion | null>(null);
 
   const load = useCallback(
     async (silent = false) => {
@@ -749,10 +753,17 @@ export default function RunDetailPage() {
               reviewing={reviewing}
               renderScoreAnalysis={(s) => (s.scoreBreakdown ? <ScoreAnalysis breakdown={s.scoreBreakdown} /> : null)}
               plannedPaths={planReady ? plan!.files.map((f) => f.filePath) : undefined}
+              onSelect={setPreviewSug}
             />
           </div>
         )}
       </div>
+
+      {previewSug && (
+        <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
+          <ChangePreviewCard suggestion={previewSug} />
+        </div>
+      )}
 
       {isCommitted && committedSug && committedSug.scoreBreakdown && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>

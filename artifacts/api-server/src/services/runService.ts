@@ -13,6 +13,7 @@ import * as audit from "./auditService.js";
 import { GitService } from "./gitService.js";
 import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
+import { previewSuggestions } from "./preview/previewService.js";
 import { resolveCommitFiles, STALE_BRANCH_MESSAGE } from "./commitResolver.js";
 import { AIOrchestrator, SynthesisEngine, type AgentFailure, type FileReader } from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
@@ -208,6 +209,8 @@ async function resolveStyleGuide(params: {
  */
 async function generateAndPersistSuggestions(params: {
   runId: number;
+  /** The run OWNER, for the preview step's entitlement check — never the actor. */
+  ownerUserId: string;
   orchestrator: AIOrchestrator;
   synth: SynthesisEngine;
   devTask: DevCopilotTask;
@@ -227,7 +230,7 @@ async function generateAndPersistSuggestions(params: {
   inserted: (typeof suggestionsTable.$inferSelect)[];
   failures: AgentFailure[];
 }> {
-  const { runId, orchestrator, synth, devTask, codeContext, stack, fileReader, planInput, contextPack, styleGuide, coherenceGit } =
+  const { runId, ownerUserId, orchestrator, synth, devTask, codeContext, stack, fileReader, planInput, contextPack, styleGuide, coherenceGit } =
     params;
   const emitter = params.emitter ?? NULL_EMITTER;
   const emit = emitter.emit.bind(emitter);
@@ -345,6 +348,19 @@ async function generateAndPersistSuggestions(params: {
       })),
     );
     if (fileRows.length > 0) await db.insert(suggestionFilesTable).values(fileRows);
+  }
+
+  // Change preview (PV-1): classify each suggestion's change set and store it.
+  // Deliberately INSIDE this function rather than at each call site: every
+  // suggestion row in the product is inserted above, so this is the one place a
+  // future third caller cannot miss. Best effort — it never throws, never
+  // rejects and never touches the run row.
+  if (inserted.length > 0) {
+    await previewSuggestions(
+      inserted.map((r) => r.id),
+      ownerUserId,
+      stack,
+    );
   }
 
   return { raw, ranked, validRaw, inserted, failures };
@@ -727,6 +743,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
 
     const { raw, ranked, validRaw, inserted, failures } = await generateAndPersistSuggestions({
       runId,
+      ownerUserId: run.userId,
       orchestrator,
       synth,
       devTask,
@@ -1181,6 +1198,7 @@ async function regenerateFromPlan(
 
     const { raw, validRaw } = await generateAndPersistSuggestions({
       runId,
+      ownerUserId: run.userId,
       orchestrator,
       synth,
       devTask,

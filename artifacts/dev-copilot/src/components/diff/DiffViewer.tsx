@@ -349,6 +349,14 @@ export interface DiffViewerProps {
   renderScoreAnalysis?: (s: RunSuggestion) => ReactNode;
   /** Plan file paths, in plan order — drives pending tabs for planned-but-absent files (§3.4). */
   plannedPaths?: string[];
+  /**
+   * The selected suggestion, reported out as it changes (PV-1).
+   *
+   * The selection is this component's own state and there was no way to read
+   * it: `renderScoreAnalysis` renders INSIDE the viewer, and the change-preview
+   * card has to sit outside it, between the suggestions and the explanation.
+   */
+  onSelect?: (s: RunSuggestion) => void;
 }
 
 export function DiffViewer({
@@ -364,6 +372,7 @@ export function DiffViewer({
   reviewing,
   renderScoreAnalysis,
   plannedPaths,
+  onSelect,
 }: DiffViewerProps) {
   const isCommitted = committedId != null;
 
@@ -384,6 +393,9 @@ export function DiffViewer({
   }, [initialSel]);
 
   const suggestion = suggestions[sel] ?? suggestions[0];
+  useEffect(() => {
+    onSelect?.(suggestion);
+  }, [suggestion, onSelect]);
   const files = useMemo(() => [...suggestion.files].sort((a, b) => a.seq - b.seq), [suggestion]);
   const [fileIdx, setFileIdx] = useState(0);
   useEffect(() => {
