@@ -386,7 +386,10 @@ export interface Run {
   scheduledAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** The fixed sentence for why the run stopped. Never the raw error: the server replaces it. */
   error: string | null;
+  /** Why the run stopped, as a code, a sentence and an action. Null when it did not fail. */
+  failure?: FailureCopy | null;
   prUrl: string | null;
   commitHash: string | null;
   committedSuggestionId: number | null;
@@ -398,7 +401,7 @@ export interface Run {
   usedGraphContext?: boolean;
   stackDesc?: string | null;
   /** Agents that threw instead of answering (0039). Absent when all replied. */
-  agentFailures?: Array<{ agent: string; message: string }> | null;
+  agentFailures?: AgentFailureView[] | null;
   /**
    * What project context this run's prompts carried (0040). Identifiers and
    * counts only — never the pack text. Null when the run carried none.
@@ -624,6 +627,18 @@ export interface CoherenceFinding {
 
 export type CoherenceStatus = 'passed' | 'warnings' | 'failed';
 
+/** Why something failed, as fixed copy chosen by the server (`services/failureCopy.ts`). */
+export interface FailureCopy {
+  code: string;
+  sentence: string;
+  action: string;
+}
+
+/** One agent that produced nothing on a run. */
+export interface AgentFailureView extends FailureCopy {
+  agent: string;
+}
+
 export interface RunSuggestion {
   id: number;
   runId: number;
@@ -656,6 +671,8 @@ export interface RunSuggestion {
    */
   preview?: ChangePreview | null;
   previewStatus?: ChangePreviewStatus | null;
+  /** Set when the change did not apply cleanly: why, and what to do. */
+  applyFailure?: FailureCopy | null;
   createdAt: string;
 }
 

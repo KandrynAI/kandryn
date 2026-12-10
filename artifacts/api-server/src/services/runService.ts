@@ -761,8 +761,17 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // succeed, because losing one of two candidates is the difference between
     // a bad reply being survivable and being fatal, and it was previously
     // invisible everywhere but the server log.
+    // Only the CODE is stored. The raw message can quote a SQL statement, a
+    // user id or a key fragment back, so it goes to the log with the run id
+    // and nowhere else.
     if (failures.length > 0) {
-      await db.update(runsTable).set({ agentFailures: failures }).where(eq(runsTable.id, runId));
+      for (const f of failures) {
+        logger.error({ runId, agent: f.agent, code: f.code, message: f.message }, "Agent produced no suggestion");
+      }
+      await db
+        .update(runsTable)
+        .set({ agentFailures: failures.map((f) => ({ agent: f.agent, code: f.code })) })
+        .where(eq(runsTable.id, runId));
     }
 
     // No agent answered at all. Previously this fell through to "succeeded"
@@ -770,7 +779,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     if (raw.length === 0) {
       throw new Error(
         failures.length > 0
-          ? `No agent produced a suggestion.\n\n${failures.map((f) => `${f.agent}: ${f.message}`).join("\n\n")}`
+          ? `No agent produced a suggestion.\n\n${failures.map((f) => `${f.agent}: ${f.code}`).join("\n")}`
           : "No agent produced a suggestion.",
       );
     }

@@ -43,16 +43,7 @@ export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | 
         }}
       >
         <Layers size={13} style={{ color: "var(--c-blue)", flexShrink: 0 }} />
-        <span
-          style={{
-            fontFamily: "var(--mono)",
-            fontSize: "var(--fs-sm)",
-            fontWeight: 700,
-            color: "var(--c-ink-3)",
-          }}
-        >
-          {CARD_TITLE}
-        </span>
+        <span style={{ fontSize: "var(--fs-lg)", fontWeight: 600 }}>{CARD_TITLE}</span>
       </div>
 
       {state.kind === "preparing" && (
@@ -114,8 +105,8 @@ export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | 
                     ) : (
                       <ChevronRight size={13} style={{ color: "var(--c-ink-4)", flexShrink: 0 }} />
                     )}
-                    <span style={{ flex: 1, color: "var(--c-ink)", fontWeight: 600 }}>{row.label}</span>
-                    <span style={{ color: "var(--c-ink-4)", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)" }}>
+                    <span style={{ flex: 1, minWidth: 0, color: "var(--c-ink)", fontWeight: 600 }}>{row.label}</span>
+                    <span style={{ color: "var(--c-ink-4)", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", whiteSpace: "nowrap", flexShrink: 0 }}>
                       {row.countLabel}
                     </span>
                   </button>
@@ -135,10 +126,12 @@ export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | 
                           }}
                         >
                           <span
+                            title={f.path}
                             style={{
                               fontFamily: "var(--mono)",
                               color: "var(--c-ink-2)",
                               wordBreak: "break-all",
+                              minWidth: 0,
                             }}
                           >
                             {f.path}
@@ -176,8 +169,8 @@ export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | 
                   ) : (
                     <ChevronRight size={13} style={{ color: "var(--c-ink-4)", flexShrink: 0 }} />
                   )}
-                  <span style={{ flex: 1, color: "var(--c-ink-3)", fontWeight: 600 }}>{OTHER_FILES_LABEL}</span>
-                  <span style={{ color: "var(--c-ink-4)", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)" }}>
+                  <span style={{ flex: 1, minWidth: 0, color: "var(--c-ink-3)", fontWeight: 600 }}>{OTHER_FILES_LABEL}</span>
+                  <span style={{ color: "var(--c-ink-4)", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", whiteSpace: "nowrap", flexShrink: 0 }}>
                     {state.otherFiles.length === 1 ? "1 file" : `${state.otherFiles.length} files`}
                   </span>
                 </button>
@@ -186,6 +179,7 @@ export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | 
                     {state.otherFiles.map((p) => (
                       <li
                         key={p}
+                        title={p}
                         style={{
                           padding: "2px 0",
                           fontSize: "var(--fs-xs)",

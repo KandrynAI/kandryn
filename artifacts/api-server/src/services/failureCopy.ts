@@ -1,0 +1,286 @@
+/**
+ * What a reviewer is told when an agent, or a whole run, failed.
+ *
+ * Pure: no database, no logger, no network. It maps a failure to a fixed
+ * `{ code, sentence, action }` and nothing else. The sentence and the action
+ * are constants chosen by code, so no part of the input (a provider's reply, a
+ * SQL statement, an internal user id, a key fragment an SDK quoted back) can
+ * reach the screen through them. The raw message belongs in the server log,
+ * with the run id, and nowhere else.
+ *
+ * Matching is on error SHAPE first (an SDK's HTTP status, a pg SQLSTATE, a
+ * Zod or JSON parse error) and on message text second, because rows written
+ * before the code was stored only have text.
+ */
+
+export type FailureCode =
+  // Agent-level (one agent produced nothing, or its change did not apply).
+  | "no_credentials"
+  | "invalid_credentials"
+  | "out_of_credit"
+  | "rate_limited"
+  | "timed_out"
+  | "output_too_large"
+  | "input_too_large"
+  | "format_error"
+  | "did_not_apply"
+  | "provider_error"
+  | "database_error"
+  // Run-level (the whole run stopped).
+  | "no_agent_output"
+  | "work_item_missing"
+  | "no_repository"
+  | "repo_unconfigured"
+  | "repo_unreadable"
+  | "git_no_credentials"
+  | "git_auth"
+  | "stale_branch"
+  | "run_timed_out"
+  | "never_started"
+  | "item_closed"
+  | "unknown";
+
+export interface FailureCopy {
+  code: FailureCode;
+  sentence: string;
+  action: string;
+}
+
+const RERUN = "Re-run this item.";
+
+export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: string }> = {
+  no_credentials: {
+    sentence: "No agent key is available for this run.",
+    action: "Ask a workspace admin to add an agent key in Settings.",
+  },
+  invalid_credentials: {
+    sentence: "The agent service rejected the saved agent key.",
+    action: "Ask a workspace admin to check the agent key in Settings.",
+  },
+  out_of_credit: {
+    sentence: "The agent service refused the request because the account has no remaining credit.",
+    action: "Ask a workspace admin to check billing for the agent key.",
+  },
+  rate_limited: {
+    sentence: "The agent service was busy and refused the request.",
+    action: "Wait a few minutes, then re-run this item.",
+  },
+  timed_out: {
+    sentence: "The agent took too long and was stopped.",
+    action: RERUN,
+  },
+  output_too_large: {
+    sentence: "The change was too large for one response.",
+    action: "Edit the plan to cover fewer files, then re-run.",
+  },
+  input_too_large: {
+    sentence: "The context for this item was too large to send to the agent.",
+    action: "Narrow the item or plan fewer files, then re-run.",
+  },
+  format_error: {
+    sentence: "The agent's reply could not be read.",
+    action: RERUN,
+  },
+  did_not_apply: {
+    sentence: "The proposed edit did not apply cleanly to the file.",
+    action: "Re-run this item to generate it again against the current code.",
+  },
+  provider_error: {
+    sentence: "The agent service returned an error.",
+    action: RERUN,
+  },
+  database_error: {
+    sentence: "Kandryn could not reach its database.",
+    action: "Re-run this item. If it happens again, contact support.",
+  },
+  no_agent_output: {
+    sentence: "No agent produced a change.",
+    action: "Open each agent's tab for the reason, then re-run this item.",
+  },
+  work_item_missing: {
+    sentence: "The work item for this run no longer exists.",
+    action: "Sync the project, then start a new run from the board.",
+  },
+  no_repository: {
+    sentence: "No repository is connected to this project.",
+    action: "Connect a repository to the project, then re-run.",
+  },
+  repo_unconfigured: {
+    sentence: "The repository connected to this project needs to be set up again.",
+    action: "Open the repository and set a valid URL, then re-run.",
+  },
+  repo_unreadable: {
+    sentence: "Kandryn could not read the repository.",
+    action: "Check that the saved Git credentials still have access to it, then re-run.",
+  },
+  git_no_credentials: {
+    sentence: "No Git credentials are available for this repository.",
+    action: "Ask a workspace admin to add a Git token in Settings.",
+  },
+  git_auth: {
+    sentence: "The Git provider rejected the saved credentials.",
+    action: "Update the Git token in Settings, then re-run.",
+  },
+  stale_branch: {
+    sentence: "The branch changed while this run was in progress.",
+    action: RERUN,
+  },
+  run_timed_out: {
+    sentence: "The run took too long and was stopped.",
+    action: RERUN,
+  },
+  never_started: {
+    sentence: "This run was created but never started.",
+    action: RERUN,
+  },
+  item_closed: {
+    sentence: "The work item was closed in the tracker, so this run was canceled.",
+    action: "No action is needed.",
+  },
+  unknown: {
+    sentence: "The agent stopped for a reason Kandryn could not identify.",
+    action: RERUN,
+  },
+};
+
+export const FAILURE_CODES = Object.keys(FAILURE_COPY) as FailureCode[];
+
+export function isFailureCode(value: unknown): value is FailureCode {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(FAILURE_COPY, value);
+}
+
+/** The copy for a stored code. Anything that is not a known code reads as `unknown`. */
+export function describeFailure(code: unknown): FailureCopy {
+  const c: FailureCode = isFailureCode(code) ? code : "unknown";
+  return { code: c, ...FAILURE_COPY[c] };
+}
+
+function field(err: unknown, key: string): unknown {
+  return err != null && typeof err === "object" ? (err as Record<string, unknown>)[key] : undefined;
+}
+
+function messageOf(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  return "";
+}
+
+const PG_SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/**
+ * Classify why ONE agent produced nothing. Takes the thrown value (preferred:
+ * it carries an SDK's `status` and error class) or, for old rows, a message.
+ */
+export function classifyAgentFailure(err: unknown): FailureCode {
+  const msg = messageOf(err);
+  const name = String(field(err, "name") ?? "");
+  const status = Number(field(err, "status"));
+  const causeCode = field(field(err, "cause"), "code");
+
+  // Ours: aiService says so when a reply hit the token ceiling.
+  if (/token ceiling and was cut off/i.test(msg)) return "output_too_large";
+
+  // Database before anything that might match its text by accident: a
+  // Drizzle-wrapped pg error is "Failed query: <SQL> params: <values>".
+  if (/^Failed query:/i.test(msg) || name === "DrizzleQueryError") return "database_error";
+  if (typeof causeCode === "string" && PG_SQLSTATE.test(causeCode)) return "database_error";
+  if (/connection terminated|timeout exceeded when trying to connect|too many clients|remaining connection slots/i.test(msg)) {
+    return "database_error";
+  }
+
+  // No key at all: both SDKs refuse before sending anything.
+  if (/could not resolve authentication method|environment variable is missing or empty|api key not configured/i.test(msg)) {
+    return "no_credentials";
+  }
+
+  // Out of credit is a 400 on one provider and a 429 on the other, so it is
+  // tested before the status codes and must not read as "busy".
+  if (/credit balance|insufficient_quota|exceeded your current quota|billing/i.test(msg)) return "out_of_credit";
+
+  if (/prompt is too long|context_length_exceeded|maximum context length|request too large/i.test(msg) || status === 413) {
+    return "input_too_large";
+  }
+
+  if (status === 401 || status === 403 || /authentication_error|permission_error|incorrect api key|invalid x-api-key/i.test(msg)) {
+    return "invalid_credentials";
+  }
+  if (status === 429 || status === 529 || /rate.?limit|overloaded/i.test(msg)) return "rate_limited";
+
+  if (/timed out|timeout/i.test(name) || /request timed out|ETIMEDOUT|request was aborted/i.test(msg) || name === "AbortError") {
+    return "timed_out";
+  }
+
+  if (name === "ZodError" || name === "SyntaxError" || /non-text block|Unexpected token|not valid JSON|JSON at position|Unexpected end of JSON/i.test(msg)) {
+    return "format_error";
+  }
+
+  if (Number.isFinite(status) && status >= 400) return "provider_error";
+  if (/connection error|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket hang up/i.test(msg)) return "provider_error";
+
+  return "unknown";
+}
+
+/**
+ * Classify why a whole run stopped, from `runs.error`. Every prefix below is
+ * written by Kandryn itself (runService, commitResolver, the dispatcher's
+ * sweeps, sync); anything else falls through to the agent classifier, which
+ * knows provider and database shapes.
+ */
+export function classifyRunError(error: unknown): FailureCode {
+  const msg = messageOf(error);
+  if (!msg) return "unknown";
+  if (msg.startsWith("No agent produced a suggestion")) return "no_agent_output";
+  if (msg.startsWith("No suggestion could be applied")) return "did_not_apply";
+  if (msg.startsWith("Work item not found")) return "work_item_missing";
+  if (msg.startsWith("No repository is connected")) return "no_repository";
+  if (msg.startsWith("Repository needs reconfiguration")) return "repo_unconfigured";
+  if (msg.startsWith("Kandryn could not read")) return "repo_unreadable";
+  if (msg.startsWith("The branch changed while this run was in progress")) return "stale_branch";
+  if (msg.startsWith("Run timed out")) return "run_timed_out";
+  if (msg.startsWith("Run was never started")) return "never_started";
+  if (msg.startsWith("Item closed in")) return "item_closed";
+  if (/^No (GitHub|Azure Repos|Git)[\w ]* credentials are available/i.test(msg)) return "git_no_credentials";
+  if (/bad credentials|401 unauthorized|authentication failed/i.test(msg)) return "git_auth";
+  return classifyAgentFailure(msg);
+}
+
+export interface PublicAgentFailure extends FailureCopy {
+  agent: string;
+}
+
+/**
+ * `runs.agent_failures` as a browser may see it. Only the stored CODE is read:
+ * a row written before the code existed carries a raw `message`, and that is
+ * shown as `unknown` rather than classified, so no old text is ever echoed.
+ */
+export function publicAgentFailures(value: unknown): PublicAgentFailure[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: PublicAgentFailure[] = [];
+  for (const f of value) {
+    const agent = field(f, "agent");
+    if (typeof agent !== "string" || !/^[a-z0-9_-]{1,32}$/i.test(agent)) continue;
+    out.push({ agent, ...describeFailure(field(f, "code")) });
+  }
+  return out;
+}
+
+/**
+ * A run row with its error text replaced (B6). `error` keeps its name and type
+ * so every existing reader keeps working, but now holds the fixed sentence;
+ * `failure` adds the code and the action; `agentFailures` loses `message`.
+ */
+export function publicRun<T extends { error?: string | null; agentFailures?: unknown }>(
+  run: T,
+): Omit<T, "error" | "agentFailures"> & {
+  error: string | null;
+  failure: FailureCopy | null;
+  agentFailures: PublicAgentFailure[] | null;
+} {
+  const failure = run.error ? describeFailure(classifyRunError(run.error)) : null;
+  return {
+    ...run,
+    error: failure ? failure.sentence : null,
+    failure,
+    agentFailures: publicAgentFailures(run.agentFailures),
+  };
+}

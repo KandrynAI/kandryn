@@ -168,9 +168,11 @@ export const runsTable = pgTable(
      * Generation agents that threw instead of answering (0039). A run asks both
      * models in parallel and keeps whichever reply; before this column a
      * failure was logged and then invisible, so a run could quietly drop from
-     * two candidates to one. Null when every agent answered.
+     * two candidates to one. Null when every agent answered. Written as
+     * `{ agent, code }` since the run-page follow-up to PV-1; older rows carry
+     * only `message` (raw text), which no reader shows any more.
      */
-    agentFailures: jsonb("agent_failures").$type<Array<{ agent: string; message: string }> | null>().default(null),
+    agentFailures: jsonb("agent_failures").$type<Array<{ agent: string; code?: string; message?: string }> | null>().default(null),
     /**
      * What project context this run's prompts carried (0040). Identifiers,
      * paths and counts only — never the pack text, so reading a manifest

@@ -14,6 +14,9 @@ import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
 import { agentDisplay } from "@/lib/agents";
+import { failureSummaryLine, scoreReasonsOpenByDefault } from "@/lib/runFailures";
+import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
+import { previewCardState } from "@/lib/changePreview";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
 
@@ -150,6 +153,19 @@ export default function RunDetailPage() {
   // The suggestion the diff viewer is showing, so the change-preview card
   // follows the same selection (PV-1). The viewer owns the selection.
   const [previewSug, setPreviewSug] = useState<RunSuggestion | null>(null);
+  // The page's own width, which decides whether the card gets a right-hand
+  // column. Measured rather than read from the window, because the rail and
+  // the project panel take a share of it.
+  const [pageWidth, setPageWidth] = useState<number | null>(null);
+  const pageObserver = useRef<ResizeObserver | null>(null);
+  const pageRef = useCallback((el: HTMLDivElement | null) => {
+    pageObserver.current?.disconnect();
+    pageObserver.current = null;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => setPageWidth(entries[0]?.contentRect.width ?? null));
+    ro.observe(el);
+    pageObserver.current = ro;
+  }, []);
 
   const load = useCallback(
     async (silent = false) => {
@@ -467,6 +483,10 @@ export default function RunDetailPage() {
   const isCommitted = committedId !== null;
   const committedSug = suggestions.find((s) => s.id === committedId) ?? null;
   const ordered = [...suggestions].sort((a, b) => (a.id === committedId ? -1 : b.id === committedId ? 1 : 0));
+  // The card renders only for a selected suggestion with something to show,
+  // and the right column exists only when the card does (Part A).
+  const hasCard = previewSug != null && previewCardState(previewSug).kind !== "hidden";
+  const layout = previewLayout(pageWidth, hasCard);
   const inProgress = IN_PROGRESS.includes(run.status);
   const planReady = plan != null && plan.status !== "failed" && plan.files.length > 0;
   const planNode = (mode: "full" | "summary") =>
@@ -530,9 +550,14 @@ export default function RunDetailPage() {
   // and the run looks normal while running on half the candidates. Say so —
   // that difference is what turns one bad reply into a failed run.
   const agentFailures = run.agentFailures ?? [];
+  // One line naming who failed; the reason is on that agent's tab (B3).
+  const failureLine = failureSummaryLine(
+    agentFailures.map((f) => f.agent),
+    suggestions.filter((s) => s.applyFailure != null).map((s) => s.agent),
+  );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
+    <div ref={pageRef} style={{ display: "flex", flexDirection: "column" }}>
       {/* Back link */}
       <div style={{ padding: "10px 20px 0", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <Link href={`/p/${run.projectId}/runs`} className="bm-ghost" style={{ border: "none", padding: "2px 0", color: "var(--c-ink-3)" }}>
@@ -576,7 +601,7 @@ export default function RunDetailPage() {
         ))}
       </div>
 
-      <div style={{ padding: 20, maxWidth: 760 }}>
+      <div style={{ padding: "20px 20px 0", maxWidth: 760 }}>
         {RERUNNABLE.has(run.status) && (
           <button
             onClick={onReRun}
@@ -634,36 +659,30 @@ export default function RunDetailPage() {
           </div>
         )}
 
+        {/* The server replaces the raw error with a fixed sentence and an
+            action (B6), so no SQL, provider text or id can reach this box. */}
         {run.error && (
           <div style={{ marginBottom: 16, border: "1px solid var(--c-red)", background: "var(--c-red-bg)", color: "var(--c-red)", padding: "12px 14px", borderRadius: 4, fontSize: "var(--fs-base)" }}>
-            {run.error}
+            {run.failure?.sentence ?? run.error}
+            {run.failure?.action && (
+              <div style={{ marginTop: 4, fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{run.failure.action}</div>
+            )}
           </div>
         )}
 
-        {agentFailures.length > 0 && (
+        {failureLine && (
           <div
             style={{
               marginBottom: 16,
               border: "1px solid var(--c-amber)",
               background: "var(--c-amber-bg)",
-              padding: "10px 14px",
+              padding: "8px 14px",
               borderRadius: 4,
               fontSize: "var(--fs-sm)",
+              color: "var(--c-ink-2)",
             }}
           >
-            <strong style={{ fontWeight: 600 }}>
-              {agentFailures.length === 1 ? "One agent" : `${agentFailures.length} agents`} produced nothing on this run
-            </strong>
-            <p style={{ margin: "4px 0 0", color: "var(--c-ink-2)" }}>
-              This run was ranked on fewer candidates than usual. Re-running may give a better result.
-            </p>
-            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-              {agentFailures.map((f) => (
-                <li key={f.agent} style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-3)" }}>
-                  <span style={{ fontFamily: "var(--mono)" }}>{f.agent}</span> — {f.message}
-                </li>
-              ))}
-            </ul>
+            {failureLine}
           </div>
         )}
 
@@ -703,7 +722,14 @@ export default function RunDetailPage() {
             <RunTimeline runId={run.id} initialStatus={run.status} />
           </div>
         )}
+      </div>
 
+      {/* Suggestions, then the Change preview, then the rest: the reading
+          order in both layouts. On a wide page the card moves to a sticky
+          right-hand column level with the suggestions (lib/runPageLayout.ts). */}
+      <div style={gridContainerStyle(layout) ?? undefined}>
+      <div style={slotGridStyle("suggestions", layout) ?? undefined}>
+      <div style={{ padding: "0 20px 20px", maxWidth: 760 }}>
         {awaitingReview ? (
           awaitingReviewNode
         ) : inProgress ? (
@@ -734,7 +760,20 @@ export default function RunDetailPage() {
         ) : suggestions.length === 0 ? (
           <div>
             {planNode("summary") ?? planFailedNode}
-            <p style={{ fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>No suggestions were produced for this run.</p>
+            {agentFailures.length > 0 ? (
+              <DiffViewer
+                suggestions={[]}
+                failures={agentFailures}
+                committedId={committedId}
+                committingId={committingId}
+                onCommit={onCommit}
+                onReRun={onReRun}
+                rerunning={rerunning}
+                prUrl={run.prUrl}
+              />
+            ) : (
+              <p style={{ fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>No suggestions were produced for this run.</p>
+            )}
           </div>
         ) : (
           <div>
@@ -751,19 +790,27 @@ export default function RunDetailPage() {
               prUrl={run.prUrl}
               onReview={onReview}
               reviewing={reviewing}
-              renderScoreAnalysis={(s) => (s.scoreBreakdown ? <ScoreAnalysis breakdown={s.scoreBreakdown} /> : null)}
+              renderScoreAnalysis={(s) =>
+                s.scoreBreakdown ? (
+                  <ScoreAnalysis key={s.id} breakdown={s.scoreBreakdown} defaultOpen={scoreReasonsOpenByDefault(s.score)} />
+                ) : null
+              }
               plannedPaths={planReady ? plan!.files.map((f) => f.filePath) : undefined}
               onSelect={setPreviewSug}
+              failures={agentFailures}
             />
           </div>
         )}
       </div>
+      </div>
 
-      {previewSug && (
-        <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
+      {hasCard && (
+        <div style={slotGridStyle("changePreview", layout) ?? { padding: "0 20px 8px", maxWidth: 760 }}>
           <ChangePreviewCard suggestion={previewSug} />
         </div>
       )}
+
+      <div style={slotGridStyle("rest", layout) ?? undefined}>
 
       {isCommitted && committedSug && committedSug.scoreBreakdown && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
@@ -809,6 +856,8 @@ export default function RunDetailPage() {
           />
         </div>
       )}
+      </div>
+      </div>
 
       {plan && (
         <EditPlanDialog
@@ -1748,8 +1797,8 @@ function ExplanationSection({
   );
 }
 
-function ScoreAnalysis({ breakdown }: { breakdown: ScoreBreakdown }) {
-  const [open, setOpen] = useState(false);
+function ScoreAnalysis({ breakdown, defaultOpen = false }: { breakdown: ScoreBreakdown; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <div style={{ borderTop: "1px solid var(--c-border)" }}>
       <button

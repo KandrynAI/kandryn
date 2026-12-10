@@ -33,6 +33,7 @@ import { sequenceOverridesTable } from "@workspace/db";
 import { OVERRIDE_REASON_CATEGORIES } from "../../../../shared/types/sequence.js";
 import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
+import { describeFailure, publicRun } from "../services/failureCopy.js";
 
 const router: IRouter = Router();
 
@@ -326,7 +327,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   // watch. Every validation, the Sequence Guard gate, the pending-run cap and
   // the transaction still happen before this response, so the dialog surfaces
   // the same refusals it always did.
-  res.status(202).json(run);
+  res.status(202).json(publicRun(run));
 });
 
 // ---------------------------------------------------------------------------
@@ -354,7 +355,7 @@ router.get("/runs", async (req, res): Promise<void> => {
     .where(and(...conds))
     .orderBy(desc(runsTable.createdAt))
     .limit(limit);
-  res.json(runs);
+  res.json(runs.map(publicRun));
 });
 
 // ---------------------------------------------------------------------------
@@ -400,10 +401,13 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
   const detailFiles = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   const plan = await loadRunPlanDTO(run.id);
   res.json({
-    run,
+    run: publicRun(run),
     suggestions: suggestions.map((s) => ({
       ...s,
       files: detailFiles[s.id] ?? [],
+      // A suggestion that was produced but did not apply cleanly carries the
+      // same fixed copy an agent failure does, so its tab can say why.
+      applyFailure: suggestionApplies(detailFiles[s.id] ?? []) ? null : describeFailure("did_not_apply"),
       // The change preview (PV-1) is stored jsonb, so it is validated on the
       // way out as well as on the way in: a row written by another version, or
       // edited by hand, must not be able to break the run page.
@@ -414,6 +418,11 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     plan,
   });
 });
+
+/** Same rule as the app's `isValid`: committable only when every file applied. */
+function suggestionApplies(files: Array<{ applyStatus: string | null }>): boolean {
+  return files.length > 0 && files.every((f) => f.applyStatus === "applied");
+}
 
 /**
  * `suggestions.preview` as it must look to reach a browser (PV-1).
@@ -600,7 +609,7 @@ router.post("/runs/:id/execute", async (req, res): Promise<void> => {
     .orderBy(desc(suggestionsTable.score));
   const files = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   res.status(200).json({
-    run: finished,
+    run: publicRun(finished),
     suggestions: suggestions.map((s) => ({ ...s, files: files[s.id] ?? [] })),
   });
 });
@@ -851,7 +860,7 @@ router.post("/runs/:id/cancel", async (req, res): Promise<void> => {
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
-  res.json(updated);
+  res.json(publicRun(updated));
 });
 
 // ---------------------------------------------------------------------------

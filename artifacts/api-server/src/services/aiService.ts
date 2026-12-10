@@ -13,6 +13,7 @@ import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
 import { timelineAgent, type EmitInput } from "./runEventCore.js";
+import { classifyAgentFailure, type FailureCode } from "./failureCopy.js";
 
 /**
  * Timeline hook (0044). Injected rather than imported so this module keeps
@@ -129,9 +130,13 @@ const ModelOutputSchema = z.object({
 type FileOp = z.infer<typeof FileOpSchema>;
 type ModelOutput = z.infer<typeof ModelOutputSchema>;
 
-/** An agent that threw instead of answering. Persisted on the run (0039). */
+/**
+ * An agent that threw instead of answering. Persisted on the run (0039) as
+ * `{ agent, code }` only: `message` is the raw text, for the server log.
+ */
 export interface AgentFailure {
   agent: string;
+  code: FailureCode;
   message: string;
 }
 
@@ -488,7 +493,7 @@ export class AIOrchestrator {
       } else {
         const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
         logger.error({ agent, err: result.reason }, `${agent} produced no suggestion`);
-        failures.push({ agent, message: message.slice(0, 500) });
+        failures.push({ agent, code: classifyAgentFailure(result.reason), message: message.slice(0, 500) });
         // A code, never `message`: a provider error can quote the prompt back.
         onEvent?.({
           agent: timelineAgent(agent),

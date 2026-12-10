@@ -15,7 +15,14 @@ import {
 } from "lucide-react";
 import { agentDisplay } from "@/lib/agents";
 import { langForPath, tokenizeLines, type ThemedToken } from "@/lib/shiki";
-import type { RunSuggestion, SuggestionFile, DiffHunk, DiffLine } from "@/services/api";
+import type { AgentFailureView, FailureCopy, RunSuggestion, SuggestionFile, DiffHunk, DiffLine } from "@/services/api";
+import {
+  FAILED_TAB_WORD,
+  NOT_APPLIED_TAB_WORD,
+  ONLY_CANDIDATE_LABEL,
+  ONLY_CANDIDATE_NOTE,
+  candidateBadge,
+} from "@/lib/runFailures";
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -309,6 +316,24 @@ function UnifiedDiff({
   );
 }
 
+/* ------------------------------------------------------------ failure notice */
+
+/** The server's fixed sentence and action, in the place a diff would be. Amber: a caution, not an alarm. */
+function FailureNotice({ failure }: { failure: FailureCopy }) {
+  return (
+    <div
+      role="status"
+      style={{ margin: "10px 0", border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "12px 14px" }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <AlertTriangle size={14} style={{ color: "var(--c-amber)", flexShrink: 0 }} />
+        <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>{failure.sentence}</span>
+      </div>
+      <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5, margin: "6px 0 0 22px" }}>{failure.action}</p>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------- invalid panel */
 
 function InvalidFile({ file }: { file: SuggestionFile }) {
@@ -356,7 +381,13 @@ export interface DiffViewerProps {
    * it: `renderScoreAnalysis` renders INSIDE the viewer, and the change-preview
    * card has to sit outside it, between the suggestions and the explanation.
    */
-  onSelect?: (s: RunSuggestion) => void;
+  onSelect?: (s: RunSuggestion | null) => void;
+  /**
+   * Agents that ran and produced nothing. Each gets its own tab, marked
+   * "Failed", whose body is the server's sentence and action in place of a
+   * diff. With no suggestions at all, those tabs are the whole viewer.
+   */
+  failures?: AgentFailureView[];
 }
 
 export function DiffViewer({
@@ -373,6 +404,7 @@ export function DiffViewer({
   renderScoreAnalysis,
   plannedPaths,
   onSelect,
+  failures = [],
 }: DiffViewerProps) {
   const isCommitted = committedId != null;
 
@@ -392,15 +424,21 @@ export function DiffViewer({
     setSel(initialSel);
   }, [initialSel]);
 
-  const suggestion = suggestions[sel] ?? suggestions[0];
+  // A failed agent's tab, when one is selected. With no suggestions at all
+  // the first failure is selected, since there is nothing else to show.
+  const [failSel, setFailSel] = useState<string | null>(null);
+  const selectedFailure: AgentFailureView | null =
+    failures.find((f) => f.agent === failSel) ?? (suggestions.length === 0 ? failures[0] ?? null : null);
+
+  const suggestion: RunSuggestion | undefined = selectedFailure ? undefined : suggestions[sel] ?? suggestions[0];
   useEffect(() => {
-    onSelect?.(suggestion);
+    onSelect?.(suggestion ?? null);
   }, [suggestion, onSelect]);
-  const files = useMemo(() => [...suggestion.files].sort((a, b) => a.seq - b.seq), [suggestion]);
+  const files = useMemo(() => (suggestion ? [...suggestion.files].sort((a, b) => a.seq - b.seq) : []), [suggestion]);
   const [fileIdx, setFileIdx] = useState(0);
   useEffect(() => {
     setFileIdx(0);
-  }, [suggestion.id]);
+  }, [suggestion?.id]);
 
   const file = files[Math.min(fileIdx, files.length - 1)] ?? files[0];
   // Planned files this suggestion didn't produce → pending tabs, in plan order (§3.4).
@@ -420,18 +458,19 @@ export function DiffViewer({
     return () => mq.removeEventListener("change", on);
   }, []);
 
-  const selValid = isValid(suggestion);
+  const selValid = suggestion ? isValid(suggestion) : false;
   const allInvalid = suggestions.every((s) => !isValid(s));
   // A coherence-failed suggestion is committable only with an explicit override
   // (Phase 3) — the user must confirm the checkbox first.
-  const coherenceFailed = suggestion.coherenceStatus === "failed";
+  const coherenceFailed = suggestion?.coherenceStatus === "failed";
   const [override, setOverride] = useState(false);
   useEffect(() => {
     setOverride(false);
-  }, [suggestion.id]);
+  }, [suggestion?.id]);
   const canCommit = !isCommitted && selValid && committingId == null && (!coherenceFailed || override);
 
   const copyPath = async () => {
+    if (!file) return;
     try {
       await navigator.clipboard.writeText(file.filePath);
       setCopied(true);
@@ -465,7 +504,7 @@ export function DiffViewer({
     } else if (e.key === "[") {
       e.preventDefault();
       jumpHunk(-1);
-    } else if (e.key === "c" && canCommit) {
+    } else if (e.key === "c" && canCommit && suggestion) {
       e.preventDefault();
       onCommit(suggestion, override);
     }
@@ -479,7 +518,7 @@ export function DiffViewer({
       <div role="tablist" style={{ display: "flex", gap: 2, borderBottom: "1px solid var(--c-border)" }}>
         {suggestions.map((s, i) => {
           const d = agentDisplay(s.agent);
-          const active = i === sel;
+          const active = suggestion != null && i === sel;
           const committedTab = s.id === committedId;
           const valid = isValid(s);
           return (
@@ -488,7 +527,10 @@ export function DiffViewer({
               role="tab"
               className="bmd-tab"
               aria-selected={active}
-              onClick={() => setSel(i)}
+              onClick={() => {
+                setSel(i);
+                setFailSel(null);
+              }}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -508,15 +550,51 @@ export function DiffViewer({
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--fs-xs)", fontWeight: 700, color: "var(--c-green)" }}>
                   <Check size={11} />Committed
                 </span>
-              ) : s.recommendation === "Recommended" ? (
+              ) : candidateBadge(s, suggestions) === "only_candidate" ? (
+                <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--c-amber)" }}>{ONLY_CANDIDATE_LABEL}</span>
+              ) : candidateBadge(s, suggestions) === "rec" ? (
                 <span style={{ fontSize: 10, fontWeight: 700, background: "var(--c-blue)", color: "#fff", padding: "1px 5px", borderRadius: 2, letterSpacing: "0.04em" }}>REC</span>
               ) : null}
               {coherenceTabBadge(s)}
-              {!valid && <AlertTriangle size={12} style={{ color: "var(--c-red)" }} />}
+              {!valid && <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--c-amber)" }}>{NOT_APPLIED_TAB_WORD}</span>}
+            </button>
+          );
+        })}
+        {failures.map((f) => {
+          const d = agentDisplay(f.agent);
+          const active = selectedFailure?.agent === f.agent;
+          return (
+            <button
+              key={`failed-${f.agent}`}
+              role="tab"
+              className="bmd-tab"
+              aria-selected={active}
+              onClick={() => setFailSel(f.agent)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                padding: "8px 12px",
+                border: "none",
+                borderBottom: active ? "2px solid var(--c-amber)" : "2px solid transparent",
+                background: "none",
+                cursor: "pointer",
+              }}
+            >
+              <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", fontWeight: 600, color: active ? "var(--c-ink)" : "var(--c-ink-3)" }}>{d.name}</span>
+              <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--c-amber)" }}>{FAILED_TAB_WORD}</span>
             </button>
           );
         })}
       </div>
+
+      {selectedFailure || !suggestion || !file ? (
+        selectedFailure && <FailureNotice failure={selectedFailure} />
+      ) : (
+      <>
+      {candidateBadge(suggestion, suggestions) === "only_candidate" && (
+        <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{ONLY_CANDIDATE_NOTE}</div>
+      )}
 
       {/* Summary bar */}
       <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "8px 2px", borderBottom: "1px solid var(--c-border)" }}>
@@ -631,6 +709,9 @@ export function DiffViewer({
       {/* Coherence findings (Phase 3) — inline above the diff for failed/warnings */}
       <CoherenceFindings s={suggestion} />
 
+      {/* Why this suggestion cannot be committed, where the diff would be. */}
+      {!selValid && suggestion.applyFailure && <FailureNotice failure={suggestion.applyFailure} />}
+
       {/* Diff or invalid panel */}
       {file.applyStatus === "failed" ? (
         <div style={{ padding: "10px 0" }}>
@@ -694,6 +775,8 @@ export function DiffViewer({
           </>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }

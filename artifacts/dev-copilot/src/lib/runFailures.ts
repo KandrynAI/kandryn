@@ -1,0 +1,74 @@
+/**
+ * Run page: what to show when an agent failed, a change did not apply, or the
+ * only candidate scored low.
+ *
+ * Pure, so it can be tested: a `.tsx` cannot be by this runner. The failure
+ * SENTENCES are not here — the server chooses them (`services/failureCopy.ts`)
+ * and sends them with the run, so there is one table, and raw error text never
+ * reaches the browser at all.
+ */
+import { agentDisplay } from "./agents.ts";
+
+/** Under this score (out of 10) a single candidate does not get the REC badge, and its reasons open. */
+export const LOW_SCORE = 5;
+
+export const FAILED_TAB_WORD = "Failed";
+export const NOT_APPLIED_TAB_WORD = "Did not apply";
+export const ONLY_CANDIDATE_LABEL = "Only candidate";
+export const ONLY_CANDIDATE_NOTE = "Only one agent produced a change and it scored low. Review carefully or re-run.";
+
+interface Scored {
+  id: number;
+  score?: number | null;
+  recommendation?: string | null;
+}
+
+/**
+ * What the tab beside the score says. Display only: the stored recommendation,
+ * the ranking and what auto-commit picks are all unchanged.
+ *
+ * A candidate is a suggestion the ranker scored (an unapplied one is never
+ * scored). When there is exactly one and it scored under 5, "Recommended" is
+ * the ranker saying "the only one I had", not a judgment, so it reads as such.
+ */
+export function candidateBadge(s: Scored, all: Scored[]): "rec" | "only_candidate" | null {
+  if (s.recommendation !== "Recommended") return null;
+  const candidates = all.filter((x) => x.score != null);
+  if (candidates.length === 1 && candidates[0].id === s.id && s.score != null && s.score < LOW_SCORE) {
+    return "only_candidate";
+  }
+  return "rec";
+}
+
+/** B5: a low score opens its reasons, so the reader sees why before deciding. */
+export function scoreReasonsOpenByDefault(score: number | null | undefined): boolean {
+  return score != null && score < LOW_SCORE;
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The one line above the timeline. Names the agents and points at their tabs;
+ * the reason itself lives on the tab, where the reviewer is already looking.
+ * Null when there is nothing to say.
+ */
+export function failureSummaryLine(failedAgents: string[], notAppliedAgents: string[]): string | null {
+  const parts: string[] = [];
+  const failed = failedAgents.map((a) => agentDisplay(a).name);
+  const notApplied = notAppliedAgents.map((a) => agentDisplay(a).name);
+  if (failed.length > 0) parts.push(`${joinNames(failed)} produced no change.`);
+  if (notApplied.length > 0) {
+    parts.push(
+      notApplied.length === 1
+        ? `${notApplied[0]}'s change did not apply cleanly.`
+        : `${joinNames(notApplied)} produced changes that did not apply cleanly.`,
+    );
+  }
+  if (parts.length === 0) return null;
+  const many = failed.length + notApplied.length > 1;
+  parts.push(many ? "The reasons are on their tabs." : "The reason is on its tab.");
+  return parts.join(" ");
+}

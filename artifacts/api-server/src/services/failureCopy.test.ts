@@ -1,0 +1,160 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  FAILURE_CODES,
+  FAILURE_COPY,
+  classifyAgentFailure,
+  classifyRunError,
+  describeFailure,
+  publicAgentFailures,
+  publicRun,
+} from "./failureCopy.js";
+
+/** An SDK-shaped error: a status and a class name, like the provider clients throw. */
+function sdkError(status: number, message: string, name = "APIError"): Error {
+  const e = new Error(message) as Error & { status: number };
+  e.status = status;
+  e.name = name;
+  return e;
+}
+
+const SQL_AND_ID =
+  'Failed query: update "runs" set "agent_failures" = $1 where "runs"."id" = $2\nparams: [],48 — user_2qXkPz9AbCdEfGhIjKlMnOp';
+
+test("every code has a sentence and an action, both non-empty and fixed", () => {
+  assert.ok(FAILURE_CODES.length >= 9);
+  for (const code of FAILURE_CODES) {
+    const c = describeFailure(code);
+    assert.equal(c.code, code);
+    assert.ok(c.sentence.length > 10, code);
+    assert.ok(c.action.length > 5, code);
+    assert.equal(c.sentence, FAILURE_COPY[code].sentence);
+  }
+});
+
+test("the starting codes carry the agreed sentences", () => {
+  const expected: Record<string, string> = {
+    no_credentials: "No agent key is available for this run.",
+    rate_limited: "The agent service was busy and refused the request.",
+    timed_out: "The agent took too long and was stopped.",
+    output_too_large: "The change was too large for one response.",
+    format_error: "The agent's reply could not be read.",
+    did_not_apply: "The proposed edit did not apply cleanly to the file.",
+    provider_error: "The agent service returned an error.",
+    database_error: "Kandryn could not reach its database.",
+    unknown: "The agent stopped for a reason Kandryn could not identify.",
+  };
+  for (const [code, sentence] of Object.entries(expected)) {
+    assert.equal(describeFailure(code).sentence, sentence, code);
+  }
+});
+
+test("an unknown or missing code reads as unknown", () => {
+  for (const v of [undefined, null, "", "nonsense", 42, { code: "rate_limited" }, "__proto__", "toString"]) {
+    assert.equal(describeFailure(v).code, "unknown", String(v));
+  }
+});
+
+test("each agent failure shape maps to its code", () => {
+  const cases: Array<[unknown, string]> = [
+    [new Error("Could not resolve authentication method. Expected either apiKey or authToken to be set."), "no_credentials"],
+    [new Error("The OPENAI_API_KEY environment variable is missing or empty; either provide it, or instantiate the client"), "no_credentials"],
+    [sdkError(401, '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'), "invalid_credentials"],
+    [sdkError(401, "401 Incorrect API key provided: sk-proj-****abcd."), "invalid_credentials"],
+    [sdkError(400, "400 Your credit balance is too low to access the API."), "out_of_credit"],
+    [sdkError(429, "429 You exceeded your current quota, please check your plan and billing details."), "out_of_credit"],
+    [sdkError(429, "429 Rate limit reached for requests"), "rate_limited"],
+    [sdkError(529, '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'), "rate_limited"],
+    [sdkError(0, "Request timed out.", "APIConnectionTimeoutError"), "timed_out"],
+    [new Error("Claude's reply hit the 16384-token ceiling and was cut off mid-JSON."), "output_too_large"],
+    [sdkError(400, "400 prompt is too long: 210000 tokens > 200000 maximum"), "input_too_large"],
+    [Object.assign(new Error("[{ \"code\": \"too_small\" }]"), { name: "ZodError" }), "format_error"],
+    [new SyntaxError("Unexpected token } in JSON at position 12"), "format_error"],
+    [new Error("Claude returned non-text block"), "format_error"],
+    [sdkError(500, "500 Internal server error"), "provider_error"],
+    [new Error("Connection error."), "provider_error"],
+    [new Error(SQL_AND_ID), "database_error"],
+    [Object.assign(new Error("boom"), { cause: { code: "57P01" } }), "database_error"],
+    [new Error("timeout exceeded when trying to connect"), "database_error"],
+    [new Error("something nobody has seen before"), "unknown"],
+    [undefined, "unknown"],
+  ];
+  for (const [input, code] of cases) {
+    assert.equal(classifyAgentFailure(input), code, String(input instanceof Error ? input.message : input));
+  }
+});
+
+test("each run-level error written by Kandryn maps to its code", () => {
+  const cases: Array<[string, string]> = [
+    ["No agent produced a suggestion.\n\nclaude: rate_limited", "no_agent_output"],
+    ["No suggestion could be applied to the repository.\n\nsearch block not found", "did_not_apply"],
+    ["Work item not found", "work_item_missing"],
+    ["No repository is connected to this run's project.", "no_repository"],
+    ["Repository needs reconfiguration — no URL is set.", "repo_unconfigured"],
+    ["Kandryn could not read acme/app. Check that the saved credentials still have access to it.", "repo_unreadable"],
+    ["No GitHub credentials are available for this repository. Ask an admin.", "git_no_credentials"],
+    ["No Azure Repos credentials are available for this repository.", "git_no_credentials"],
+    ["Bad credentials - https://docs.github.com/rest", "git_auth"],
+    ["The branch changed while this run was in progress. src/a.ts moved (sha).", "stale_branch"],
+    ["Run timed out (no result recorded within 20 minutes).", "run_timed_out"],
+    ["Run was never started (the browser closed before execution began). Run it again.", "never_started"],
+    ["Item closed in Jira", "item_closed"],
+    [SQL_AND_ID, "database_error"],
+    ["Regeneration failed", "unknown"],
+  ];
+  for (const [input, code] of cases) assert.equal(classifyRunError(input), code, input);
+  assert.equal(classifyRunError(null), "unknown");
+});
+
+test("no output ever contains the raw input string", () => {
+  const inputs = [
+    SQL_AND_ID,
+    "401 Incorrect API key provided: sk-proj-****abcd.",
+    "No agent produced a suggestion.\n\nclaude: 400 Your credit balance is too low",
+    "a wholly novel failure text 7f3a",
+  ];
+  for (const raw of inputs) {
+    for (const copy of [describeFailure(classifyRunError(raw)), describeFailure(classifyAgentFailure(new Error(raw)))]) {
+      const shown = `${copy.code} ${copy.sentence} ${copy.action}`;
+      assert.ok(!shown.includes(raw), raw);
+    }
+  }
+});
+
+test("SQL text and a user id in an error never reach the sentence or the action", () => {
+  const run = publicRun({ id: 48, error: SQL_AND_ID, agentFailures: null });
+  const shown = JSON.stringify({ error: run.error, failure: run.failure, agentFailures: run.agentFailures });
+  for (const fragment of ["Failed query", "update", '"runs"', "$1", "params", "user_2qXkPz9AbCdEfGhIjKlMnOp"]) {
+    assert.ok(!shown.includes(fragment), fragment);
+  }
+  assert.equal(run.error, "Kandryn could not reach its database.");
+  assert.equal(run.failure?.code, "database_error");
+});
+
+test("publicRun keeps every other field and clears a null error", () => {
+  const run = publicRun({ id: 7, status: "succeeded", error: null, agentFailures: null });
+  assert.equal(run.id, 7);
+  assert.equal(run.status, "succeeded");
+  assert.equal(run.error, null);
+  assert.equal(run.failure, null);
+  assert.equal(run.agentFailures, null);
+});
+
+test("old agent-failure rows show unknown and never their message", () => {
+  const out = publicAgentFailures([
+    { agent: "claude", message: SQL_AND_ID },
+    { agent: "openai", code: "rate_limited" },
+    { agent: "<script>", code: "rate_limited" },
+    "garbage",
+  ]);
+  assert.deepEqual(
+    out?.map((f) => [f.agent, f.code]),
+    [
+      ["claude", "unknown"],
+      ["openai", "rate_limited"],
+    ],
+  );
+  assert.ok(!JSON.stringify(out).includes("Failed query"));
+  assert.ok(!JSON.stringify(out).includes("message"));
+  assert.equal(publicAgentFailures(null), null);
+});
