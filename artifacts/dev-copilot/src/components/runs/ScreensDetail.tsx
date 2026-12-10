@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "wouter";
 import { Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,10 +18,10 @@ import {
   GUESSED_HEADING,
   ILLUSTRATION_NOTE,
   MOCKUP_TITLE,
-  NEW_SCREEN_NOTE,
   NOT_OWNER_NOTE,
   NOT_REQUESTED_NOTE,
   OPEN_LARGER,
+  PROFILE_SETUP_LINK,
   SAMPLE_DATA_LABEL,
   STYLE_CHANGES_TITLE,
   STYLE_FILE_FAILED,
@@ -32,7 +33,10 @@ import {
   ADDED_VALUE,
   drawnAtLabel,
   mockupBlockState,
+  neutralStylingNote,
   noKeyMessageFrom,
+  profileSetupHref,
+  screenLayout,
   staleProfileLabel,
   styleChangesView,
   type ContrastView,
@@ -133,8 +137,8 @@ function StyleRow({ row }: { row: StyleRowView }) {
   );
 }
 
-function StyleChangesSection({ detail }: { detail: unknown }) {
-  const view = styleChangesView(detail);
+function StyleChangesSection({ detail, applied }: { detail: unknown; applied: boolean }) {
+  const view = styleChangesView(detail, applied);
   if (!view) return null;
   return (
     <section aria-label={STYLE_CHANGES_TITLE} style={{ margin: "8px 0 4px 19px" }}>
@@ -173,12 +177,31 @@ function StyleChangesSection({ detail }: { detail: unknown }) {
   );
 }
 
-function Labels() {
+/** The labels above the frames. The dialog already says it is an illustration in its description, so it passes `note={false}`. */
+function Labels({ note = true }: { note?: boolean }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, margin: "4px 0 6px" }}>
       <span style={chip}>{EXPECTED_LABEL}</span>
       <span style={chip}>{SAMPLE_DATA_LABEL}</span>
-      <span style={{ ...small, color: "var(--c-ink-3)" }}>{ILLUSTRATION_NOTE}</span>
+      {note && <span style={{ ...small, color: "var(--c-ink-3)" }}>{ILLUSTRATION_NOTE}</span>}
+    </div>
+  );
+}
+
+/** Why the drawing looks generic, from our own code, with the setup link for an admin. */
+function NeutralStylingLine({ note, setupHref }: { note: string | null; setupHref: string | null }) {
+  if (!note) return null;
+  return (
+    <div style={{ ...muted, marginTop: 4 }}>
+      {note}
+      {setupHref && (
+        <>
+          {" "}
+          <Link href={setupHref} style={{ color: "var(--c-blue)" }}>
+            {PROFILE_SETUP_LINK}
+          </Link>
+        </>
+      )}
     </div>
   );
 }
@@ -216,28 +239,38 @@ function ScreenPair({
   screen,
   tokens,
   sideBySide,
+  compact,
 }: {
   screen: ScreenView;
   tokens: FrameTokens | null;
   sideBySide: boolean;
+  /** The shorter frame of the right-hand column. */
+  compact: boolean;
 }) {
-  const half = (side: "before" | "after", html: string | null) => (
+  const layout = screenLayout(screen);
+  const half = (side: "before" | "after", html: string) => (
     <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ ...small, color: "var(--c-ink-3)", fontWeight: 600, marginBottom: 2 }}>
         {side === "before" ? BEFORE_LABEL : AFTER_LABEL}
       </div>
-      {html === null ? (
-        <div style={muted}>{NEW_SCREEN_NOTE}</div>
-      ) : (
-        <ScreenFrame
-          bodyHtml={html}
-          tokens={tokens}
-          side={side}
-          label={`Illustration of ${screen.caption}, ${side} the change`}
-        />
-      )}
+      <ScreenFrame
+        bodyHtml={html}
+        tokens={tokens}
+        side={side}
+        compact={compact}
+        label={`Illustration of ${screen.caption}, ${side} the change`}
+      />
     </div>
   );
+  // No before: one line, then After at the full width rather than half of it.
+  if (!layout.showBefore || screen.beforeHtml === null) {
+    return (
+      <div>
+        {layout.note && <div style={{ ...muted, marginBottom: 4 }}>{layout.note}</div>}
+        {half("after", screen.afterHtml)}
+      </div>
+    );
+  }
   return (
     <div style={{ display: "flex", flexDirection: sideBySide ? "row" : "column", gap: sideBySide ? 16 : 8 }}>
       {half("before", screen.beforeHtml)}
@@ -254,6 +287,8 @@ export function ScreensDetail({
   isOwner,
   profile,
   onChanged,
+  applied = true,
+  setupHref = null,
 }: {
   runId: number;
   suggestionId: number;
@@ -263,6 +298,10 @@ export function ScreensDetail({
   profile: ScreensProfile | null;
   /** Re-read the run after a draw request settles. */
   onChanged: () => void;
+  /** False when the suggestion did not apply: no style changes, no drawing, no button. */
+  applied?: boolean;
+  /** Where the UI style profile is set up, for a workspace admin. Null for everyone else. */
+  setupHref?: string | null;
 }) {
   const [pending, setPending] = useState(false);
   const [noKeyMessage, setNoKeyMessage] = useState<string | null>(null);
@@ -270,9 +309,10 @@ export function ScreensDetail({
   const [larger, setLarger] = useState(false);
 
   const mockup = (detail as { mockup?: unknown } | null)?.mockup ?? null;
-  const state = mockupBlockState({ uiFiles, mockup, isOwner, noKeyMessage, requestPending: pending, requestFailed });
+  const state = mockupBlockState({ uiFiles, mockup, isOwner, noKeyMessage, requestPending: pending, requestFailed, applied });
   const tokens = profile?.tokens ?? null;
   const stale = staleProfileLabel(profile);
+  const neutral = neutralStylingNote(profile);
 
   const draw = async (redraw: boolean) => {
     setPending(true);
@@ -296,7 +336,7 @@ export function ScreensDetail({
   );
 
   const footer = (label: string, redraw: boolean) =>
-    state.kind !== "hidden" && state.kind !== "drawing" ? (
+    state.kind !== "hidden" && state.kind !== "drawing" && state.kind !== "not_applicable" ? (
       <div style={{ marginTop: 6 }}>
         {state.ownerOnly ? (
           <div style={muted}>{NOT_OWNER_NOTE}</div>
@@ -313,7 +353,7 @@ export function ScreensDetail({
 
   return (
     <div>
-      <StyleChangesSection detail={detail} />
+      <StyleChangesSection detail={detail} applied={applied} />
 
       {state.kind !== "hidden" && (
         <section aria-label={MOCKUP_TITLE} style={{ margin: "8px 0 4px 19px" }}>
@@ -321,6 +361,12 @@ export function ScreensDetail({
             <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>{MOCKUP_TITLE}</span>
             {stale && <span style={{ ...chip, color: "var(--c-amber)" }}>{stale}</span>}
           </div>
+
+          {state.kind === "not_applicable" && (
+            <div style={amber}>
+              {state.sentence} {state.action}
+            </div>
+          )}
 
           {state.kind === "not_requested" && (
             <>
@@ -356,7 +402,7 @@ export function ScreensDetail({
               <Labels />
               {state.screens.map((s) => (
                 <figure key={s.path} style={{ margin: "0 0 10px" }}>
-                  <ScreenPair screen={s} tokens={tokens} sideBySide={false} />
+                  <ScreenPair screen={s} tokens={tokens} sideBySide={false} compact />
                   <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4, wordBreak: "break-all" }}>
                     {s.caption}
                   </figcaption>
@@ -364,6 +410,7 @@ export function ScreensDetail({
                 </figure>
               ))}
               {state.notDrawnLine && <div style={muted}>{state.notDrawnLine}</div>}
+              <NeutralStylingLine note={neutral} setupHref={setupHref} />
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setLarger(true)}>
                   <Maximize2 size={12} style={{ marginRight: 4 }} />
@@ -379,16 +426,17 @@ export function ScreensDetail({
                     <DialogTitle>{MOCKUP_TITLE}</DialogTitle>
                     <DialogDescription>{ILLUSTRATION_NOTE}</DialogDescription>
                   </DialogHeader>
-                  <Labels />
+                  <Labels note={false} />
                   {state.screens.map((s) => (
                     <figure key={s.path} style={{ margin: "0 0 16px" }}>
-                      <ScreenPair screen={s} tokens={tokens} sideBySide />
+                      <ScreenPair screen={s} tokens={tokens} sideBySide compact={false} />
                       <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4 }}>
                         {s.caption}
                       </figcaption>
                       <ScreenLists screen={s} guessed={state.guessed} />
                     </figure>
                   ))}
+                  <NeutralStylingLine note={neutral} setupHref={setupHref} />
                 </DialogContent>
               </Dialog>
             </>

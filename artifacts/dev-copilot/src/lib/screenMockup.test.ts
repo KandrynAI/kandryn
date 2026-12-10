@@ -4,6 +4,11 @@ import {
   BELOW_AA,
   FALLBACK_FAILURE,
   MEETS_AA,
+  NEUTRAL_STYLING_NOTE,
+  NEUTRAL_STYLING_NO_TOKENS_NOTE,
+  NEW_SCREEN_NOTE,
+  NOT_APPLICABLE,
+  NO_BEFORE_NOTE,
   anyMockupDrawing,
   contrastView,
   drawnAtLabel,
@@ -11,7 +16,11 @@ import {
   hasUiKind,
   mockupBlockState,
   noKeyMessageFrom,
+  neutralStylingNote,
   notDrawnLine,
+  profileSetupHref,
+  screenIsNew,
+  screenLayout,
   staleProfileLabel,
   styleChangesView,
 } from "./screenMockup.ts";
@@ -228,4 +237,83 @@ test("the profile is read only for a suggestion with a ui kind", () => {
   assert.equal(hasUiKind({ preview: { kinds: [{ kind: "ui", detail: null }] } }), true);
   assert.equal(hasUiKind({ preview: { kinds: [{ kind: "database" }] } }), false);
   assert.equal(hasUiKind(null), false);
+});
+
+// --- fixes from the first real drawing (run 50) ---
+
+test("a suggestion that did not apply shows the fixed sentence, no button, and never a stored drawing", () => {
+  for (const mockup of [null, { status: "ready", screens: [screen()] }, { status: "failed" }]) {
+    const s = mockupBlockState({ ...base, uiFiles: [tsx], mockup, applied: false });
+    assert.deepEqual(s, { kind: "not_applicable", ...NOT_APPLICABLE });
+  }
+  assert.equal(NOT_APPLICABLE.sentence, "This suggestion did not apply, so there is no screen to draw.");
+  // Nothing to draw at all still hides the block, as before.
+  assert.equal(mockupBlockState({ ...base, uiFiles: [css], mockup: null, applied: false }).kind, "hidden");
+  // Without the flag (an older caller), nothing changes.
+  assert.equal(mockupBlockState({ ...base, uiFiles: [tsx], mockup: null }).kind, "not_requested");
+});
+
+test("a suggestion that did not apply shows no style changes, even a stored unreadable one", () => {
+  const detail = { styleChanges: { status: "failed", files: [{ path: "src/styles.css", changes: [], failed: true }] } };
+  assert.notEqual(styleChangesView(detail), null);
+  assert.equal(styleChangesView(detail, false), null);
+});
+
+test("New in this change appears only for a create; an edit with no before says its earlier version could not be read", () => {
+  const added = { path: "src/pages/Orders.tsx", op: "create", rule: "ui.component" } as never;
+  // A drawing stored before the server recorded isNew: read from the change's own files.
+  assert.equal(screenIsNew({ path: "src/pages/Orders.tsx" }, [added]), true);
+  assert.equal(screenIsNew({ path: "src/pages/Orders.tsx" }, [tsx]), false);
+  assert.equal(screenIsNew({ path: "src/pages/Orders.tsx" }, []), false, "no file to go on is not new");
+  // The stored flag wins.
+  assert.equal(screenIsNew({ path: "src/pages/Orders.tsx", isNew: false }, [added]), false);
+  // An Angular screen is new only when every one of its files is an add.
+  const ngTs = { path: "src/app/a.component.ts", op: "create", rule: "ui.component" } as never;
+  const ngHtml = { path: "src/app/a.component.html", op: "edit", rule: "ui.template" } as never;
+  assert.equal(screenIsNew({ path: "src/app/a.component.ts" }, [ngTs, ngHtml]), false);
+
+  // Run 50: an existing App.tsx, stored with no before.
+  const run50 = mockupBlockState({
+    ...base,
+    uiFiles: [{ path: "eligibility-ui/src/App.tsx", op: "edit", rule: "ui.component" } as never],
+    mockup: { status: "ready", screens: [screen({ path: "eligibility-ui/src/App.tsx", before: null })] },
+  });
+  assert.equal(run50.kind, "ready");
+  const shown = run50.kind === "ready" ? run50.screens[0] : null;
+  assert.equal(shown?.isNew, false);
+  assert.deepEqual(screenLayout(shown!), { showBefore: false, note: NO_BEFORE_NOTE });
+});
+
+test("with no before, After takes the full width under one line", () => {
+  assert.deepEqual(screenLayout({ beforeHtml: null, isNew: true }), { showBefore: false, note: NEW_SCREEN_NOTE });
+  assert.deepEqual(screenLayout({ beforeHtml: "<div>b</div>", isNew: false }), { showBefore: true, note: null });
+  const created = mockupBlockState({
+    ...base,
+    uiFiles: [{ path: "src/pages/Orders.tsx", op: "create", rule: "ui.component" } as never],
+    mockup: { status: "ready", screens: [screen({ before: null, isNew: true })] },
+  });
+  assert.equal(created.kind === "ready" && screenLayout(created.screens[0]).note, NEW_SCREEN_NOTE);
+});
+
+test("the neutral styling line: no profile, a profile not ready, a profile with no usable tokens", () => {
+  assert.equal(neutralStylingNote(null), NEUTRAL_STYLING_NOTE);
+  assert.equal(neutralStylingNote({ status: "failed", tokens: null }), NEUTRAL_STYLING_NOTE);
+  assert.equal(neutralStylingNote({ status: "pending" }), NEUTRAL_STYLING_NOTE);
+  // Tailwind theme names are not CSS variables: the frame has nothing to resolve.
+  assert.equal(
+    neutralStylingNote({ status: "ready", tokens: { colors: [{ name: "primary", value: "#123456" }] } }),
+    NEUTRAL_STYLING_NO_TOKENS_NOTE,
+  );
+  assert.equal(neutralStylingNote({ status: "ready", tokens: { colors: [{ name: "--card", value: "#fff" }] } }), null);
+  for (const line of [NEUTRAL_STYLING_NOTE, NEUTRAL_STYLING_NO_TOKENS_NOTE, NOT_APPLICABLE.sentence, NO_BEFORE_NOTE]) {
+    assert.doesNotMatch(line, /anthropic|openai|claude|gpt|sonnet|\u2014/i);
+  }
+  assert.equal(profileSetupHref(9), "/p/9/settings?tab=ui-style");
+});
+
+test("the not-drawn line names the two new reasons", () => {
+  assert.equal(
+    notDrawnLine([{ path: "a.tsx", reason: "no_source" }, { path: "b.tsx", reason: "no_before" }]),
+    "2 screens were not drawn: no source was available for this file; the earlier version of this file could not be read.",
+  );
 });

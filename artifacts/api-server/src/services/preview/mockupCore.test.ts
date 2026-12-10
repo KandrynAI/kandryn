@@ -19,7 +19,9 @@ import {
   gateMockup,
   overLimits,
   parseMockupReply,
+  screenProblem,
   screenSource,
+  suggestionApplied,
   type ChangedFile,
 } from "./mockupCore.js";
 
@@ -116,7 +118,7 @@ test("screenSource: an Angular sibling is the same text on both sides", () => {
     [{ path: "o/o.component.ts", content: "export class OrderComponent {}" }],
   );
   const sib = s.files.find((f) => f.path === "o/o.component.ts");
-  assert.deepEqual(sib, { path: "o/o.component.ts", before: "export class OrderComponent {}", after: "export class OrderComponent {}", changed: false });
+  assert.deepEqual(sib, { path: "o/o.component.ts", before: "export class OrderComponent {}", after: "export class OrderComponent {}", changed: false, created: false });
   assert.equal(s.componentName, "OrderComponent");
 });
 
@@ -310,4 +312,33 @@ test("size limits: one state over 120,000 characters, or the record over 300,000
   const three = [0, 1, 2].map(() => screen("x".repeat(MOCKUP_STATE_CHAR_CAP - 10), { before: { bodyHtml: "y".repeat(10) } }));
   assert.ok(JSON.stringify({ screens: three }).length > MOCKUP_RECORD_CHAR_CAP);
   assert.equal(overLimits({ ...ok, screens: three }), true);
+});
+
+// --- screens with nothing to draw from (run 50) ---------------------------------
+
+test("screenProblem: empty source, then an edit with no rebuildable before, else drawable", () => {
+  const plan = (op: string, content: string, diff: unknown) => ({
+    path: "src/App.tsx",
+    members: [{ path: "src/App.tsx", changed: { path: "src/App.tsx", op, content, diff } }],
+  });
+  // What an edit that did not apply stores: empty content, no diff.
+  assert.equal(screenProblem(screenSource(plan("edit", "", null), [])), "no_source");
+  assert.equal(screenProblem(screenSource(plan("create", "   ", null), [])), "no_source");
+  // An edit whose before cannot be rebuilt is never treated as new.
+  const noBefore = screenSource(plan("edit", "export function App() {}", null), []);
+  assert.equal(noBefore.isNew, false);
+  assert.equal(screenProblem(noBefore), "no_before");
+  // A create has no before by definition and is drawable.
+  const created = screenSource(plan("create", "export function App() {}", null), []);
+  assert.equal(created.isNew, true);
+  assert.equal(screenProblem(created), null);
+  // An edit with a stored diff rebuilds its before and is drawable.
+  assert.equal(screenProblem(screenSource(plan("edit", "<p>b</p>", computeFileDiff("<p>a</p>", "<p>b</p>").hunks), [])), null);
+});
+
+test("suggestionApplied: every file applied, and at least one", () => {
+  assert.equal(suggestionApplied([{ path: "a", op: "edit", content: "x", diff: null, applyStatus: "applied" }]), true);
+  assert.equal(suggestionApplied([{ path: "a", op: "edit", content: "", diff: null, applyStatus: "failed" }]), false);
+  assert.equal(suggestionApplied([{ path: "a", op: "edit", content: "x", diff: null }]), false, "an unknown status is not applied");
+  assert.equal(suggestionApplied([]), false);
 });

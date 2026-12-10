@@ -4,10 +4,12 @@ import type { RunSuggestion } from "@/services/api";
 import {
   CARD_SUBTITLE,
   CARD_TITLE,
+  NOT_APPLIED_NOTE,
   OTHER_FILES_LABEL,
   PARTIAL_NOTE,
   PREPARING_NOTE,
   previewCardState,
+  suggestionApplied,
 } from "@/lib/changePreview";
 import { ScreensDetail, type ScreensProfile } from "./ScreensDetail";
 
@@ -17,6 +19,8 @@ export interface ScreensContext {
   isOwner: boolean;
   profile: ScreensProfile | null;
   onChanged: () => void;
+  /** Where a workspace admin sets up the UI style profile; null for everyone else. */
+  setupHref?: string | null;
 }
 
 /**
@@ -86,6 +90,12 @@ export function ChangePreviewCard({
 
       {state.kind === "list" && (
         <div style={{ padding: "10px 14px 12px" }}>
+          {state.notApplied && (
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)", marginBottom: 8, lineHeight: 1.5 }}>
+              {NOT_APPLIED_NOTE}
+            </div>
+          )}
+
           <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginBottom: 8 }}>{CARD_SUBTITLE}</div>
 
           {state.incomplete && (
@@ -167,6 +177,8 @@ export function ChangePreviewCard({
                       isOwner={screens.isOwner}
                       profile={screens.profile}
                       onChanged={screens.onChanged}
+                      applied={suggestionApplied(suggestion)}
+                      setupHref={screens.setupHref ?? null}
                     />
                   )}
                 </div>

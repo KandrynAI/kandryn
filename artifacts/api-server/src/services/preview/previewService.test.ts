@@ -311,3 +311,19 @@ test("a change with no Screens area gets no detail, and a profile that throws do
   const ui = sink.written[1].record.preview.kinds.find((k) => k.kind === "ui");
   assert.equal(ui?.detail?.styleChanges?.status, "ready");
 });
+
+test("a suggestion that did not apply gets no style changes, not unreadable ones", async () => {
+  const sink = collect();
+  await previewSuggestions([7], "owner_1", null, {
+    write: sink.write,
+    projectId: 42,
+    loadTokens: async () => null,
+    // What resolveFileOps stores for an edit that did not apply: empty content, no diff.
+    loadFiles: async () => ({
+      7: [row({ filePath: "src/styles.css", op: "edit", content: "", diff: null, applyStatus: "failed", resolved: false })],
+    }),
+  });
+  const ui = sink.written[0].record.preview.kinds.find((k) => k.kind === "ui");
+  assert.ok(ui, "the area is still listed: it shows what the suggestion tried to change");
+  assert.deepEqual(ui?.detail?.styleChanges, { status: "none", files: [] });
+});

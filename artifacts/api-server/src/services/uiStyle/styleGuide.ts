@@ -112,8 +112,11 @@ function frameworkLine(fw: UiStyleFramework | null): string | null {
   if (!fw) return null;
   const parts: string[] = [];
   if (fw.ui) parts.push(`Framework: ${safe(fw.ui)}${fw.uiVersion ? ` ${safe(fw.uiVersion)}` : ""}.`);
-  if (fw.styling.length > 0) {
-    parts.push(`Styling: ${fw.styling.map((s) => safe(s.name)).join(", ")}.`);
+  // A stored profile can lack the list (an older extractor, a hand-edited
+  // row). Missing reads as empty: a throw here would fail every caller.
+  const styling = Array.isArray(fw.styling) ? fw.styling : [];
+  if (styling.length > 0) {
+    parts.push(`Styling: ${styling.map((s) => safe(s.name)).join(", ")}.`);
   }
   if (fw.componentLib) parts.push(`Component library: ${safe(fw.componentLib)}.`);
   return parts.length > 0 ? parts.join(" ") : null;

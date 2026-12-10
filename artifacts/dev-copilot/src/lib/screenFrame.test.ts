@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   FRAME_CSP,
   FRAME_DOC_HEIGHT,
+  FRAME_DOC_HEIGHT_COMPACT,
   FRAME_DOC_WIDTH,
   SYSTEM_FONT_STACK,
   buildFrameDoc,
@@ -101,4 +102,12 @@ test("the frame scales down to fit and never up", () => {
   assert.equal(frameBox(null).scale, 1);
   assert.equal(frameBox(Number.NaN).scale, 1);
   assert.equal(frameBox(-5).scale, 1);
+});
+
+test("the right-hand column uses the shorter window; the dialog keeps the full height", () => {
+  assert.equal(FRAME_DOC_HEIGHT, 720);
+  assert.equal(FRAME_DOC_HEIGHT_COMPACT, 480);
+  const column = frameBox(512, FRAME_DOC_HEIGHT_COMPACT);
+  assert.deepEqual(column, { scale: 0.5, outerWidth: 512, outerHeight: 240, innerWidth: 1024, innerHeight: 480 });
+  assert.equal(frameBox(512).outerHeight, 360, "the default is still the full height");
 });

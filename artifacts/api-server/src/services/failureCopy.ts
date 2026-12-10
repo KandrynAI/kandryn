@@ -45,6 +45,8 @@ export type FailureCode =
   | "mockup_too_large"
   | "mockup_timed_out"
   | "mockup_failed"
+  | "mockup_not_applicable"
+  | "mockup_no_source"
   | "unknown";
 
 export interface FailureCopy {
@@ -167,6 +169,14 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   mockup_failed: {
     sentence: "The screen mockup could not be drawn.",
     action: "Draw again.",
+  },
+  mockup_not_applicable: {
+    sentence: "This suggestion did not apply, so there is no screen to draw.",
+    action: "Select a suggestion that applied, or re-run this item.",
+  },
+  mockup_no_source: {
+    sentence: "None of the screens in this suggestion had source that could be drawn.",
+    action: "Review these screens in the code changes instead.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

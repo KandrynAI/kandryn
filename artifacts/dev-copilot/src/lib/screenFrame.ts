@@ -22,7 +22,16 @@ export const FRAME_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src
 
 /** The size the drawing is laid out at, before it is scaled to fit. */
 export const FRAME_DOC_WIDTH = 1024;
+/** The full height, used in the larger dialog. */
 export const FRAME_DOC_HEIGHT = 720;
+/**
+ * The height in the right-hand column. A sandboxed document runs no script
+ * and cannot report how tall its drawing is, so this is a fixed, shorter
+ * window rather than a measurement: most drawings are a card or a form, and
+ * at 720 they left the frame mostly empty. Anything taller scrolls inside the
+ * frame, and "Open larger" shows the full height.
+ */
+export const FRAME_DOC_HEIGHT_COMPACT = 480;
 
 export const SYSTEM_FONT_STACK = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -137,14 +146,14 @@ export interface FrameBox {
  * report its own height (it runs no script), so the frame has a fixed height
  * and is scaled with a transform on a wrapper.
  */
-export function frameBox(containerWidth: number | null | undefined): FrameBox {
+export function frameBox(containerWidth: number | null | undefined, docHeight: number = FRAME_DOC_HEIGHT): FrameBox {
   const width = Number.isFinite(containerWidth) && (containerWidth as number) > 0 ? (containerWidth as number) : FRAME_DOC_WIDTH;
   const scale = Math.min(1, Math.max(0.1, width / FRAME_DOC_WIDTH));
   return {
     scale,
     outerWidth: Math.round(FRAME_DOC_WIDTH * scale),
-    outerHeight: Math.round(FRAME_DOC_HEIGHT * scale),
+    outerHeight: Math.round(docHeight * scale),
     innerWidth: FRAME_DOC_WIDTH,
-    innerHeight: FRAME_DOC_HEIGHT,
+    innerHeight: docHeight,
   };
 }

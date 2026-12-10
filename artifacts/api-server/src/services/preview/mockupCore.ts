@@ -47,6 +47,17 @@ export interface ChangedFile {
   op: string;
   content: string | null;
   diff: unknown;
+  /** `suggestion_files.apply_status`. A suggestion is drawable only when every file is "applied". */
+  applyStatus?: string | null;
+}
+
+/**
+ * Whether a suggestion's change set applied, the rule `routes/runs.ts`
+ * `suggestionApplies` and the run page use. A file that did not apply is
+ * stored with empty content and no diff, so there is nothing to draw from.
+ */
+export function suggestionApplied(files: ChangedFile[]): boolean {
+  return files.length > 0 && files.every((f) => f.applyStatus === "applied");
 }
 
 /** One file that makes up a screen. `changed` is null for an Angular sibling read from the repository. */
@@ -152,7 +163,7 @@ export interface ScreenSource {
   componentName?: string;
   /** True when every changed file in the screen is new: there is no "before". */
   isNew: boolean;
-  files: Array<{ path: string; before: string | null; after: string; changed: boolean }>;
+  files: Array<{ path: string; before: string | null; after: string; changed: boolean; created: boolean }>;
 }
 
 const NAME_PATTERNS = [
@@ -180,13 +191,28 @@ export function screenSource(plan: ScreenPlan, siblings: Array<{ path: string; c
       before: m.changed?.op === "create" ? null : before,
       after: m.changed?.content ?? "",
       changed: true,
+      created: m.changed?.op === "create",
     };
   });
-  for (const s of siblings) files.push({ path: s.path, before: s.content, after: s.content, changed: false });
+  for (const s of siblings) files.push({ path: s.path, before: s.content, after: s.content, changed: false, created: false });
   const isNew = plan.members.every((m) => m.changed?.op === "create");
   const primary = files.find((f) => f.path === plan.path) ?? files[0];
   const componentName = primary ? componentNameOf(primary.after) : undefined;
   return { path: plan.path, ...(componentName ? { componentName } : {}), isNew, files };
+}
+
+/**
+ * Why a screen cannot be drawn from what is stored, or null when it can.
+ * Checked before any call, so no request is spent drawing nothing:
+ *  - a changed file with empty content has no source to draw;
+ *  - an edited file whose earlier version cannot be rebuilt is never sent as
+ *    new, because that would draw an existing screen as one this change adds.
+ */
+export function screenProblem(s: ScreenSource): "no_source" | "no_before" | null {
+  const changed = s.files.filter((f) => f.changed);
+  if (changed.some((f) => f.after.trim() === "")) return "no_source";
+  if (changed.some((f) => !f.created && f.before === null)) return "no_before";
+  return null;
 }
 
 /** Characters a screen sends: each changed file's before and after, each sibling once. */
@@ -358,7 +384,7 @@ export function buildMockupPrompt(input: {
       if (!f.changed) lines.push(block("Unchanged file", f.path, f.after));
       else {
         if (f.before !== null) lines.push(block("BEFORE", f.path, f.before));
-        else if (!s.isNew) lines.push(`BEFORE ${f.path}: not available. List this under "unreadable".`);
+        else if (!f.created) lines.push(`BEFORE ${f.path}: not available. List this under "unreadable".`);
         lines.push(block("AFTER", f.path, f.after));
       }
     }
@@ -425,6 +451,7 @@ export function parseMockupReply(text: string, screens: ScreenSource[]): MockupS
       path: s.path,
       ...(s.componentName ? { componentName: s.componentName } : {}),
       before: s.isNew || !r.before ? null : { bodyHtml: r.before.bodyHtml },
+      isNew: s.isNew,
       after: { bodyHtml: r.after.bodyHtml },
       assumptions: cleanList(r.assumptions),
       unreadable: cleanList(r.unreadable),

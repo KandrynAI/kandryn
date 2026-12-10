@@ -12,6 +12,7 @@
 
 import { isPlainColor, AA_NORMAL_TEXT } from '../../../../shared/types/cssColor.ts';
 import { statusLabel, type StyleStatus } from './uiStyleView.ts';
+import { rootTokenBlock, type FrameTokens } from './screenFrame.ts';
 import type {
   ChangePreviewFile,
   MockupNotDrawnReason,
@@ -49,6 +50,17 @@ export const OPEN_LARGER = 'Open larger';
 export const BEFORE_LABEL = 'Before';
 export const AFTER_LABEL = 'After';
 export const NEW_SCREEN_NOTE = 'New in this change. There is no before.';
+/** Only on a drawing stored before edits with no readable before were refused: never drawn as new again. */
+export const NO_BEFORE_NOTE = 'The earlier version of this file could not be read.';
+/** Matches the server's `mockup_not_applicable`. */
+export const NOT_APPLICABLE = {
+  sentence: 'This suggestion did not apply, so there is no screen to draw.',
+  action: 'Select a suggestion that applied, or re-run this item.',
+};
+export const NEUTRAL_STYLING_NOTE = 'This project has no UI style profile, so the drawing uses neutral styling.';
+export const NEUTRAL_STYLING_NO_TOKENS_NOTE =
+  "This project's UI style profile has no design tokens the drawing can use, so it uses neutral styling.";
+export const PROFILE_SETUP_LINK = 'Set up the UI style profile';
 export const FRAME_TITLE_BEFORE = 'Screen illustration, before the change';
 export const FRAME_TITLE_AFTER = 'Screen illustration, after the change';
 /** Used only when a failed record arrives with no sentence of its own. Matches the server's `mockup_failed`. */
@@ -60,6 +72,8 @@ const NOT_DRAWN_REASONS: Record<MockupNotDrawnReason, string> = {
   razor_page: 'Razor pages are not drawn yet',
   too_large: 'the source was too large to send',
   unreadable: 'the file could not be read',
+  no_source: 'no source was available for this file',
+  no_before: 'the earlier version of this file could not be read',
 };
 
 // --- style changes ----------------------------------------------------------
@@ -136,8 +150,13 @@ function rowView(c: StyleChange): StyleRowView | null {
   };
 }
 
-/** The style changes to show, or null when there are none to show. */
-export function styleChangesView(detail: unknown): StyleChangesView | null {
+/**
+ * The style changes to show, or null when there are none to show. A
+ * suggestion that did not apply has none: its files are stored empty, so a
+ * stored "could not be read" would describe our storage, not its stylesheet.
+ */
+export function styleChangesView(detail: unknown, applied = true): StyleChangesView | null {
+  if (!applied) return null;
   const sc = (detail as { styleChanges?: unknown } | null)?.styleChanges as
     | { status?: unknown; files?: unknown; truncated?: unknown }
     | undefined;
@@ -181,6 +200,8 @@ export function hasDrawableScreens(uiFiles: ChangePreviewFile[] | null | undefin
 export interface ScreenView {
   path: string;
   componentName: string | null;
+  /** Every changed file in the screen is a create. Only then is there honestly no before. */
+  isNew: boolean;
   /** "src/pages/Orders.tsx · Orders" */
   caption: string;
   beforeHtml: string | null;
@@ -191,6 +212,7 @@ export interface ScreenView {
 
 export type MockupBlockState =
   | { kind: 'hidden' }
+  | { kind: 'not_applicable'; sentence: string; action: string }
   | { kind: 'not_requested'; canDraw: boolean; ownerOnly: boolean; noKeyMessage: string | null }
   | { kind: 'drawing' }
   | {
@@ -216,12 +238,27 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
 }
 
-function screenView(s: MockupScreen): ScreenView | null {
+const ANGULAR_BASE = /^(.*\.component)\.(ts|html|scss|css)$/i;
+
+/**
+ * Whether a stored screen is new. The server records it; a drawing stored
+ * before it did is read from the change's own file list: new only when every
+ * file of that screen is an add. Never inferred from a missing before.
+ */
+export function screenIsNew(s: Pick<MockupScreen, 'path' | 'isNew'>, uiFiles: ChangePreviewFile[] | null | undefined): boolean {
+  if (typeof s.isNew === 'boolean') return s.isNew;
+  const base = s.path.match(ANGULAR_BASE)?.[1] ?? null;
+  const own = (uiFiles ?? []).filter((f) => f && (f.path === s.path || (base !== null && f.path.match(ANGULAR_BASE)?.[1] === base)));
+  return own.length > 0 && own.every((f) => f.op === 'create');
+}
+
+function screenView(s: MockupScreen, uiFiles: ChangePreviewFile[] | null | undefined): ScreenView | null {
   if (!s || typeof s.path !== 'string' || typeof s.after?.bodyHtml !== 'string') return null;
   const componentName = typeof s.componentName === 'string' && s.componentName ? s.componentName : null;
   return {
     path: s.path,
     componentName,
+    isNew: screenIsNew(s, uiFiles),
     caption: componentName ? `${s.path} · ${componentName}` : s.path,
     beforeHtml: typeof s.before?.bodyHtml === 'string' ? s.before.bodyHtml : null,
     afterHtml: s.after.bodyHtml,
@@ -256,11 +293,16 @@ export interface MockupStateInput {
   requestPending: boolean;
   /** The last draw request from this page failed for a reason other than a missing key. */
   requestFailed?: boolean;
+  /** False when the suggestion did not apply. Nothing is drawn or offered for it. */
+  applied?: boolean;
 }
 
 /** What the mockup block shows. Covers every state in the spec's table. */
 export function mockupBlockState(input: MockupStateInput): MockupBlockState {
   if (!hasDrawableScreens(input.uiFiles)) return { kind: 'hidden' };
+  // Before any stored drawing: one drawn from a suggestion that did not apply
+  // was drawn from empty files, so it is not shown either.
+  if (input.applied === false) return { kind: 'not_applicable', ...NOT_APPLICABLE };
   const m = (input.mockup ?? null) as {
     status?: unknown;
     screens?: unknown;
@@ -281,7 +323,7 @@ export function mockupBlockState(input: MockupStateInput): MockupBlockState {
 
   if (m?.status === 'ready') {
     const screens = Array.isArray(m.screens)
-      ? (m.screens as MockupScreen[]).map(screenView).filter((s): s is ScreenView => s !== null)
+      ? (m.screens as MockupScreen[]).map((s) => screenView(s, input.uiFiles)).filter((s): s is ScreenView => s !== null)
       : [];
     if (screens.length > 0) {
       return {
@@ -300,6 +342,40 @@ export function mockupBlockState(input: MockupStateInput): MockupBlockState {
     return { kind: m.status === 'too_large' ? 'too_large' : 'failed', sentence, action, ...common };
   }
   return { kind: 'not_requested', ...common };
+}
+
+export interface ScreenLayout {
+  /** Show the Before frame beside After. False: After takes the full width. */
+  showBefore: boolean;
+  /** The one line above a lone After frame, or null. */
+  note: string | null;
+}
+
+/**
+ * How one screen is laid out. With no before, After takes the whole width
+ * under one line: "New in this change" only for a screen that is new, and
+ * for an older drawing of an existing screen, that its earlier version could
+ * not be read.
+ */
+export function screenLayout(screen: Pick<ScreenView, 'beforeHtml' | 'isNew'>): ScreenLayout {
+  if (screen.beforeHtml !== null) return { showBefore: true, note: null };
+  return { showBefore: false, note: screen.isNew ? NEW_SCREEN_NOTE : NO_BEFORE_NOTE };
+}
+
+/**
+ * Why a drawing looks generic, said by us rather than left to the drawing's
+ * own notes. Null when the frame has the project's tokens to draw with. The
+ * frame resolves var(--name) only from the profile's tokens, so "usable" is
+ * exactly "the frame has at least one token".
+ */
+export function neutralStylingNote(profile: { status?: unknown; tokens?: FrameTokens | null } | null | undefined): string | null {
+  if (!profile || profile.status !== 'ready') return NEUTRAL_STYLING_NOTE;
+  return rootTokenBlock(profile.tokens ?? null) === '' ? NEUTRAL_STYLING_NO_TOKENS_NOTE : null;
+}
+
+/** Where a workspace admin sets the profile up: the project's UI style tab. */
+export function profileSetupHref(projectId: number): string {
+  return `/p/${projectId}/settings?tab=ui-style`;
 }
 
 /** The error a refused draw request carries, when it is the no-key refusal (424). */

@@ -17,7 +17,7 @@ import { agentDisplay } from "@/lib/agents";
 import { failureFromBody, failureLine as serverFailureLine, failureOrMessage, failureSummaryLine, scoreReasonsOpenByDefault, splitFailures, type ServerFailure } from "@/lib/runFailures";
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
-import { anyMockupDrawing, hasUiKind } from "@/lib/screenMockup";
+import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { useAuth } from "@clerk/react";
 import { useTeam } from "@/context/TeamContext";
@@ -164,6 +164,8 @@ export default function RunDetailPage() {
   // Who is looking, so the Screens area can say a draw is the owner's to make
   // (the server enforces it; this only chooses the wording).
   const { userId } = useAuth();
+  // Only a workspace admin is offered the link to set up the UI style profile.
+  const { isAdmin } = useTeam();
   // The project's UI style profile, read only once a suggestion with a ui kind
   // is shown: the mockup frame takes its tokens from it.
   const [screensProfile, setScreensProfile] = useState<ScreensProfile | null>(null);
@@ -457,7 +459,9 @@ export default function RunDetailPage() {
       } else if (err instanceof ApiError && err.status === 409) {
         toast({ title: "Commit a suggestion before running Aegis.", variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 424) {
-        toast({ title: "Add your Agent A credentials in Settings to run Aegis.", variant: "destructive" });
+        // A 424 that carries failure copy (the security models are out of the
+        // key's reach) says so; a plain no-key 424 keeps its own wording.
+        toast({ title: failureOrMessage(err.body, "Add your Agent A credentials in Settings to run Aegis."), variant: "destructive" });
       } else {
         toast({ title: "Aegis scan failed. Try again.", variant: "destructive" });
       }
@@ -860,6 +864,7 @@ export default function RunDetailPage() {
               isOwner: userId != null && run.userId === userId,
               profile: screensProfile,
               onChanged: () => load(true),
+              setupHref: isAdmin ? profileSetupHref(run.projectId) : null,
             }}
           />
         </div>

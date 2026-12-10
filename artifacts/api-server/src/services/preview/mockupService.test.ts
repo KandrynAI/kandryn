@@ -64,7 +64,7 @@ function world(over: Partial<Deps> & { stored?: ScreenMockup; replies?: Array<{ 
     loadRun: async (id) => (id === 1 ? ({ id: 1, userId: OWNER, projectId: 9, repositoryId: 3 } as never) : null),
     loadSuggestion: async (runId, sid) => (runId === 1 && sid === 5 ? { id: 5, preview: current } : null),
     loadFiles: async () => [
-      { path: "src/Card.tsx", op: "edit", content: "export function Card() { return <b>x</b>; }", diff: computeFileDiff("export function Card() { return <i>x</i>; }", "export function Card() { return <b>x</b>; }").hunks },
+      { path: "src/Card.tsx", op: "edit", content: "export function Card() { return <b>x</b>; }", diff: computeFileDiff("export function Card() { return <i>x</i>; }", "export function Card() { return <b>x</b>; }").hunks, applyStatus: "applied" },
     ],
     // The SQL's rule, in memory: no fresh drawing; without redraw, no ready one.
     claim: async (_id, requestedAt, redraw, staleBefore) => {
@@ -248,7 +248,7 @@ test("a provider error is stored as a failure code, never its text", async () =>
 
 test("a suggestion with no screens, or only stylesheets, is refused before any claim", async () => {
   const w = world({
-    loadFiles: async () => [{ path: "src/a.css", op: "edit", content: ".a{}", diff: null }],
+    loadFiles: async () => [{ path: "src/a.css", op: "edit", content: ".a{}", diff: null, applyStatus: "applied" }],
   });
   w.deps.loadSuggestion = async () => ({
     id: 5,
@@ -275,4 +275,90 @@ test("publicMockup: a stale drawing reads as timed out; a stored code becomes th
   const out = publicPreviewDetail(preview({ ...stale, status: "failed", failure: { code: "nonsense" } }));
   const ui = out?.kinds.find((k) => k.kind === "ui");
   assert.equal((ui?.detail as { mockup: { failure: { code: string } } }).mockup.failure.code, "unknown");
+});
+
+// --- Fixes from the first real drawing (run 50) ------------------------------
+
+test("a suggestion that did not apply is refused with 409 and the fixed copy: no claim, no call", async () => {
+  // What resolveFileOps stores for an edit that did not apply: empty content, no diff.
+  const unapplied = async () => [
+    { path: "src/Card.tsx", op: "edit", content: "", diff: null, applyStatus: "failed" },
+  ];
+  const w = world({ loadFiles: unapplied });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(r.status, 409);
+  const body = r.body as { error: string; failure?: { code: string; sentence: string; action: string } };
+  assert.equal(body.error, "This suggestion did not apply, so there is no screen to draw.");
+  assert.equal(body.failure?.code, "mockup_not_applicable");
+  assert.equal(body.failure?.action, "Select a suggestion that applied, or re-run this item.");
+  assert.equal(w.claims.length, 0);
+  assert.equal(w.calls.length, 0);
+
+  // Refused even when a drawing was stored for it before this check existed.
+  const stored: ScreenMockup = { status: "ready", requestedAt: T0.toISOString(), screens: [], notDrawn: [], contextFiles: [] };
+  const again = world({ loadFiles: unapplied, stored });
+  assert.equal((await requestScreenMockup(req(), again.deps)).status, 409);
+  assert.equal(again.calls.length, 0);
+});
+
+test("a screen with empty after-content is listed, never sent: no call, failed with the fixed reason", async () => {
+  const w = world({
+    loadFiles: async () => [{ path: "src/Card.tsx", op: "edit", content: "  \n", diff: null, applyStatus: "applied" }],
+  });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(r.status, 200);
+  assert.equal(w.calls.length, 0, "no agent call is spent on an empty file");
+  assert.equal(w.mockup()?.status, "failed");
+  assert.deepEqual(w.mockup()?.failure, { code: "mockup_no_source" });
+  assert.deepEqual(w.mockup()?.notDrawn, [{ path: "src/Card.tsx", reason: "no_source" }]);
+});
+
+test("an edit whose earlier version cannot be rebuilt is not drawn as new", async () => {
+  const twoScreens = (current: ChangePreview): ChangePreview => ({
+    ...current,
+    kinds: [
+      current.kinds[0],
+      {
+        ...current.kinds[1],
+        files: [
+          { path: "src/Card.tsx", op: "edit", rule: "ui.component_file" },
+          { path: "src/New.tsx", op: "create", rule: "ui.component_file" },
+        ],
+      },
+    ],
+  });
+  const reply = JSON.stringify({
+    screens: [{ path: "src/New.tsx", before: null, after: { bodyHtml: "<div>Alex Sample</div>" }, assumptions: [], unreadable: [] }],
+  });
+  const w = world({
+    replies: [{ text: reply }],
+    loadFiles: async () => [
+      // An edit stored with no diff (before 0024): its before cannot be rebuilt.
+      { path: "src/Card.tsx", op: "edit", content: "export function Card() { return <b>x</b>; }", diff: null, applyStatus: "applied" },
+      { path: "src/New.tsx", op: "create", content: "export function New() { return <i>n</i>; }", diff: null, applyStatus: "applied" },
+    ],
+  });
+  const load = w.deps.loadSuggestion;
+  w.deps.loadSuggestion = async (runId, sid) => {
+    const s = await load(runId, sid);
+    return s ? { ...s, preview: twoScreens(s.preview as ChangePreview) } : null;
+  };
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.calls.length, 1);
+  assert.doesNotMatch(w.calls[0], /## Screen src\/Card\.tsx/, "the edit is not sent at all");
+  assert.match(w.calls[0], /## Screen src\/New\.tsx \(new in this change: before is null\)/);
+  const m = w.mockup();
+  assert.equal(m?.status, "ready");
+  assert.deepEqual(m?.notDrawn, [{ path: "src/Card.tsx", reason: "no_before" }]);
+  assert.equal(m?.screens.length, 1);
+  assert.equal(m?.screens[0].path, "src/New.tsx");
+  assert.equal(m?.screens[0].before, null);
+  assert.equal(m?.screens[0].isNew, true);
+});
+
+test("an edit with a rebuildable before is stored as not new", async () => {
+  const w = world();
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.mockup()?.screens[0].isNew, false);
+  assert.notEqual(w.mockup()?.screens[0].before, null);
 });

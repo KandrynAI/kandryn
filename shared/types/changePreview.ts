@@ -104,7 +104,16 @@ export interface StyleChanges {
 }
 
 /** Why a screen file in the change was not drawn. */
-export type MockupNotDrawnReason = "limit" | "deleted" | "razor_page" | "too_large" | "unreadable";
+export type MockupNotDrawnReason =
+  | "limit"
+  | "deleted"
+  | "razor_page"
+  | "too_large"
+  | "unreadable"
+  /** The changed file's content is empty, so there is nothing to draw from. */
+  | "no_source"
+  /** An edited file whose earlier version could not be rebuilt. Never drawn as new. */
+  | "no_before";
 
 export interface MockupScreen {
   /** The file the screen is labelled by. For an Angular component, its `.component.ts`. */
@@ -113,6 +122,8 @@ export interface MockupScreen {
   componentName?: string;
   /** Null when the screen is new in this change. */
   before: { bodyHtml: string } | null;
+  /** True only when every changed file in the screen is a create. Absent on drawings stored before it existed. */
+  isNew?: boolean;
   after: { bodyHtml: string };
   /** What the drawing had to choose: a conditional branch, a data shape. */
   assumptions: string[];

@@ -316,3 +316,13 @@ test("1g. the block says to write a token by name, never its value (run 48)", ()
   const none = buildStyleGuideBlock(profile({ tokens: { ...emptyTokens } }));
   assert.ok(!none.text.includes(TOKEN_RULE));
 });
+
+test("a framework with no styling list is read as empty, never a throw", () => {
+  const noList = profile({ framework: { ui: "react", uiVersion: null, componentLib: null } as never });
+  let text = "";
+  assert.doesNotThrow(() => {
+    text = buildStyleGuideBlock(noList).text;
+  });
+  assert.match(text, /Framework: react\./);
+  assert.doesNotMatch(text, /Styling:/);
+});

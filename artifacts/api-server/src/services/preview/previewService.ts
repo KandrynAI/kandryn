@@ -102,11 +102,18 @@ export function buildPreviewRecord(
  */
 export function attachStyleChanges(
   record: PreviewRecord,
-  rows: Array<Pick<SuggestionFileRow, "filePath" | "op" | "content" | "diff">>,
+  rows: Array<Pick<SuggestionFileRow, "filePath" | "op" | "content" | "diff"> & { applyStatus?: string | null }>,
   tokens: ProfileToken[] | null,
 ): PreviewRecord {
   const ui = record.preview.kinds.find((k) => k.kind === "ui");
   if (!ui) return record;
+  // A suggestion that did not apply stores its files empty with no diff, so
+  // every stylesheet would read as unparseable. There are no style changes to
+  // show, which is different from changes that could not be read.
+  if (rows.some((r) => r.applyStatus === "failed")) {
+    ui.detail = { ...(ui.detail ?? {}), styleChanges: { status: "none", files: [] } };
+    return record;
+  }
   const stylePaths = new Set(ui.files.filter((f) => f.rule === "ui.styles").map((f) => f.path));
   const styleFiles = rows
     .filter((r) => stylePaths.has(r.filePath.replace(/\\/g, "/").replace(/^\.?\//, "")))

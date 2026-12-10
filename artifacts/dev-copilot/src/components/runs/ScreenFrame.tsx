@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildFrameDoc, frameBox, type FrameTokens } from "@/lib/screenFrame";
+import { FRAME_DOC_HEIGHT, FRAME_DOC_HEIGHT_COMPACT, buildFrameDoc, frameBox, type FrameTokens } from "@/lib/screenFrame";
 import { FRAME_TITLE_AFTER, FRAME_TITLE_BEFORE } from "@/lib/screenMockup";
 
 /**
@@ -22,12 +22,15 @@ export function ScreenFrame({
   tokens,
   side,
   label,
+  compact = false,
 }: {
   bodyHtml: string;
   tokens: FrameTokens | null;
   side: "before" | "after";
   /** What the image is, e.g. "Illustration of src/pages/Orders.tsx, after the change". */
   label: string;
+  /** The shorter window used in the right-hand column. The dialog uses the full height. */
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
@@ -44,7 +47,7 @@ export function ScreenFrame({
   }, []);
 
   const doc = useMemo(() => buildFrameDoc(bodyHtml, tokens), [bodyHtml, tokens]);
-  const box = frameBox(width);
+  const box = frameBox(width, compact ? FRAME_DOC_HEIGHT_COMPACT : FRAME_DOC_HEIGHT);
 
   return (
     <div ref={ref} style={{ width: "100%" }}>

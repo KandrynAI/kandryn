@@ -1431,12 +1431,10 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
         durationMs: Date.now() - aegisStart,
       });
       await aegisEmitter.close();
-      res.status(424).json({
-        error:
-          "Aegis could not run: your Anthropic organisation's data-retention setting puts both the default and " +
-          "fallback security models out of reach. Enable 30-day retention on a workspace, or ask your Anthropic " +
-          "account team to authorise the model for your zero-data-retention organisation.",
-      });
+      // The fixed failure copy, never the provider's name or the retention
+      // detail: the log line above carries that for whoever investigates.
+      const failure = describeFailure("model_unavailable");
+      res.status(424).json({ error: failure.sentence, failure });
       return;
     }
     req.log.error({ err }, "Aegis scan failed");

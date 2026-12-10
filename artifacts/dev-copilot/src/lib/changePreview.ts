@@ -52,6 +52,8 @@ export type PreviewCardState =
       kind: 'list';
       /** True for `partial`: some areas could not be prepared. */
       incomplete: boolean;
+      /** The suggestion did not apply: the list is what it tried to change. */
+      notApplied: boolean;
       rows: PreviewRow[];
       /** Files no rule claimed, shown as a last "Other files" row. */
       otherFiles: string[];
@@ -107,8 +109,26 @@ export function orderKinds(kinds: ChangePreviewKind[] | null | undefined): Chang
  * with nothing to preview (`not_applicable`), and a status present with no
  * stored preview behind it.
  */
+/**
+ * Whether a suggestion's change set applied, the rule the diff viewer and the
+ * server use. Without its files (an older caller) it reads as applied, so
+ * nothing new is claimed about it.
+ */
+export function suggestionApplied(suggestion: { files?: Array<{ applyStatus?: string | null }> | null } | null | undefined): boolean {
+  const files = suggestion?.files;
+  if (!Array.isArray(files)) return true;
+  return files.length > 0 && files.every((f) => f?.applyStatus === 'applied');
+}
+
 export function previewCardState(
-  suggestion: { preview?: ChangePreview | null; previewStatus?: ChangePreviewStatus | null } | null | undefined,
+  suggestion:
+    | {
+        preview?: ChangePreview | null;
+        previewStatus?: ChangePreviewStatus | null;
+        files?: Array<{ applyStatus?: string | null }> | null;
+      }
+    | null
+    | undefined,
 ): PreviewCardState {
   if (!suggestion) return { kind: 'hidden' };
   const status = suggestion.previewStatus ?? null;
@@ -129,7 +149,7 @@ export function previewCardState(
   const otherFiles = Array.isArray(preview.unclassified) ? preview.unclassified : [];
   // `ready` or `partial` with nothing in it has nothing to show.
   if (rows.length === 0 && otherFiles.length === 0) return { kind: 'hidden' };
-  return { kind: 'list', incomplete: status === 'partial', rows, otherFiles };
+  return { kind: 'list', incomplete: status === 'partial', notApplied: !suggestionApplied(suggestion), rows, otherFiles };
 }
 
 /** Used only when a `failed` record somehow carries no sentence of its own. */
@@ -137,6 +157,9 @@ export const FALLBACK_FAILURE = 'The change preview could not be prepared for th
 
 /** The amber line shown for `partial`. Reserved for later PRs; rendered now. */
 export const PARTIAL_NOTE = 'Some areas of this change could not be prepared.';
+
+/** The amber line at the top of the card for a suggestion that did not apply. */
+export const NOT_APPLIED_NOTE = 'This suggestion did not apply. The list shows what it tried to change.';
 
 /** The one quiet line shown while a preview is being prepared. */
 export const PREPARING_NOTE = 'Working out what this change touches.';

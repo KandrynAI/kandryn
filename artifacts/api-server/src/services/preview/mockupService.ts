@@ -49,7 +49,9 @@ import {
   overLimits,
   parseMockupReply,
   screenChars,
+  screenProblem,
   screenSource,
+  suggestionApplied,
   type ChangedFile,
   type ScreenChoice,
   type ScreenSource,
@@ -224,7 +226,13 @@ export const defaultMockupDeps: MockupDeps = {
     return s ?? null;
   },
   loadFiles: async (suggestionId) =>
-    (await loadSuggestionFiles(suggestionId)).map((f) => ({ path: f.filePath, op: f.op, content: f.content, diff: f.diff })),
+    (await loadSuggestionFiles(suggestionId)).map((f) => ({
+      path: f.filePath,
+      op: f.op,
+      content: f.content,
+      diff: f.diff,
+      applyStatus: f.applyStatus,
+    })),
   claim: async (id, requestedAt, redraw, staleBefore) =>
     rowCount(await db.execute(claimMockupSql(id, requestedAt, redraw, staleBefore))) === 1,
   complete: async (id, requestedAt, record) => rowCount(await db.execute(completeMockupSql(id, requestedAt, record))) === 1,
@@ -304,11 +312,21 @@ export async function drawMockup(
       sources.push(screenSource(plan, siblings));
     }
 
-    // The screens' own source counts first against the budget.
+    // A screen with nothing to draw from is listed, never sent: no call is
+    // spent drawing an empty file, and an edit is never drawn as new.
     const notDrawn = [...choice.notDrawn];
+    const drawable: ScreenSource[] = [];
+    for (const s of sources) {
+      const problem = screenProblem(s);
+      if (problem) notDrawn.push({ path: s.path, reason: problem });
+      else drawable.push(s);
+    }
+    if (drawable.length === 0) return fail("mockup_no_source", { notDrawn });
+
+    // The screens' own source counts first against the budget.
     const kept: ScreenSource[] = [];
     let used = 0;
-    for (const s of sources) {
+    for (const s of drawable) {
       const n = screenChars(s);
       if (used + n > MOCKUP_CHAR_BUDGET) notDrawn.push({ path: s.path, reason: "too_large" });
       else {
@@ -391,7 +409,7 @@ export interface MockupRequest {
 
 export interface MockupResponse {
   status: 200 | 202 | 403 | 404 | 409 | 424;
-  body: { mockup: PublicMockup } | { error: string };
+  body: { mockup: PublicMockup } | { error: string; failure?: FailureCopy };
 }
 
 /**
@@ -411,10 +429,19 @@ export async function requestScreenMockup(req: MockupRequest, deps: MockupDeps =
   const suggestion = await deps.loadSuggestion(req.runId, req.suggestionId);
   if (!suggestion) return { status: 404, body: { error: "Suggestion not found." } };
 
+  // A suggestion that did not apply has no content to draw: its files are
+  // stored empty. Refused before anything else, so a drawing stored before
+  // this check is not served either. No claim, no call.
+  const files = await deps.loadFiles(suggestion.id);
+  if (!suggestionApplied(files)) {
+    const failure = describeFailure("mockup_not_applicable");
+    return { status: 409, body: { error: failure.sentence, failure } };
+  }
+
   const ui = uiKindOf(suggestion.preview);
   const noScreens = { status: 409 as const, body: { error: "This suggestion has no screens to draw." } };
   if (!ui) return noScreens;
-  const choice = chooseScreens(ui.files, await deps.loadFiles(suggestion.id));
+  const choice = chooseScreens(ui.files, files);
   if (choice.screens.length === 0) return noScreens;
 
   const now = deps.now();

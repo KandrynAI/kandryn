@@ -5,6 +5,7 @@ import {
   CARD_TITLE,
   FALLBACK_FAILURE,
   KIND_LABELS,
+  NOT_APPLIED_NOTE,
   OP_LABELS,
   OTHER_FILES_LABEL,
   PARTIAL_NOTE,
@@ -12,6 +13,7 @@ import {
   fileCountLabel,
   orderKinds,
   previewCardState,
+  suggestionApplied,
 } from "./changePreview.ts";
 import type { ChangePreview, ChangePreviewKind } from "../../../../shared/types/changePreview.ts";
 import { CHANGE_PREVIEW_KIND_ORDER } from "../../../../shared/types/changePreview.ts";
@@ -219,4 +221,23 @@ test("the card's own copy names no model or vendor", () => {
   for (const line of copy) {
     assert.ok(!banned.test(line), `copy names a vendor or model: ${line}`);
   }
+});
+
+test("a suggestion that did not apply keeps its list, flagged for the amber line", () => {
+  const kinds = [{ kind: "ui", files: [{ path: "eligibility-ui/src/App.tsx", op: "edit", rule: "ui.component" }] }] as ChangePreviewKind[];
+  const failed = previewCardState({
+    preview: preview({ kinds }),
+    previewStatus: "ready",
+    files: [{ applyStatus: "failed" }],
+  });
+  assert.equal(failed.kind, "list");
+  assert.equal(failed.kind === "list" && failed.notApplied, true);
+  assert.equal(failed.kind === "list" && failed.rows[0].files[0].path, "eligibility-ui/src/App.tsx");
+  assert.equal(NOT_APPLIED_NOTE, "This suggestion did not apply. The list shows what it tried to change.");
+
+  const ok = previewCardState({ preview: preview({ kinds }), previewStatus: "ready", files: [{ applyStatus: "applied" }] });
+  assert.equal(ok.kind === "list" && ok.notApplied, false);
+  assert.equal(suggestionApplied({}), true, "no files given reads as applied");
+  assert.equal(suggestionApplied({ files: [] }), false);
+  assert.equal(suggestionApplied({ files: [{ applyStatus: "applied" }, { applyStatus: "failed" }] }), false);
 });
