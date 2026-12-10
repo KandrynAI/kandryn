@@ -21,3 +21,4 @@ export * from "./sequenceOverrides";
 export * from "./knowledge";
 export * from "./uiStyleProfiles";
 export * from "./jiraForge";
+export * from "./modelSettings";

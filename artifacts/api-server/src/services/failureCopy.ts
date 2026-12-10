@@ -26,6 +26,7 @@ export type FailureCode =
   | "did_not_apply"
   | "provider_error"
   | "model_unavailable"
+  | "model_no_access"
   | "database_error"
   // Run-level (the whole run stopped).
   | "no_agent_output"
@@ -101,6 +102,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   model_unavailable: {
     sentence: "The agent model for this step is no longer available.",
     action: "Contact Kandryn support.",
+  },
+  model_no_access: {
+    sentence: "The agent key for this workspace cannot use the model this step needs.",
+    action: "Ask a workspace admin to check the agent key in Settings, Workspace, Agents.",
   },
   database_error: {
     sentence: "Kandryn could not reach its database.",
@@ -321,13 +326,15 @@ export interface PublicAgentFailure extends FailureCopy {
  * a row written before the code existed carries a raw `message`, and that is
  * shown as `unknown` rather than classified, so no old text is ever echoed.
  */
-export function publicAgentFailures(value: unknown): PublicAgentFailure[] | null {
+export function publicAgentFailures(value: unknown, keySource?: string | null): PublicAgentFailure[] | null {
   if (!Array.isArray(value)) return null;
   const out: PublicAgentFailure[] = [];
   for (const f of value) {
     const agent = field(f, "agent");
     if (typeof agent !== "string" || !/^[a-z0-9_-]{1,32}$/i.test(agent)) continue;
-    out.push({ agent, ...describeFailure(field(f, "code")) });
+    const code = field(f, "code");
+    const mapped = typeof code === "string" && code in FAILURE_COPY ? forKeySource(code as FailureCode, keySource) : code;
+    out.push({ agent, ...describeFailure(mapped) });
   }
   return out;
 }
@@ -337,18 +344,32 @@ export function publicAgentFailures(value: unknown): PublicAgentFailure[] | null
  * so every existing reader keeps working, but now holds the fixed sentence;
  * `failure` adds the code and the action; `agentFailures` loses `message`.
  */
-export function publicRun<T extends { error?: string | null; agentFailures?: unknown }>(
+export function publicRun<T extends { error?: string | null; agentFailures?: unknown; agentKeySource?: string | null }>(
   run: T,
 ): Omit<T, "error" | "agentFailures"> & {
   error: string | null;
   failure: FailureCopy | null;
   agentFailures: PublicAgentFailure[] | null;
 } {
-  const failure = run.error ? describeFailure(classifyRunError(run.error)) : null;
+  const failure = run.error ? describeFailure(forKeySource(classifyRunError(run.error), run.agentKeySource)) : null;
   return {
     ...run,
     error: failure ? failure.sentence : null,
     failure,
-    agentFailures: publicAgentFailures(run.agentFailures),
+    agentFailures: publicAgentFailures(run.agentFailures, run.agentKeySource),
   };
+}
+
+/**
+ * A model the provider would not serve means two different things depending
+ * on whose key asked (0055). On Kandryn's own key it is Kandryn's problem, and
+ * support is the right place to send someone. On the customer's own key it is
+ * most often that key's access (an organisation without the model, or one on
+ * zero retention), which only a workspace admin can fix, so sending them to
+ * Kandryn support would be a dead end. A source of null is a run from before
+ * the source was recorded, and keeps the general sentence.
+ */
+export function forKeySource(code: FailureCode, source: string | null | undefined): FailureCode {
+  if (code !== "model_unavailable") return code;
+  return source === "personal" || source === "workspace" ? "model_no_access" : code;
 }

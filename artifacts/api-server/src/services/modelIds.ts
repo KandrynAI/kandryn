@@ -12,6 +12,7 @@
  * Pure: no database, no logger, no network.
  */
 import type Anthropic from "@anthropic-ai/sdk";
+import { parseClaudeId } from "./modelUpdateCore.js";
 
 /** The Sonnet line's current model, which replaced the one retired on 2026-11-30. */
 const SONNET = "claude-sonnet-5-5";
@@ -81,14 +82,97 @@ export function replaceRetiredModel(id: string): { model: string; retired: boole
  * the output budget on thinking and puts a thinking block first in `content`.
  * `{type: "disabled"}` is a 400 on it; `between_tools` is the documented way to
  * turn thinking off there, and every OTHER model rejects that value, so it is
- * sent only for the current Sonnet. A pinned model of another kind gets exactly
- * the request it got before. The SDK version in use predates the value, hence
- * the cast, kept to this one place.
+ * sent only for the Sonnet line from the current version on. A pinned model of
+ * another kind gets exactly the request it got before. The SDK version in use
+ * predates the value, hence the cast, kept to this one place.
+ *
+ * Keyed on the line and version rather than the exact id, because the model
+ * update job (0055) can move a purpose to a Sonnet this code has never seen.
+ * For such a model this is a prediction, not a fact: the smoke test sends this
+ * exact shape before any switch, so a newer Sonnet that refused it would fail
+ * the test and never be switched to.
  */
 export function thinkingOffFor(model: string): { thinking?: Anthropic.ThinkingConfigParam } {
-  if (model !== SONNET) return {};
+  const p = parseClaudeId(model);
+  const offSwitch = p != null && p.line === "sonnet" && (p.major > 5 || (p.major === 5 && p.minor >= 5));
+  if (!offSwitch) return {};
   return { thinking: { type: "between_tools" } as unknown as Anthropic.ThinkingConfigParam };
 }
+
+/**
+ * Every purpose a model is chosen for. The settings row, the environment
+ * override (`MODEL_<PURPOSE>`, upper case) and the default below are all keyed
+ * on these names.
+ */
+export const MODEL_PURPOSES = [
+  "generation",
+  "openai_generation",
+  "ranking",
+  "planning",
+  "review",
+  "runbook",
+  "tests",
+  "breakdown",
+  "domain_extraction",
+  "sequence_impact",
+  "screen_mockup",
+  "aegis",
+  "aegis_zdr",
+] as const;
+export type ModelPurpose = (typeof MODEL_PURPOSES)[number];
+
+export interface ModelDefault {
+  provider: "anthropic" | "openai";
+  modelId: string;
+  /** Seeded into `model_settings.fallback_ids`. Ordered. */
+  fallbackIds: string[];
+  /** Seeded into `model_settings.auto_update`. */
+  autoUpdate: boolean;
+}
+
+const anthropic = (modelId: string, autoUpdate = true, fallbackIds: string[] = []): ModelDefault => ({
+  provider: "anthropic",
+  modelId,
+  fallbackIds,
+  autoUpdate,
+});
+
+/**
+ * The default for each purpose: what getModel returns with no environment
+ * override and no settings row, and what the model update job seeds the table
+ * from on its first run. The ONLY model ids left in code.
+ *
+ * Fallbacks are seeded empty for every Claude purpose on purpose. A fallback is
+ * a judgement a person should make (it may change cost, retention and
+ * behaviour); the first change the job makes puts the previous id at the front
+ * automatically, and a retirement on the Sonnet line is covered by the update
+ * rule, since a newer Sonnet exists by the time an old one retires. The OpenAI
+ * purpose gets one, because its update rule can never fire (see
+ * modelUpdateCore) and failover is its only automatic route.
+ *
+ * The two security scan purposes never update automatically: a different model
+ * changes what the gate blocks, and the zero-retention one must stay a model a
+ * zero-retention organisation can call, which a check run with Kandryn's own
+ * key cannot verify.
+ */
+export const MODEL_DEFAULTS: Readonly<Record<ModelPurpose, ModelDefault>> = {
+  generation: anthropic(GENERATION_MODEL),
+  openai_generation: { provider: "openai", modelId: OPENAI_GENERATION_MODEL, fallbackIds: ["gpt-4.1"], autoUpdate: true },
+  ranking: anthropic(RANKING_MODEL),
+  planning: anthropic(PLANNING_MODEL),
+  review: anthropic(REVIEW_MODEL),
+  runbook: anthropic(RUNBOOK_MODEL),
+  tests: anthropic(TESTS_MODEL),
+  breakdown: anthropic(BREAKDOWN_MODEL),
+  domain_extraction: anthropic(DOMAIN_EXTRACTION_MODEL),
+  sequence_impact: anthropic(SEQUENCE_IMPACT_MODEL),
+  screen_mockup: anthropic(SCREEN_MOCKUP_MODEL),
+  aegis: anthropic(AEGIS_MODEL, false),
+  aegis_zdr: anthropic(AEGIS_ZDR_MODEL, false),
+};
+
+/** The purposes whose model must never move to a newer one on its own. */
+export const NEVER_AUTO_UPDATE: ReadonlySet<ModelPurpose> = new Set(["aegis_zdr"]);
 
 /** The ids in use, for the health output an admin reads in logs. No network call. */
 export function modelIdsInUse(): Record<string, string> {

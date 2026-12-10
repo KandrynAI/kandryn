@@ -24,10 +24,11 @@ import type {
   MockupStatus,
   ScreenMockup,
 } from "../../../../../shared/types/changePreview.js";
-import { classifyAgentFailure, describeFailure, type FailureCode, type FailureCopy } from "../failureCopy.js";
+import { classifyAgentFailure, describeFailure, forKeySource, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { GitService } from "../gitService.js";
 import { resolveGitCreds } from "../gitToken.js";
-import { SCREEN_MOCKUP_MODEL as MOCKUP_MODEL, thinkingOffFor } from "../modelIds.js";
+import { thinkingOffFor } from "../modelIds.js";
+import { getModel, onModelError } from "../modelSettings.js";
 import { noModelKeyMessage, resolveModelKey } from "../modelKey.js";
 import { getRunRepository } from "../repoResolver.js";
 import { loadSuggestionFiles } from "../suggestionFiles.js";
@@ -199,15 +200,18 @@ export interface MockupDeps {
 
 async function callModelDefault(apiKey: string, prompt: string): Promise<{ text: string; stopReason: string | null }> {
   const client = new Anthropic({ apiKey });
-  const message = await client.messages.create(
-    {
-      model: MOCKUP_MODEL,
-      ...thinkingOffFor(MOCKUP_MODEL),
-      max_tokens: MOCKUP_MAX_TOKENS,
-      messages: [{ role: "user", content: prompt }],
-    },
-    { timeout: MOCKUP_CALL_TIMEOUT_MS, maxRetries: 0 },
-  );
+  const model = await getModel("screen_mockup");
+  const message = await client.messages
+    .create(
+      {
+        model,
+        ...thinkingOffFor(model),
+        max_tokens: MOCKUP_MAX_TOKENS,
+        messages: [{ role: "user", content: prompt }],
+      },
+      { timeout: MOCKUP_CALL_TIMEOUT_MS, maxRetries: 0 },
+    )
+    .catch(onModelError(model));
   const block = message.content.find((b) => b.type === "text");
   return { text: block?.type === "text" ? block.text : "", stopReason: message.stop_reason ?? null };
 }
@@ -249,12 +253,18 @@ export const defaultMockupDeps: MockupDeps = {
 };
 
 /** Map a thrown call to a mockup failure code. Only codes whose action fits a drawing survive. */
-function failureFor(err: unknown): FailureCode {
+function failureFor(err: unknown, keySource: string | null): FailureCode {
   const name = (err as { name?: unknown })?.name;
   if (name === "APIConnectionTimeoutError" || name === "AbortError") return "mockup_timed_out";
-  const code = classifyAgentFailure(err);
+  const code = forKeySource(classifyAgentFailure(err), keySource);
   if (code === "timed_out") return "mockup_timed_out";
-  if (code === "invalid_credentials" || code === "out_of_credit" || code === "no_credentials" || code === "model_unavailable") {
+  if (
+    code === "invalid_credentials" ||
+    code === "out_of_credit" ||
+    code === "no_credentials" ||
+    code === "model_unavailable" ||
+    code === "model_no_access"
+  ) {
     return code;
   }
   return "mockup_failed";
@@ -391,7 +401,7 @@ export async function drawMockup(
     return overLimits(record) ? fail("mockup_too_large") : record;
   } catch (err) {
     logger.warn({ runId: run.id, err }, "Screen mockup could not be drawn");
-    return fail(failureFor(err));
+    return fail(failureFor(err, run.agentKeySource ?? null));
   }
 }
 

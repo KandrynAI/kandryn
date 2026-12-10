@@ -13,8 +13,8 @@ import { fileURLToPath } from "node:url";
  * copy. This fails the build when an id is written anywhere else, comments and
  * test files included: a comment naming an id is the next stale copy.
  *
- * Scans the server's src/ and scripts/. The only exemptions are the id file
- * and its own tests.
+ * Scans the server's src/ and scripts/. The only exemptions are the id file,
+ * its own tests, and the tests of the model update family rule (0055).
  */
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
@@ -23,6 +23,9 @@ const EXEMPT = new Set([
   "src/services/modelIds.ts",
   "src/services/modelIds.test.ts",
   "src/services/modelIds.guard.test.ts",
+  // The family rule (0055) is a rule about the shape of real ids; its tests
+  // need ids written out.
+  "src/services/modelUpdateCore.test.ts",
 ]);
 
 /**

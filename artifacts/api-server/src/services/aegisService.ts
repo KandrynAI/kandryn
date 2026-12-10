@@ -2,6 +2,7 @@ import Anthropic, { BadRequestError } from "@anthropic-ai/sdk";
 import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
 import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
+import { getModel, onModelError } from "./modelSettings.js";
 import type {
   AegisScanResult,
   AegisFinding,
@@ -43,8 +44,9 @@ const PER_FILE_TIMEOUT_MS = 90_000;
 const SCAN_CONCURRENCY = 8;
 
 // AEGIS_MODEL (the default) and AEGIS_ZDR_MODEL (the zero-retention fallback)
-// live in modelIds.ts with every other model id; the reasoning for the
-// fallback is written there. Re-exported so existing importers are unchanged.
+// are the code DEFAULTS, in modelIds.ts with every other model id; the reasoning
+// for the fallback is written there. A scan uses getModel("aegis") and
+// getModel("aegis_zdr") (0055). Re-exported so existing importers are unchanged.
 export { AEGIS_MODEL, AEGIS_ZDR_MODEL };
 
 /**
@@ -254,11 +256,13 @@ async function scanOneFile(
   model: string,
 ): Promise<PerFileScan> {
   const response = await withTimeout(
-    client.messages.create({
-      model,
-      max_tokens: 2000,
-      messages: [{ role: "user", content: PER_FILE_PROMPT(item, file) }],
-    }),
+    client.messages
+      .create({
+        model,
+        max_tokens: 2000,
+        messages: [{ role: "user", content: PER_FILE_PROMPT(item, file) }],
+      })
+      .catch(onModelError(model)),
     PER_FILE_TIMEOUT_MS,
   );
 
@@ -355,7 +359,9 @@ export async function runAegisScan(
   const retentionBlocked = (rs: PromiseSettledResult<PerFileScan>[]): boolean =>
     rs.length > 0 && rs.every((r) => r.status === "rejected" && isRetentionError(r.reason));
 
-  let model = AEGIS_MODEL;
+  // Both read once per scan, so every file in it is scanned by the same pair.
+  const [defaultModel, zdrModel] = await Promise.all([getModel("aegis"), getModel("aegis_zdr")]);
+  let model = defaultModel;
   let modelFallbackReason: string | null = null;
   let results = await mapWithConcurrency(input.files, SCAN_CONCURRENCY, runScan(model));
 
@@ -366,10 +372,10 @@ export async function runAegisScan(
   // 400 bills no tokens.
   if (retentionBlocked(results)) {
     logger.warn(
-      { from: AEGIS_MODEL, to: AEGIS_ZDR_MODEL, files: filesTotal },
+      { from: defaultModel, to: zdrModel, files: filesTotal },
       "Aegis: default model is retention-gated for this organisation — falling back",
     );
-    model = AEGIS_ZDR_MODEL;
+    model = zdrModel;
     // Reads on the run page, so it names neither model id. The two ids are in
     // the log above and in `runs.security_scan`'s model column.
     modelFallbackReason =
@@ -379,7 +385,7 @@ export async function runAegisScan(
 
     if (retentionBlocked(results)) {
       throw new AegisModelUnavailableError(
-        `Neither ${AEGIS_MODEL} nor ${AEGIS_ZDR_MODEL} is reachable with this Anthropic API key: the organisation's ` +
+        `Neither ${defaultModel} nor ${zdrModel} is reachable with this Anthropic API key: the organisation's ` +
           `data-retention configuration puts them out of reach. No files were scanned.`,
       );
     }

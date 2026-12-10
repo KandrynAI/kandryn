@@ -23,7 +23,8 @@ import {
 } from "./sequenceImpact.js";
 import type { ImpactAnalysis, SequenceFact, SequenceFinding } from "../../../../shared/types/sequence.js";
 import { logger } from "../lib/logger.js";
-import { SEQUENCE_IMPACT_MODEL as IMPACT_MODEL, thinkingOffFor } from "./modelIds.js";
+import { thinkingOffFor } from "./modelIds.js";
+import { getModel, onModelError } from "./modelSettings.js";
 
 /** Hard ceiling on the model leg. The dialog shows a skeleton for this long
  *  and then renders whatever it has, which is never nothing. */
@@ -287,14 +288,15 @@ async function narrate(
   const knownFiles = [...new Set(findings.flatMap((f) => f.evidence.files ?? []))];
 
   const client = new Anthropic({ apiKey });
+  const impactModel = await getModel("sequence_impact");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), IMPACT_TIMEOUT_MS);
 
   try {
     const res = await client.messages.create(
       {
-        model: IMPACT_MODEL,
-        ...thinkingOffFor(IMPACT_MODEL),
+        model: impactModel,
+        ...thinkingOffFor(impactModel),
         max_tokens: 900,
         system: SYSTEM_PROMPT,
         messages: [
@@ -305,7 +307,7 @@ async function narrate(
         ],
       },
       { signal: controller.signal },
-    );
+    ).catch(onModelError(impactModel));
 
     const text = res.content
       .filter((b): b is Anthropic.TextBlock => b.type === "text")
@@ -314,7 +316,7 @@ async function narrate(
     const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
     if (!json) return null;
 
-    return validateModelImpact(JSON.parse(json), facts, { items: knownItems, files: knownFiles }, IMPACT_MODEL);
+    return validateModelImpact(JSON.parse(json), facts, { items: knownItems, files: knownFiles }, impactModel);
   } catch (err) {
     logger.warn({ err }, "Impact narrative call failed or timed out");
     return null;

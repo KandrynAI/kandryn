@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
-import { REVIEW_MODEL, thinkingOffFor } from "./modelIds.js";
+import { thinkingOffFor } from "./modelIds.js";
+import { getModel, onModelError } from "./modelSettings.js";
 import type { ReviewResult } from "../../../../shared/types/reviewResult.js";
 
 /** Veria failure with an HTTP status — lets the route surface a clean, specific
@@ -40,7 +41,7 @@ const ReviewFindingSchema = z.object({
   severity: z.enum(["low", "medium", "high"]).optional(),
   filePath: z.string().optional(),
 });
-const ReviewSchema = z.object({
+export const ReviewSchema = z.object({
   summary: z.string().min(1),
   acCoverage: z.object({
     covered: z.array(z.string()).default([]),
@@ -156,6 +157,7 @@ export async function runVeriaReview(
   creds: { anthropicApiKey?: string },
 ): Promise<ReviewResult> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
+  const model = await getModel("review");
 
   const response = await client.messages.create({
     // 16384, matching the generation agents, which were raised to it by 0039
@@ -163,11 +165,11 @@ export async function runVeriaReview(
     // in one context, so its output scales with the file count: 1500 truncated
     // the JSON mid-string, and 8192 left little headroom on the ten-file change
     // in run #46. The guard below turns an overrun into a 503 that says so.
-    model: REVIEW_MODEL,
-    ...thinkingOffFor(REVIEW_MODEL),
+    model,
+    ...thinkingOffFor(model),
     max_tokens: 16384,
     messages: [{ role: "user", content: buildVeriaPrompt(input) }],
-  });
+  }).catch(onModelError(model));
 
   // Truncation guard: if the model ran out of output budget the JSON is cut off
   // mid-string, so fail with a clear, retryable message instead of an opaque
@@ -255,12 +257,13 @@ export async function buildVeriaRemediationDraft(
   creds: { anthropicApiKey?: string },
 ): Promise<string> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
+  const model = await getModel("review");
   const response = await client.messages.create({
-    model: REVIEW_MODEL,
-    ...thinkingOffFor(REVIEW_MODEL),
+    model,
+    ...thinkingOffFor(model),
     max_tokens: 1500,
     messages: [{ role: "user", content: buildDraftPrompt(input.itemTitle, input.review) }],
-  });
+  }).catch(onModelError(model));
   const draft = response.content
     .filter((b) => b.type === "text")
     .map((b) => (b as { type: "text"; text: string }).text)

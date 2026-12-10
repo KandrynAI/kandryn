@@ -14,15 +14,8 @@ import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
 import { timelineAgent, type EmitInput } from "./runEventCore.js";
 import { classifyAgentFailure, type FailureCode } from "./failureCopy.js";
-import {
-  BREAKDOWN_MODEL,
-  GENERATION_MODEL,
-  OPENAI_GENERATION_MODEL,
-  RANKING_MODEL,
-  TESTS_MODEL,
-  replaceRetiredModel,
-  thinkingOffFor,
-} from "./modelIds.js";
+import { thinkingOffFor } from "./modelIds.js";
+import { getModel, onModelError, resolvePinnedModel } from "./modelSettings.js";
 
 /**
  * Timeline hook (0044). Injected rather than imported so this module keeps
@@ -119,7 +112,7 @@ const FileOpSchema = z.discriminatedUnion("op", [
  * instruction — an asymmetry that showed up as Claude dropping out of runs
  * with a schema-parse failure while OpenAI answered fine.
  */
-const OUTPUT_CONTRACT =
+export const OUTPUT_CONTRACT =
   "You are an expert software engineer. Respond with a single valid JSON object " +
   'matching: { "explanation": string, "files": FileOp[] } where each FileOp is ' +
   'one of { "op": "create", "path": string, "content": string }, ' +
@@ -131,7 +124,7 @@ const RepairSchema = z.object({
   hunks: z.array(z.object({ search: z.string().min(1), replace: z.string() })).min(1),
 });
 
-const ModelOutputSchema = z.object({
+export const ModelOutputSchema = z.object({
   explanation: z.string().default(""),
   files: z.array(FileOpSchema).min(1),
 });
@@ -374,22 +367,35 @@ export async function resolveFileOps(
 export class AIOrchestrator {
   private readonly anthropicApiKey: string | undefined;
   private readonly openaiApiKey: string | undefined;
-  private readonly claudeModel: string;
-  private readonly openaiModel: string;
+  private readonly claudePin: string | undefined;
+  private readonly openaiPin: string | undefined;
+  /** Set by `models()`, once per orchestrator, so every call in a run uses the same pair. */
+  private claudeModel = "";
+  private openaiModel = "";
+  private resolved: Promise<void> | null = null;
 
   constructor(creds?: AICreds) {
     this.anthropicApiKey = creds?.anthropicApiKey;
     this.openaiApiKey = creds?.openaiApiKey;
-    // A pin saved before a retirement can name a retired id. Map it here, the
-    // one place a pin is read, and say so in the log; the stored row is left
-    // as it is.
-    const pinned = creds?.claudeModel || GENERATION_MODEL;
-    const resolved = replaceRetiredModel(pinned);
-    if (resolved.retired) {
-      logger.warn({ pinned, using: resolved.model }, "Pinned Claude model is retired; using its replacement");
-    }
-    this.claudeModel = resolved.model;
-    this.openaiModel = creds?.openaiModel || OPENAI_GENERATION_MODEL;
+    this.claudePin = creds?.claudeModel;
+    this.openaiPin = creds?.openaiModel;
+  }
+
+  /**
+   * The two generation models: a project's pin (0030) when it has one, else
+   * the purpose's current setting (0055). A retired or no-longer-listed pin
+   * resolves to its replacement in `resolvePinnedModel`, which logs it; the
+   * stored pin is left as it is. Never throws.
+   */
+  private models(): Promise<void> {
+    this.resolved ??= Promise.all([
+      resolvePinnedModel("generation", this.claudePin),
+      resolvePinnedModel("openai_generation", this.openaiPin),
+    ]).then(([claude, openai]) => {
+      this.claudeModel = claude;
+      this.openaiModel = openai;
+    });
+    return this.resolved;
   }
 
   /**
@@ -427,6 +433,7 @@ export class AIOrchestrator {
     // Real agents. The AntiGravity/Copilot mocks return canned code, so they
     // are gated behind ENABLE_DEMO_AGENTS (default OFF) — persisted runs must
     // not let users commit canned suggestions (decision §10.3).
+    await this.models();
     const jobs: Array<[Promise<ModelOutput>, CodeSuggestion["agent"]]> = [
       [this.callClaude(prompt), "claude"],
       [this.callOpenAI(prompt), "openai"],
@@ -530,14 +537,17 @@ export class AIOrchestrator {
   }
 
   private async callClaude(prompt: string): Promise<ModelOutput> {
+    await this.models();
     const client = new Anthropic({ apiKey: this.anthropicApiKey });
-    const message = await client.messages.create({
-      model: this.claudeModel,
-      ...thinkingOffFor(this.claudeModel),
-      max_tokens: 16384,
-      system: OUTPUT_CONTRACT,
-      messages: [{ role: "user", content: prompt }],
-    });
+    const message = await client.messages
+      .create({
+        model: this.claudeModel,
+        ...thinkingOffFor(this.claudeModel),
+        max_tokens: 16384,
+        system: OUTPUT_CONTRACT,
+        messages: [{ role: "user", content: prompt }],
+      })
+      .catch(onModelError(this.claudeModel));
 
     // A truncated reply is unparseable JSON, and "invalid JSON" is a useless
     // thing to read in a log when the real cause is a change too large for the
@@ -580,6 +590,7 @@ export class AIOrchestrator {
       `Respond with a single JSON object: { "hunks": [{ "search": string, "replace": string }] }`;
 
     try {
+      await this.models();
       if (agent === "claude") {
         const message = await new Anthropic({ apiKey: this.anthropicApiKey }).messages.create({
           model: this.claudeModel,
@@ -611,6 +622,7 @@ export class AIOrchestrator {
   }
 
   private async callOpenAI(prompt: string): Promise<ModelOutput> {
+    await this.models();
     const client = new OpenAI({ apiKey: this.openaiApiKey });
     const response = await client.chat.completions.create({
       model: this.openaiModel,
@@ -627,7 +639,7 @@ export class AIOrchestrator {
         },
         { role: "user", content: prompt },
       ],
-    });
+    }).catch(onModelError(this.openaiModel));
 
     const text = response.choices[0]?.message?.content ?? "{}";
     return ModelOutputSchema.parse(extractJson<unknown>(text));
@@ -672,7 +684,7 @@ const ScoreBreakdownSchema = z.object({
   confidence: z.number().default(50),
   confidenceReason: z.string().default(""),
 });
-const ScorePairSchema = z.object({
+export const ScorePairSchema = z.object({
   suggestionA: ScoreBreakdownSchema,
   suggestionB: ScoreBreakdownSchema,
 });
@@ -780,16 +792,19 @@ export class SynthesisEngine {
     const rankStart = Date.now();
 
     const client = new Anthropic({ apiKey: this.anthropicApiKey });
+    const rankingModel = await getModel("ranking");
 
     // Rich per-dimension breakdown for the two-agent pair (A = first, B = second).
     if (suggestions.length >= 2) {
       try {
-        const message = await client.messages.create({
-          model: RANKING_MODEL,
-          ...thinkingOffFor(RANKING_MODEL),
-          max_tokens: 8192,
-          messages: [{ role: "user", content: buildScoreAnalysisPrompt(suggestions[0], suggestions[1], stack, context) }],
-        });
+        const message = await client.messages
+          .create({
+            model: rankingModel,
+            ...thinkingOffFor(rankingModel),
+            max_tokens: 8192,
+            messages: [{ role: "user", content: buildScoreAnalysisPrompt(suggestions[0], suggestions[1], stack, context) }],
+          })
+          .catch(onModelError(rankingModel));
         const block = message.content.find((b) => b.type === "text");
         if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
         const pair = ScorePairSchema.parse(extractJson(block.text));
@@ -823,12 +838,14 @@ export class SynthesisEngine {
     const synthesisPrompt = buildSynthesisPrompt(suggestions, stack);
     let scored: ScoredEntry[];
     try {
-      const message = await client.messages.create({
-        model: RANKING_MODEL,
-        ...thinkingOffFor(RANKING_MODEL),
-        max_tokens: 8192,
-        messages: [{ role: "user", content: synthesisPrompt }],
-      });
+      const message = await client.messages
+        .create({
+          model: rankingModel,
+          ...thinkingOffFor(rankingModel),
+          max_tokens: 8192,
+          messages: [{ role: "user", content: synthesisPrompt }],
+        })
+        .catch(onModelError(rankingModel));
       const block = message.content.find((b) => b.type === "text");
       if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
       scored = extractJson<ScoredEntry[]>(block.text);
@@ -966,7 +983,7 @@ const BreakdownChildSchema = z.object({
   description: z.string().default(""),
   acceptanceCriteria: z.array(z.string()).default([]),
 });
-const BreakdownSchema = z.object({
+export const BreakdownSchema = z.object({
   children: z.array(BreakdownChildSchema).min(1).max(15),
 });
 export type BreakdownChild = z.infer<typeof BreakdownChildSchema>;
@@ -1017,14 +1034,17 @@ export async function generateBreakdown(
   stack: StackProfile | null = null,
 ): Promise<BreakdownChild[]> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
+  const model = await getModel("breakdown");
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const message = await client.messages.create({
-      model: BREAKDOWN_MODEL,
-      ...thinkingOffFor(BREAKDOWN_MODEL),
-      max_tokens: 4096,
-      messages: [{ role: "user", content: buildBreakdownPrompt(item, stack, attempt > 0) }],
-    });
+    const message = await client.messages
+      .create({
+        model,
+        ...thinkingOffFor(model),
+        max_tokens: 4096,
+        messages: [{ role: "user", content: buildBreakdownPrompt(item, stack, attempt > 0) }],
+      })
+      .catch(onModelError(model));
     const block = message.content.find((b) => b.type === "text");
     if (!block || block.type !== "text") throw new AIFormatError("Model returned a non-text block.");
 
@@ -1059,7 +1079,7 @@ const TestScriptSchema = z.object({
   code: z.string().min(1),
   framework: z.string().default(""),
 });
-const TestGenSchema = z.object({
+export const TestGenSchema = z.object({
   testCases: z.array(TestCaseSchema).min(1).max(30),
   testScript: TestScriptSchema,
 });
@@ -1168,14 +1188,17 @@ export async function generateTests(
   stack: StackProfile | null = null,
 ): Promise<GeneratedTests> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
+  const model = await getModel("tests");
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    const message = await client.messages.create({
-      model: TESTS_MODEL,
-      ...thinkingOffFor(TESTS_MODEL),
-      max_tokens: TEST_GEN_MAX_TOKENS,
-      messages: [{ role: "user", content: buildTestPrompt(input, stack, attempt > 0) }],
-    });
+    const message = await client.messages
+      .create({
+        model,
+        ...thinkingOffFor(model),
+        max_tokens: TEST_GEN_MAX_TOKENS,
+        messages: [{ role: "user", content: buildTestPrompt(input, stack, attempt > 0) }],
+      })
+      .catch(onModelError(model));
 
     // A reply cut off at the ceiling is unparseable JSON, and the retry below
     // reproduces the identical truncation, so the caller waits for a second

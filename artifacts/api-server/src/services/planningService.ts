@@ -11,7 +11,8 @@ import { queryGraph, isGraphServable } from "./graphifyService.js";
 import { computePlanConfidence, confidenceReason, type ConfidenceSignals } from "./confidence.js";
 import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
-import { PLANNING_MODEL as PLANNER_MODEL, thinkingOffFor } from "./modelIds.js";
+import { thinkingOffFor } from "./modelIds.js";
+import { getModel, onModelError } from "./modelSettings.js";
 
 const CANDIDATE_CAP = 25;
 const FILE_CAP = 10; // §1.3 — never plan more than 10 files
@@ -370,7 +371,7 @@ const PlannedFileSchema = z.object({
   rationale: z.string().min(1),
   symbols: z.array(z.string()).optional(),
 });
-const ChangePlanSchema = z.object({
+export const ChangePlanSchema = z.object({
   files: z.array(PlannedFileSchema).min(1),
   notes: z.string().optional(),
 });
@@ -447,6 +448,7 @@ async function callPlanner(
   ctx: PlannerContext,
   treeSet: Set<string>,
   apiKey: string | undefined,
+  model: string,
 ): Promise<PlannerResult> {
   const client = new Anthropic({ apiKey });
   let inputTokens = 0;
@@ -456,12 +458,14 @@ async function callPlanner(
   for (let attempt = 0; attempt < 2; attempt++) {
     let parsed: ChangePlan;
     try {
-      const message = await client.messages.create({
-        model: PLANNER_MODEL,
-        ...thinkingOffFor(PLANNER_MODEL),
-        max_tokens: 2048,
-        messages: [{ role: "user", content: buildPlannerPrompt(ctx, feedback) }],
-      });
+      const message = await client.messages
+        .create({
+          model,
+          ...thinkingOffFor(model),
+          max_tokens: 2048,
+          messages: [{ role: "user", content: buildPlannerPrompt(ctx, feedback) }],
+        })
+        .catch(onModelError(model));
       inputTokens += message.usage?.input_tokens ?? 0;
       outputTokens += message.usage?.output_tokens ?? 0;
       const block = message.content.find((b) => b.type === "text");
@@ -578,7 +582,9 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
   // Planner call.
   const tPlan = Date.now();
   const treeSet = new Set(tree);
-  const result = await callPlanner({ workItem, stack, tree, candidates, contextPack }, treeSet, anthropicApiKey).catch(
+  // One id for the whole plan: the call, the plan row and the audit entry agree.
+  const plannerModel = await getModel("planning");
+  const result = await callPlanner({ workItem, stack, tree, candidates, contextPack }, treeSet, anthropicApiKey, plannerModel).catch(
     (err): PlannerResult => {
       logger.error({ runId, err }, "Planner threw unexpectedly");
       return { plan: null, status: "failed", error: "Planning failed unexpectedly.", inputTokens: 0, outputTokens: 0 };
@@ -616,7 +622,7 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
         revision: 1,
         superseded: false,
         status: result.status,
-        model: PLANNER_MODEL,
+        model: plannerModel,
         candidateFiles: candidates,
         confidenceScore: confidenceScore != null ? String(confidenceScore) : null,
         confidenceSignals,
@@ -660,7 +666,7 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
         metadata: {
           runId,
           revision: 1,
-          model: PLANNER_MODEL,
+          model: plannerModel,
           fileCount: result.plan?.files.length ?? 0,
           candidateCount: candidates.length,
           retrievalMode,

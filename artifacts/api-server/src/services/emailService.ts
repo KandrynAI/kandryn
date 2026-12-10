@@ -304,3 +304,23 @@ function escapeHtml(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+let alertAddressWarned = false;
+
+/**
+ * The internal model-check alert (0055), to the platform operator at
+ * PLATFORM_ALERT_EMAIL. Model ids appear in it on purpose: it never goes to a
+ * customer. With the address unset it logs a warning once per instance and
+ * sends nothing. Returns whether it was handed to the mail service.
+ */
+export async function sendPlatformAlert(subject: string, text: string): Promise<boolean> {
+  const to = process.env.PLATFORM_ALERT_EMAIL?.trim();
+  if (!to) {
+    if (!alertAddressWarned) {
+      logger.warn("PLATFORM_ALERT_EMAIL not set: model check alerts are logged only");
+      alertAddressWarned = true;
+    }
+    return false;
+  }
+  return sendViaResend({ to: [to], subject, text });
+}

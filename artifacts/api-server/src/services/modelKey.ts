@@ -69,6 +69,16 @@ function platformKey(provider: ModelProvider): string | undefined {
 }
 
 /**
+ * Kandryn's own key for one provider, for platform work no customer started:
+ * the scheduled model check (0055), which lists models and runs its smoke
+ * tests. Never used for a customer's run; `resolveModelKeys` decides that.
+ * Undefined when unset, and the check then skips that provider.
+ */
+export function platformModelKey(provider: ModelProvider): string | undefined {
+  return platformKey(provider);
+}
+
+/**
  * Whether this deployment can fund runs at all.
  *
  * BOTH providers are required, because one choice covers both agents: a user

@@ -76,3 +76,31 @@ test("thinking is turned off only on the model that accepts the off switch", () 
     assert.deepEqual(thinkingOffFor(id), {});
   }
 });
+
+test("the thinking-off switch follows the Sonnet line from the current version on", () => {
+  // A newer Sonnet the job may move to gets the same switch; whether it really
+  // accepts it is what the smoke test proves before any move.
+  assert.deepEqual(thinkingOffFor("claude-sonnet-6"), { thinking: { type: "between_tools" } });
+  assert.deepEqual(thinkingOffFor("claude-sonnet-5-6"), { thinking: { type: "between_tools" } });
+  for (const id of ["claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-6", "gpt-4o", "anything"]) {
+    assert.deepEqual(thinkingOffFor(id), {}, id);
+  }
+});
+
+test("every purpose has a default; the two security purposes never auto-update", async () => {
+  const { MODEL_DEFAULTS, MODEL_PURPOSES, NEVER_AUTO_UPDATE } = await import("./modelIds.js");
+  assert.deepEqual(Object.keys(MODEL_DEFAULTS).sort(), [...MODEL_PURPOSES].sort());
+  assert.equal(MODEL_DEFAULTS.aegis.autoUpdate, false);
+  assert.equal(MODEL_DEFAULTS.aegis_zdr.autoUpdate, false);
+  assert.ok(NEVER_AUTO_UPDATE.has("aegis_zdr"));
+  for (const p of MODEL_PURPOSES) {
+    if (p !== "aegis" && p !== "aegis_zdr") assert.equal(MODEL_DEFAULTS[p].autoUpdate, true, p);
+  }
+  assert.equal(MODEL_DEFAULTS.generation.modelId, GENERATION_MODEL);
+});
+
+test("a provider call's error is rethrown unchanged after the flag check", async () => {
+  const { onModelError } = await import("./modelSettings.js");
+  const err = Object.assign(new Error("overloaded"), { status: 529 });
+  await assert.rejects(Promise.reject(err).catch(onModelError("m")), (e) => e === err);
+});

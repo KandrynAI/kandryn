@@ -14,7 +14,8 @@ import { GitService } from "./gitService.js";
 import { getConfigs } from "./configService.js";
 import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
 import { resolveGitCreds } from "./gitToken.js";
-import { AEGIS_MODEL, AEGIS_ZDR_MODEL, baselineFilePrompt, isRetentionError, parseFileScan } from "./aegisService.js";
+import { AEGIS_MODEL, baselineFilePrompt, isRetentionError, parseFileScan } from "./aegisService.js";
+import { getModel, onModelError } from "./modelSettings.js";
 import { canAdminister } from "./resourceAdmin.js";
 import { RunError } from "./runService.js";
 import * as audit from "./auditService.js";
@@ -95,15 +96,16 @@ export async function submitWithRetentionFallback<T>(
   submit: (model: string) => Promise<T>,
   ctx: { scanId: number; kind: string },
 ): Promise<{ batch: T; model: string }> {
+  const [primary, zdr] = await Promise.all([getModel("aegis"), getModel("aegis_zdr")]);
   try {
-    return { batch: await submit(AEGIS_MODEL), model: AEGIS_MODEL };
+    return { batch: await submit(primary).catch(onModelError(primary)), model: primary };
   } catch (err) {
     if (!isRetentionError(err)) throw err;
     logger.warn(
-      { scanId: ctx.scanId, from: AEGIS_MODEL, to: AEGIS_ZDR_MODEL },
+      { scanId: ctx.scanId, from: primary, to: zdr },
       `${ctx.kind}: default model is retention-gated for this organisation, falling back`,
     );
-    return { batch: await submit(AEGIS_ZDR_MODEL), model: AEGIS_ZDR_MODEL };
+    return { batch: await submit(zdr).catch(onModelError(zdr)), model: zdr };
   }
 }
 

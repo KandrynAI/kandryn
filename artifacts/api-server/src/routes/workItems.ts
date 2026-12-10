@@ -6,7 +6,7 @@ import { getConfigs } from "../services/configService.js";
 import { getProjectRepository } from "../services/repoResolver.js";
 import { PLMService } from "../services/plmService.js";
 import { generateBreakdown, AIFormatError } from "../services/aiService.js";
-import { classifyAgentFailure, describeFailure } from "../services/failureCopy.js";
+import { classifyAgentFailure, describeFailure, forKeySource } from "../services/failureCopy.js";
 import { resolveModelKey, noModelKeyMessage } from "../services/modelKey.js";
 import { createPlmWorkItem, type CreatableType, type PlmProvider } from "../services/plmWrite.js";
 import { PlmError } from "../services/plmProjects.js";
@@ -159,7 +159,7 @@ router.post("/work-items/:id/breakdown", async (req, res): Promise<void> => {
     }
     // Same as test generation: the provider's text stays in the log.
     req.log.error({ err, workItemId: item.id }, "Breakdown failed");
-    const failure = describeFailure(classifyAgentFailure(err));
+    const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
     res.status(502).json({ error: failure.sentence, failure });
   }
 });

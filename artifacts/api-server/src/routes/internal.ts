@@ -8,6 +8,7 @@ import { runJiraRetention } from "../services/jiraExt/installations.js";
 import { dispatchQueuedIndexes } from "../services/graphifyService.js";
 import { dispatchPendingSetups } from "../services/repoSetup.js";
 import { dispatchQueuedExtractions } from "../services/domainExtractService.js";
+import { CHECK_BUDGET_MS, readModelReport, runModelCheck } from "../services/modelUpdate.js";
 import { collectReview, listReviewsAwaitingCollection } from "../services/reviewScanService.js";
 import { listScansAwaitingCollection, collectBaselineScan } from "../services/baselineScanService.js";
 import { runRetentionCleanup, verifyAllChains } from "../services/auditService.js";
@@ -36,6 +37,11 @@ const STRANDED_MANUAL_MINUTES = 10;
  * comfortably past any legitimate start.
  */
 const BASELINE_STUCK_MINUTES = 10;
+/**
+ * The point in a tick after which step 10 starts no model check work, leaving
+ * a margin under the 300 s function limit for a smoke test already in flight.
+ */
+const MODEL_CHECK_DEADLINE_MS = 240_000;
 
 /**
  * Constant-time-ish bearer check against CRON_SECRET. Vercel Cron sends
@@ -71,12 +77,15 @@ function authorized(header: string | undefined): boolean {
  *   6. Jira app retention (0043).
  *   7. Start graph indexes waiting in `queued` (0048).
  *   8. Act on connect-time setup choices still outstanding (0048).
+ *   9. Run one queued domain extraction (0052).
+ *   10. The model check (0055): at most daily, or at once for a flagged purpose.
  */
 async function dispatchHandler(req: Request, res: Response): Promise<void> {
   if (!authorized(req.header("authorization"))) {
     res.sendStatus(401);
     return;
   }
+  const tickStarted = Date.now();
 
   // 1. Stuck-run sweep.
   const swept = await db.execute(
@@ -294,6 +303,25 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     logger.warn({ err }, "Domain extraction tick failed");
   }
 
+  // 10. The model check (0055).
+  //
+  // Keeps each purpose's model setting pointing at a model that works. Real
+  // work at most once a day, or at once for a purpose a call flagged as
+  // missing; its claim stops two ticks checking the same provider. Last, and
+  // bounded so it ends well inside the function's 300 s whatever the steps
+  // above used: whatever it cannot reach carries to the next tick. It never
+  // touches a run, so a failure here cannot fail one.
+  let modelCheck: Awaited<ReturnType<typeof runModelCheck>> | null = null;
+  const modelBudget = Math.min(CHECK_BUDGET_MS, MODEL_CHECK_DEADLINE_MS - (Date.now() - tickStarted));
+  if (modelBudget > 0) {
+    try {
+      modelCheck = await runModelCheck(undefined, modelBudget);
+      if (modelCheck.checked.length > 0) logger.info({ ...modelCheck }, "model check tick");
+    } catch (err) {
+      logger.warn({ err }, "Model check tick failed");
+    }
+  }
+
   res.json({
     swept: sweptCount,
     dispatched: ids.length - held,
@@ -309,6 +337,7 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     jiraLinksRevoked: jiraRetention.links,
     indexesStarted: indexesStarted.length,
     setupsActed: setupsActed.length,
+    modelsChanged: modelCheck?.changes ?? 0,
   });
 }
 
@@ -343,6 +372,20 @@ async function auditCleanupHandler(req: Request, res: Response): Promise<void> {
 }
 
 router.get("/internal/audit-cleanup", auditCleanupHandler);
+
+/**
+ * The model settings and the last 50 changes (0055), for the platform
+ * operator. Guarded by the same CRON_SECRET bearer; there is no UI. Model ids
+ * appear here on purpose, as they do in the alert email: neither reaches a
+ * customer.
+ */
+router.get("/internal/model-settings", async (req: Request, res: Response): Promise<void> => {
+  if (!authorized(req.header("authorization"))) {
+    res.sendStatus(401);
+    return;
+  }
+  res.json(await readModelReport());
+});
 router.post("/internal/audit-cleanup", auditCleanupHandler);
 
 /**

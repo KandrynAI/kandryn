@@ -23,7 +23,8 @@ import {
   type DomainExtraction,
 } from "@workspace/db";
 import { logger } from "../lib/logger.js";
-import { DOMAIN_EXTRACTION_MODEL as MODEL, thinkingOffFor } from "./modelIds.js";
+import { thinkingOffFor } from "./modelIds.js";
+import { getModel, onModelError } from "./modelSettings.js";
 import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
 import { actualCostUsd } from "./baselineScanCore.js";
 import { getProjectRepository } from "./repoResolver.js";
@@ -262,28 +263,31 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
     }
 
     const prompt = extractionPrompt(bundle.text);
+    const model = await getModel("domain_extraction");
     const estimateIn = bundle.approxTokens + 400;
     await db
       .update(domainExtractionsTable)
       .set({
-        model: MODEL,
+        model,
         sourcesCounted: {
           tracker: bundle.counts.tracker,
           document: bundle.counts.document,
           droppedForBudget: bundle.dropped,
           skippedLocalItems,
         },
-        estimatedCostUsd: priceOrNull(estimateIn, MAX_OUTPUT_TOKENS / 4),
+        estimatedCostUsd: priceOrNull(model, estimateIn, MAX_OUTPUT_TOKENS / 4),
       })
       .where(eq(domainExtractionsTable.id, id));
 
     const client = new Anthropic({ apiKey: agentKey.key });
-    const message = await client.messages.create({
-      model: MODEL,
-      ...thinkingOffFor(MODEL),
-      max_tokens: MAX_OUTPUT_TOKENS,
-      messages: [{ role: "user", content: prompt }],
-    });
+    const message = await client.messages
+      .create({
+        model,
+        ...thinkingOffFor(model),
+        max_tokens: MAX_OUTPUT_TOKENS,
+        messages: [{ role: "user", content: prompt }],
+      })
+      .catch(onModelError(model));
 
     // A reply cut off at the ceiling is unparseable JSON, and "could not be
     // parsed" would blame the model's formatting for a budget problem. The
@@ -315,7 +319,7 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
         rulesProposed: written,
         inputTokens: usage?.input_tokens ?? null,
         outputTokens: usage?.output_tokens ?? null,
-        actualCostUsd: priceOrNull(usage?.input_tokens ?? 0, usage?.output_tokens ?? 0),
+        actualCostUsd: priceOrNull(model, usage?.input_tokens ?? 0, usage?.output_tokens ?? 0),
         finishedAt: new Date(),
       })
       .where(eq(domainExtractionsTable.id, id));
@@ -325,7 +329,7 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
         extractionId: id,
         projectId,
         agent: "domain",
-        model: MODEL,
+        model,
         sources: bundle.entries.length,
         returned: parsed.rules.length,
         written,
@@ -341,8 +345,8 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
 }
 
 /** An unpriced model records null, not zero. The rule 0050 set. */
-function priceOrNull(input: number, output: number): string | null {
-  const usd = actualCostUsd(MODEL, input, output);
+function priceOrNull(model: string, input: number, output: number): string | null {
+  const usd = actualCostUsd(model, input, output);
   return usd == null ? null : usd.toFixed(4);
 }
 

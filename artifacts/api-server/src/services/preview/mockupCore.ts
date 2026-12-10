@@ -400,7 +400,7 @@ export function buildMockupPrompt(input: {
   return parts.join("\n\n");
 }
 
-const ReplySchema = z.object({
+export const ReplySchema = z.object({
   screens: z
     .array(
       z.object({

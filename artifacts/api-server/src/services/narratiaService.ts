@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { RUNBOOK_MODEL, thinkingOffFor } from "./modelIds.js";
+import { thinkingOffFor } from "./modelIds.js";
+import { getModel, onModelError } from "./modelSettings.js";
 import type {
   NarratiaResult,
   RunbookTarget,
@@ -151,13 +152,16 @@ export async function runNarratia(
   creds: { anthropicApiKey?: string },
 ): Promise<NarratiaResult> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
+  const model = await getModel("runbook");
 
-  const response = await client.messages.create({
-    model: RUNBOOK_MODEL,
-    ...thinkingOffFor(RUNBOOK_MODEL),
-    max_tokens: 3000,
-    messages: [{ role: "user", content: NARRATIA_PROMPT(input) }],
-  });
+  const response = await client.messages
+    .create({
+      model,
+      ...thinkingOffFor(model),
+      max_tokens: 3000,
+      messages: [{ role: "user", content: NARRATIA_PROMPT(input) }],
+    })
+    .catch(onModelError(model));
 
   const markdown = response.content
     .filter((b) => b.type === "text")

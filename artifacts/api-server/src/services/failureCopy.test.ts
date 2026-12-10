@@ -183,3 +183,23 @@ test("a model the provider does not know reads as model_unavailable, never a tra
   assert.equal(classifyAgentFailure(sdkError(500, "500 Internal server error")), "provider_error");
   assert.equal(classifyAgentFailure(sdkError(400, "400 invalid_request_error")), "provider_error");
 });
+
+test("a model the provider would not serve: support for Kandryn's key, the admin for the customer's own", async () => {
+  const { forKeySource, publicRun, publicAgentFailures, describeFailure } = await import("./failureCopy.js");
+  assert.equal(forKeySource("model_unavailable", "kandryn"), "model_unavailable");
+  assert.equal(forKeySource("model_unavailable", "personal"), "model_no_access");
+  assert.equal(forKeySource("model_unavailable", "workspace"), "model_no_access");
+  // A run from before the source was recorded keeps the general sentence.
+  assert.equal(forKeySource("model_unavailable", null), "model_unavailable");
+  // Every other code is untouched.
+  assert.equal(forKeySource("rate_limited", "personal"), "rate_limited");
+
+  const copy = describeFailure("model_no_access");
+  assert.match(copy.action, /workspace admin/);
+  assert.doesNotMatch(`${copy.sentence} ${copy.action}`, /support|anthropic|openai|claude|gpt/i);
+
+  const agents = publicAgentFailures([{ agent: "claude", code: "model_unavailable" }], "workspace");
+  assert.equal(agents?.[0].code, "model_no_access");
+  const run = publicRun({ error: null, agentFailures: [{ agent: "claude", code: "model_unavailable" }], agentKeySource: "kandryn" });
+  assert.equal(run.agentFailures?.[0].code, "model_unavailable");
+});

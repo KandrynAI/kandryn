@@ -33,7 +33,7 @@ import { sequenceOverridesTable } from "@workspace/db";
 import { OVERRIDE_REASON_CATEGORIES } from "../../../../shared/types/sequence.js";
 import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
-import { classifyAgentFailure, describeFailure, publicRun } from "../services/failureCopy.js";
+import { classifyAgentFailure, describeFailure, forKeySource, publicRun } from "../services/failureCopy.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 
 const router: IRouter = Router();
@@ -1131,7 +1131,7 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
       res.status(err.status).json({ error: err.message });
       return;
     }
-    const failure = describeFailure(classifyAgentFailure(err));
+    const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
     res.status(502).json({ error: failure.sentence, failure });
   }
 });
@@ -1185,7 +1185,7 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
       res.status(err.status).json({ error: err.message });
       return;
     }
-    const failure = describeFailure(classifyAgentFailure(err));
+    const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
     res.status(502).json({ error: failure.sentence, failure });
   }
 });
@@ -1642,7 +1642,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
       durationMs: Date.now() - narratiaStart,
     });
     await narratiaEmitter.close();
-    const failure = describeFailure(classifyAgentFailure(err));
+    const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
     res.status(502).json({ error: failure.sentence, failure });
   }
 });
