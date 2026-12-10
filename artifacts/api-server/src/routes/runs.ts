@@ -34,6 +34,7 @@ import { OVERRIDE_REASON_CATEGORIES } from "../../../../shared/types/sequence.js
 import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
 import { describeFailure, publicRun } from "../services/failureCopy.js";
+import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 
 const router: IRouter = Router();
 
@@ -411,7 +412,9 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       // The change preview (PV-1) is stored jsonb, so it is validated on the
       // way out as well as on the way in: a row written by another version, or
       // edited by hand, must not be able to break the run page.
-      preview: safePreview(s.preview),
+      // A screen mockup's failure is served as the fixed sentence and action,
+      // and a drawing claim that went stale reads as timed out.
+      preview: publicPreviewDetail(safePreview(s.preview)),
       previewStatus: safePreviewStatus(s.previewStatus),
     })),
     workItem: workItem ?? null,
@@ -972,6 +975,39 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
 // A committed run is signalled by committedSuggestionId (there is no dedicated
 // "committed" status; the run stays "succeeded").
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// POST /runs/:runId/suggestions/:suggestionId/screen-mockup
+//
+// One agent call, on request, drawing an ILLUSTRATION of the screens a
+// suggestion changes. Never inside a run, never a commit gate, no effect on
+// ranking. Owner-only to generate, as Veria is; the result is read back
+// through GET /runs/:id under that route's rule. 200 with a stored drawing
+// (or the one this request just drew), 202 while another request is drawing.
+// `{ redraw: true }` replaces a stored drawing.
+// ---------------------------------------------------------------------------
+const MockupParams = z.object({
+  runId: z.coerce.number().int().positive(),
+  suggestionId: z.coerce.number().int().positive(),
+});
+const MockupBody = z.object({ redraw: z.boolean().optional() });
+
+router.post("/runs/:runId/suggestions/:suggestionId/screen-mockup", async (req, res): Promise<void> => {
+  const params = MockupParams.safeParse(req.params);
+  const body = MockupBody.safeParse(req.body ?? {});
+  if (!params.success || !body.success) {
+    res.status(400).json({ error: "Invalid request." });
+    return;
+  }
+  const result = await requestScreenMockup({
+    runId: params.data.runId,
+    suggestionId: params.data.suggestionId,
+    userId: req.userId,
+    isAdmin: req.teamRole === "admin",
+    redraw: body.data.redraw === true,
+  });
+  res.status(result.status).json(result.body);
+});
+
 router.post("/runs/:id/review", async (req, res): Promise<void> => {
   const params = IdParam.safeParse(req.params);
   if (!params.success) {

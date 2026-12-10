@@ -9,6 +9,15 @@ import {
   PREPARING_NOTE,
   previewCardState,
 } from "@/lib/changePreview";
+import { ScreensDetail, type ScreensProfile } from "./ScreensDetail";
+
+/** What the Screens area needs beyond the suggestion: whose run it is, and the style profile. */
+export interface ScreensContext {
+  runId: number;
+  isOwner: boolean;
+  profile: ScreensProfile | null;
+  onChanged: () => void;
+}
 
 /**
  * The Change preview card (PV-1).
@@ -25,7 +34,14 @@ import {
  * there is no red here, and status always carries its own word so it does not
  * depend on colour.
  */
-export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | null }) {
+export function ChangePreviewCard({
+  suggestion,
+  screens,
+}: {
+  suggestion: RunSuggestion | null;
+  /** When given, the Screens row also shows style changes and the screen mockup. */
+  screens?: ScreensContext;
+}) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const state = previewCardState(suggestion);
 
@@ -140,6 +156,18 @@ export function ChangePreviewCard({ suggestion }: { suggestion: RunSuggestion | 
                         </li>
                       ))}
                     </ul>
+                  )}
+
+                  {isOpen && row.kind === "ui" && screens && suggestion && (
+                    <ScreensDetail
+                      runId={screens.runId}
+                      suggestionId={suggestion.id}
+                      uiFiles={row.files.map((f) => ({ path: f.path, op: f.op, rule: f.rule }))}
+                      detail={row.detail}
+                      isOwner={screens.isOwner}
+                      profile={screens.profile}
+                      onChanged={screens.onChanged}
+                    />
                   )}
                 </div>
               );

@@ -8,3 +8,11 @@
 export async function canUsePreview(_userId: string): Promise<boolean> {
   return true;
 }
+
+/**
+ * Whether this user may ask for a screen mockup (one agent call per request).
+ * True for everyone today; the plan check lands here and nowhere else.
+ */
+export async function canDrawScreenMockup(_userId: string): Promise<boolean> {
+  return true;
+}

@@ -17,6 +17,9 @@ import { agentDisplay } from "@/lib/agents";
 import { failureSummaryLine, scoreReasonsOpenByDefault, splitFailures } from "@/lib/runFailures";
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
+import { anyMockupDrawing, hasUiKind } from "@/lib/screenMockup";
+import type { ScreensProfile } from "@/components/runs/ScreensDetail";
+import { useAuth } from "@clerk/react";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
 
@@ -43,6 +46,7 @@ import {
   fetchRemediationDraft,
   pushWorkItemToPlm,
   fetchTeamIntegrations,
+  fetchUiStyle,
   ApiError,
   type RunDetail,
   type RunStatus,
@@ -153,6 +157,29 @@ export default function RunDetailPage() {
   // The suggestion the diff viewer is showing, so the change-preview card
   // follows the same selection (PV-1). The viewer owns the selection.
   const [previewSug, setPreviewSug] = useState<RunSuggestion | null>(null);
+  // Who is looking, so the Screens area can say a draw is the owner's to make
+  // (the server enforces it; this only chooses the wording).
+  const { userId } = useAuth();
+  // The project's UI style profile, read only once a suggestion with a ui kind
+  // is shown: the mockup frame takes its tokens from it.
+  const [screensProfile, setScreensProfile] = useState<ScreensProfile | null>(null);
+  const needsProfile = hasUiKind(previewSug);
+  const profileProjectId = data?.run.projectId ?? null;
+  useEffect(() => {
+    if (!needsProfile || profileProjectId == null) return;
+    let live = true;
+    fetchUiStyle(profileProjectId)
+      .then((p) => {
+        if (live) setScreensProfile({ status: p.status, stale: p.stale === true, tokens: p.tokens ?? null });
+      })
+      .catch(() => {
+        // No profile is a normal state: the frame falls back to system colours.
+        if (live) setScreensProfile(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [needsProfile, profileProjectId]);
   // The page's own width, which decides whether the card gets a right-hand
   // column. Measured rather than read from the window, because the rail and
   // the project panel take a share of it.
@@ -205,7 +232,8 @@ export default function RunDetailPage() {
       data.run.status === "awaiting_review" ||
       data.run.reviewStatus === "running" ||
       data.run.securityScanStatus === "running" ||
-      data.run.runbookStatus === "running";
+      data.run.runbookStatus === "running" ||
+      anyMockupDrawing(data.suggestions);
     if (!active) return;
     // Interval, not a one-shot timeout: a single failed poll leaves `data`
     // unchanged, so this effect does not re-run — a timeout would never be
@@ -809,7 +837,15 @@ export default function RunDetailPage() {
 
       {hasCard && (
         <div style={slotGridStyle("changePreview", layout) ?? { padding: "0 20px 8px", maxWidth: 760 }}>
-          <ChangePreviewCard suggestion={previewSug} />
+          <ChangePreviewCard
+            suggestion={previewSug}
+            screens={{
+              runId: run.id,
+              isOwner: userId != null && run.userId === userId,
+              profile: screensProfile,
+              onChanged: () => load(true),
+            }}
+          />
         </div>
       )}
 

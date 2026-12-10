@@ -38,6 +38,12 @@ export type FailureCode =
   | "run_timed_out"
   | "never_started"
   | "item_closed"
+  // Screen mockup (a drawing a reviewer asked for, never part of a run).
+  | "mockup_rejected"
+  | "mockup_unreadable"
+  | "mockup_too_large"
+  | "mockup_timed_out"
+  | "mockup_failed"
   | "unknown";
 
 export interface FailureCopy {
@@ -136,6 +142,26 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   item_closed: {
     sentence: "The work item was closed in the tracker, so this run was canceled.",
     action: "No action is needed.",
+  },
+  mockup_rejected: {
+    sentence: "The drawing did not pass Kandryn's safety checks.",
+    action: "Draw again.",
+  },
+  mockup_unreadable: {
+    sentence: "The drawing came back in a form Kandryn could not read.",
+    action: "Draw again.",
+  },
+  mockup_too_large: {
+    sentence: "The drawing for these screens was larger than Kandryn keeps, so none of it was stored.",
+    action: "Review these screens in the code changes instead.",
+  },
+  mockup_timed_out: {
+    sentence: "Drawing the screens took too long and was stopped.",
+    action: "Draw again.",
+  },
+  mockup_failed: {
+    sentence: "The screen mockup could not be drawn.",
+    action: "Draw again.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

@@ -17,9 +17,13 @@ import { fileURLToPath } from "node:url";
  *     and you get the real values — and running it would execute the
  *     customer's code inside our serverless function. The UI style extractor
  *     (0042) made the same call and parses statically instead.
- *  2. Nothing here may call a model. A classification that asks a model is a
- *     different feature with a different cost and a different failure mode, and
- *     PV-1 is specified as rules only.
+ *  2. Nothing here may call a model, with ONE exception: `mockupService.ts`,
+ *     the screen mockup, which makes one agent call when a reviewer asks for
+ *     a drawing. A classification that asks a model is a different feature
+ *     with a different cost and a different failure mode, and PV-1 is
+ *     specified as rules only. The exception is named here so a second file
+ *     cannot join it unnoticed, and the mockup's pure half (`mockupCore.ts`)
+ *     is held to the rule like everything else.
  *  3. Nothing here may use `EXCLUDED_PATH` from `baselineScanCore.ts`. It is
  *     the right exclusion list for a SECURITY scan and the wrong one here: it
  *     excludes `migrations/`, and a migration is the single most important
@@ -93,7 +97,10 @@ test("nothing under services/preview/ can reach a process or an evaluator", () =
   );
 });
 
-test("nothing under services/preview/ calls a model", () => {
+/** The one file allowed a model client and the network it needs (the screen mockup's single call). */
+const MODEL_ALLOWED = new Set(["mockupService.ts"]);
+
+test("nothing under services/preview/ calls a model, except the screen mockup service", () => {
   const banned = [
     "@anthropic-ai/sdk",
     "Anthropic(",
@@ -108,7 +115,7 @@ test("nothing under services/preview/ calls a model", () => {
     "aiService",
   ];
   const offenders: string[] = [];
-  for (const { rel, code } of files) {
+  for (const { rel, code } of files.filter((f) => !MODEL_ALLOWED.has(f.rel))) {
     code.split("\n").forEach((line, i) => {
       for (const token of banned) {
         if (line.includes(token)) offenders.push(`${rel}:${i + 1}  ${token}`);
@@ -127,7 +134,7 @@ test("nothing under services/preview/ calls a model", () => {
 test("nothing under services/preview/ makes a network call", () => {
   const banned = ["fetch(", "axios", "undici", "http.request", "https.request", "node:http", "node:https"];
   const offenders: string[] = [];
-  for (const { rel, code } of files) {
+  for (const { rel, code } of files.filter((f) => !MODEL_ALLOWED.has(f.rel))) {
     code.split("\n").forEach((line, i) => {
       for (const token of banned) {
         if (line.includes(token)) offenders.push(`${rel}:${i + 1}  ${token}`);
@@ -135,6 +142,19 @@ test("nothing under services/preview/ makes a network call", () => {
     });
   }
   assert.deepEqual(offenders, [], `The preview step is pure classification over rows already stored.\n${offenders.join("\n")}`);
+});
+
+test("the screen mockup service is the one file with a model client, and it exists", () => {
+  const svc = files.find((f) => f.rel === "mockupService.ts");
+  assert.ok(svc, "mockupService.ts was not scanned");
+  assert.match(svc.code, /new Anthropic\(\{ apiKey \}\)/, "the client is built from the resolved key, never the environment");
+  assert.match(svc.code, /resolveModelKey\(/);
+  // The pure half stays pure: no model, no key, no network.
+  const core = files.find((f) => f.rel === "mockupCore.ts");
+  assert.ok(core, "mockupCore.ts was not scanned");
+  for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "messages.create", "fetch(", "@workspace/db"]) {
+    assert.ok(!core.code.includes(token), `mockupCore.ts must stay pure (found ${token})`);
+  }
 });
 
 test("the security scan's exclusion list is not reused here", () => {

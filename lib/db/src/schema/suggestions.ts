@@ -70,7 +70,9 @@ export interface PersistedScoreBreakdown {
  * defined locally because lib/db is a composite project rooted at src/ and
  * cannot import from ../../../../shared.
  *
- * Paths, operations and rule ids only — no file CONTENT is ever stored here.
+ * Paths, operations and rule ids only, with one exception: the `ui` kind's
+ * `detail` holds the changed stylesheet declarations and, on request, a
+ * model-drawn screen illustration (see `UiPreviewDetail` in the shared type).
  */
 export type PersistedPreviewKindName =
   | "behavior"
@@ -93,8 +95,8 @@ export interface PersistedPreviewFile {
 export interface PersistedPreviewKind {
   kind: PersistedPreviewKindName;
   files: PersistedPreviewFile[];
-  /** Filled by PV-2 to PV-6. Always null in PV-1. */
-  detail: null;
+  /** Null except for `ui`, which carries `UiPreviewDetail` (shared/types/changePreview.ts). */
+  detail: object | null;
 }
 
 export interface PersistedChangePreview {

@@ -952,6 +952,19 @@ export function rejectRunPlan(runId: number): Promise<{ status: string }> {
   return request<{ status: string }>(`/api/runs/${runId}/plan/reject`, { method: 'POST' });
 }
 
+/**
+ * Draw (or redraw) the screen mockup for one suggestion: one agent call on the
+ * run owner's key. Answers 200 with the stored drawing, 202 while another
+ * request is drawing; a 424 carries the no-key message.
+ */
+export function drawScreenMockup(runId: number, suggestionId: number, redraw: boolean): Promise<{ mockup: unknown }> {
+  return request<{ mockup: unknown }>(`/api/runs/${runId}/suggestions/${suggestionId}/screen-mockup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redraw }),
+  });
+}
+
 /** Trigger the Veria review agent for a committed run. */
 export function runReview(runId: number): Promise<{ review: ReviewResult }> {
   return request<{ review: ReviewResult }>(`/api/runs/${runId}/review`, { method: 'POST' });

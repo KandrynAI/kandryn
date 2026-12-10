@@ -7,8 +7,14 @@
  * fill the `detail` slot that is null here.
  *
  * Two rules the shape exists to enforce:
- *  - No file CONTENT is ever stored. Paths, operations and rule ids only, the
- *    same discipline `runs.context_manifest` and `run_events.data` follow.
+ *  - No file is ever stored whole. The classification is paths, operations
+ *    and rule ids only, the same discipline `runs.context_manifest` and
+ *    `run_events.data` follow. The ONE exception is the Screens area's
+ *    `detail` (`UiPreviewDetail`, the screen mockup step): it stores the
+ *    stylesheet declarations that changed (selector, property, value) and,
+ *    only when a reviewer asks for one, a model-drawn illustration of the
+ *    screen. That illustration is untrusted model output and is rendered only
+ *    inside the sandboxed frame, never in our own page.
  *  - `failure.message` is a fixed sentence chosen by code. Never a raw error,
  *    never anything a customer or a model wrote.
  */
@@ -53,8 +59,85 @@ export interface ChangePreviewFile {
 export interface ChangePreviewKind {
   kind: ChangePreviewKindName;
   files: ChangePreviewFile[];
-  /** Filled by PV-2 to PV-6. Always null in PV-1. */
-  detail: null;
+  /**
+   * Filled by later steps. Null for every kind except `ui`, which carries the
+   * style changes (always, once computed) and the screen mockup (on request).
+   */
+  detail: UiPreviewDetail | null;
+}
+
+/** One stylesheet declaration that was added, removed or changed. */
+export interface StyleChange {
+  /** The rule's selector, prefixed by any enclosing at-rule, e.g. "@media (max-width: 600px) .card". */
+  selector: string;
+  property: string;
+  /** Null when the declaration was added. */
+  before: string | null;
+  /** Null when the declaration was removed. */
+  after: string | null;
+  /** `before` with every var(--name) replaced from the UI style profile. Absent when any token was not found. */
+  beforeResolved?: string;
+  afterResolved?: string;
+  /**
+   * WCAG ratio between this rule's `color` and its background colour, before
+   * and after. Present only when ONE rule sets both and both are plain,
+   * opaque colours. Never paired across rules.
+   */
+  contrast?: { before: number | null; after: number | null };
+}
+
+export interface StyleChangeFile {
+  path: string;
+  changes: StyleChange[];
+  /** The 40-changes-per-file cap cut this list. */
+  truncated?: boolean;
+  /** The file could not be read as plain CSS (an .scss or .less feature, or a syntax error). */
+  failed?: boolean;
+}
+
+export interface StyleChanges {
+  /** `none`: no stylesheet in the change, or nothing declared changed. `failed`: no stylesheet could be read. */
+  status: "ready" | "none" | "failed";
+  files: StyleChangeFile[];
+  /** The five-file cap left stylesheets out. */
+  truncated?: boolean;
+}
+
+/** Why a screen file in the change was not drawn. */
+export type MockupNotDrawnReason = "limit" | "deleted" | "razor_page" | "too_large" | "unreadable";
+
+export interface MockupScreen {
+  /** The file the screen is labelled by. For an Angular component, its `.component.ts`. */
+  path: string;
+  /** Read from the source when an exported name is there. Never guessed. */
+  componentName?: string;
+  /** Null when the screen is new in this change. */
+  before: { bodyHtml: string } | null;
+  after: { bodyHtml: string };
+  /** What the drawing had to choose: a conditional branch, a data shape. */
+  assumptions: string[];
+  /** What could not be read. */
+  unreadable: string[];
+}
+
+export type MockupStatus = "none" | "drawing" | "ready" | "failed" | "too_large";
+
+export interface ScreenMockup {
+  status: MockupStatus;
+  /** ISO 8601. When the current drawing was claimed. */
+  requestedAt?: string;
+  completedAt?: string;
+  screens: MockupScreen[];
+  notDrawn: Array<{ path: string; reason: MockupNotDrawnReason }>;
+  /** Repository files read for context. Paths only. */
+  contextFiles: string[];
+  /** A `services/failureCopy.ts` code. Never a raw error. */
+  failure?: { code: string };
+}
+
+export interface UiPreviewDetail {
+  styleChanges?: StyleChanges;
+  mockup?: ScreenMockup;
 }
 
 /** A file deliberately left out, with why. */

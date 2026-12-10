@@ -40,6 +40,8 @@ export interface PreviewRow {
   files: Array<{ path: string; op: ChangePreviewOp; opLabel: string; rule: string; weak: boolean }>;
   /** "3 files" / "1 file". */
   countLabel: string;
+  /** The kind's detail as served, untouched. Only the Screens area reads it today. */
+  detail: unknown;
 }
 
 export type PreviewCardState =
@@ -76,7 +78,13 @@ function toRow(k: ChangePreviewKind): PreviewRow {
     rule: f.rule,
     weak: f.weak === true,
   }));
-  return { kind: k.kind, label: KIND_LABELS[k.kind] ?? k.kind, files, countLabel: fileCountLabel(files.length) };
+  return {
+    kind: k.kind,
+    label: KIND_LABELS[k.kind] ?? k.kind,
+    files,
+    countLabel: fileCountLabel(files.length),
+    detail: k.detail ?? null,
+  };
 }
 
 /**

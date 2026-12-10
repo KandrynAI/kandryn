@@ -1,0 +1,278 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { ChangePreview, ScreenMockup } from "../../../../../shared/types/changePreview.js";
+
+// mockupService imports @workspace/db, which throws at load without a
+// DATABASE_URL. Every test injects its own store, so the pool never connects.
+process.env.DATABASE_URL ??= "postgres://test:test@localhost:5432/test";
+
+const { requestScreenMockup, publicMockup, publicPreviewDetail } = await import("./mockupService.js");
+type Deps = import("./mockupService.js").MockupDeps;
+const { computeFileDiff } = await import("../diffService.js");
+
+/**
+ * The screen mockup route's behaviour, with the database, the repository and
+ * the model injected out. The claim's SQL is exercised against a real
+ * Postgres in scripts/preview-verify/mockupClaim.ts; here the in-memory store
+ * applies the same rule so the request logic around it can be pinned.
+ */
+
+const OWNER = "owner_1";
+const T0 = new Date("2026-12-10T10:00:00.000Z");
+
+function preview(mockup?: ScreenMockup): ChangePreview {
+  return {
+    version: 1,
+    generatedAt: T0.toISOString(),
+    kinds: [
+      { kind: "behavior", files: [{ path: "src/Card.tsx", op: "edit", rule: "behavior.code" }], detail: null },
+      {
+        kind: "ui",
+        files: [{ path: "src/Card.tsx", op: "edit", rule: "ui.component_file" }],
+        detail: mockup ? { mockup } : null,
+      },
+    ],
+    ignored: [],
+    unclassified: [],
+  };
+}
+
+const GOOD_REPLY = JSON.stringify({
+  screens: [
+    {
+      path: "src/Card.tsx",
+      before: { bodyHtml: '<div style="background: var(--card)">Alex Sample</div>' },
+      after: { bodyHtml: '<div style="background: var(--card)"><b>Alex Sample</b></div>' },
+      assumptions: ["The card is shown with one order."],
+      unreadable: [],
+    },
+  ],
+});
+
+function world(over: Partial<Deps> & { stored?: ScreenMockup; replies?: Array<{ text: string; stopReason?: string | null }> } = {}) {
+  let current = preview(over.stored);
+  let now = T0;
+  const calls: string[] = [];
+  const claims: string[] = [];
+  const replies = over.replies ?? [{ text: GOOD_REPLY }];
+  const mockupOf = () => (current.kinds[1].detail?.mockup ?? null) as ScreenMockup | null;
+  const setMockup = (m: ScreenMockup) => {
+    current = { ...current, kinds: [current.kinds[0], { ...current.kinds[1], detail: { ...(current.kinds[1].detail ?? {}), mockup: m } }] };
+  };
+  const deps: Deps = {
+    now: () => now,
+    loadRun: async (id) => (id === 1 ? ({ id: 1, userId: OWNER, projectId: 9, repositoryId: 3 } as never) : null),
+    loadSuggestion: async (runId, sid) => (runId === 1 && sid === 5 ? { id: 5, preview: current } : null),
+    loadFiles: async () => [
+      { path: "src/Card.tsx", op: "edit", content: "export function Card() { return <b>x</b>; }", diff: computeFileDiff("export function Card() { return <i>x</i>; }", "export function Card() { return <b>x</b>; }").hunks },
+    ],
+    // The SQL's rule, in memory: no fresh drawing; without redraw, no ready one.
+    claim: async (_id, requestedAt, redraw, staleBefore) => {
+      const m = mockupOf();
+      if (m?.status === "drawing" && (m.requestedAt ?? "") >= staleBefore) return false;
+      if (!redraw && m?.status === "ready") return false;
+      claims.push(requestedAt);
+      setMockup({ status: "drawing", requestedAt, screens: [], notDrawn: [], contextFiles: [] });
+      return true;
+    },
+    complete: async (_id, requestedAt, record) => {
+      const m = mockupOf();
+      if (m?.status !== "drawing" || m.requestedAt !== requestedAt) return false;
+      setMockup(record);
+      return true;
+    },
+    canDraw: async () => true,
+    resolveKey: async () => "sk-test",
+    loadProfile: async () =>
+      ({
+        tokens: { colors: [{ name: "--card", value: "#fff", scope: ":root", source: { file: "src/index.css", line: 1 } }], typography: [], radius: [], spacing: [], shadows: [], other: [] },
+        components: [],
+        conventions: null,
+        exemplars: [],
+        framework: null,
+      }) as never,
+    openRepo: async () => ({
+      fetchFilePaths: async () => ["src/index.css"],
+      fetchFileWithSha: async (p: string) => (p === "src/index.css" ? { content: ":root { --card: #fff; }", sha: "s" } : null),
+    }),
+    callModel: async (_key, prompt) => {
+      calls.push(prompt);
+      const r = replies[Math.min(calls.length - 1, replies.length - 1)];
+      return { text: r.text, stopReason: r.stopReason ?? "end_turn" };
+    },
+    ...over,
+  };
+  return {
+    deps,
+    calls,
+    claims,
+    mockup: mockupOf,
+    advance: (ms: number) => {
+      now = new Date(now.getTime() + ms);
+    },
+  };
+}
+
+const req = (over: Partial<Parameters<typeof requestScreenMockup>[0]> = {}) => ({
+  runId: 1,
+  suggestionId: 5,
+  userId: OWNER,
+  isAdmin: false,
+  redraw: false,
+  ...over,
+});
+
+test("the owner draws: 200 with a ready drawing, stored, context recorded by path", async () => {
+  const w = world();
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(r.status, 200);
+  assert.equal(w.calls.length, 1);
+  const m = w.mockup();
+  assert.equal(m?.status, "ready");
+  assert.equal(m?.screens[0].componentName, "Card");
+  assert.deepEqual(m?.contextFiles, ["src/index.css"]);
+  assert.equal(m?.screens[0].before?.bodyHtml, '<div style="background: var(--card)">Alex Sample</div>');
+});
+
+test("generate is owner-only: a team member gets 403 and nothing is claimed or called", async () => {
+  const w = world();
+  const r = await requestScreenMockup(req({ userId: "teammate" }), w.deps);
+  assert.equal(r.status, 403);
+  assert.equal(w.claims.length, 0);
+  assert.equal(w.calls.length, 0);
+});
+
+test("a stored drawing is returned with 200 and no call; redraw replaces it", async () => {
+  const stored: ScreenMockup = {
+    status: "ready", requestedAt: "2026-12-09T00:00:00.000Z", completedAt: "2026-12-09T00:01:00.000Z",
+    screens: [], notDrawn: [], contextFiles: [],
+  };
+  const w = world({ stored });
+  const again = await requestScreenMockup(req(), w.deps);
+  assert.equal(again.status, 200);
+  assert.equal(w.calls.length, 0);
+
+  const redraw = await requestScreenMockup(req({ redraw: true }), w.deps);
+  assert.equal(redraw.status, 200);
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.mockup()?.requestedAt, T0.toISOString());
+});
+
+test("a fresh drawing answers 202; one older than three minutes is reclaimed", async () => {
+  const drawing: ScreenMockup = { status: "drawing", requestedAt: T0.toISOString(), screens: [], notDrawn: [], contextFiles: [] };
+  const w = world({ stored: drawing });
+  w.advance(60_000);
+  const busy = await requestScreenMockup(req(), w.deps);
+  assert.equal(busy.status, 202);
+  assert.equal(w.calls.length, 0);
+
+  w.advance(3 * 60_000);
+  const reclaimed = await requestScreenMockup(req(), w.deps);
+  assert.equal(reclaimed.status, 200);
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.mockup()?.status, "ready");
+});
+
+test("no agent key: 424 with the existing message, and no claim and no call", async () => {
+  const w = world({ resolveKey: async () => undefined });
+  const r = await requestScreenMockup(req({ isAdmin: true }), w.deps);
+  assert.equal(r.status, 424);
+  assert.match((r.body as { error: string }).error, /Settings/);
+  assert.equal(w.claims.length, 0);
+  assert.equal(w.calls.length, 0);
+});
+
+test("two requests at once draw once: the second sees the claim and answers 202", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const w = world();
+  const call = w.deps.callModel;
+  w.deps.callModel = async (k, p) => {
+    await gate;
+    return call(k, p);
+  };
+  const first = requestScreenMockup(req(), w.deps);
+  await new Promise((r) => setImmediate(r));
+  const second = await requestScreenMockup(req(), w.deps);
+  assert.equal(second.status, 202);
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.claims.length, 1);
+});
+
+test("a format failure retries once, then stores mockup_unreadable", async () => {
+  const fixed = world({ replies: [{ text: "not json" }, { text: GOOD_REPLY }] });
+  await requestScreenMockup(req(), fixed.deps);
+  assert.equal(fixed.calls.length, 2);
+  assert.match(fixed.calls[1], /previous reply was not valid JSON/);
+  assert.equal(fixed.mockup()?.status, "ready");
+
+  const broken = world({ replies: [{ text: "not json" }, { text: "still not" }] });
+  const r = await requestScreenMockup(req(), broken.deps);
+  assert.equal(broken.calls.length, 2);
+  assert.deepEqual(broken.mockup()?.failure, { code: "mockup_unreadable" });
+  const body = r.body as { mockup: { status: string; failure?: { sentence: string; action: string } } };
+  assert.equal(body.mockup.status, "failed");
+  assert.equal(body.mockup.failure?.action, "Draw again.");
+});
+
+test("a reply cut off at the token ceiling is too large, with no retry", async () => {
+  const w = world({ replies: [{ text: '{"screens":[', stopReason: "max_tokens" }] });
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.mockup()?.status, "too_large");
+  assert.deepEqual(w.mockup()?.screens, []);
+});
+
+test("a drawing that fails a safety check is rejected whole", async () => {
+  const bad = GOOD_REPLY.replace("<b>Alex Sample</b>", "<img src=x onerror=alert(1)>");
+  const w = world({ replies: [{ text: bad }] });
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.mockup()?.status, "failed");
+  assert.deepEqual(w.mockup()?.failure, { code: "mockup_rejected" });
+  assert.deepEqual(w.mockup()?.screens, [], "nothing from the rejected drawing is kept");
+});
+
+test("a provider error is stored as a failure code, never its text", async () => {
+  const w = world({
+    callModel: async () => {
+      throw Object.assign(new Error("Failed query: select * from secrets where user_id = 'u_1'"), { status: 500 });
+    },
+  });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(w.mockup()?.status, "failed");
+  assert.deepEqual(w.mockup()?.failure, { code: "mockup_failed" });
+  assert.ok(!JSON.stringify(r.body).includes("secrets"));
+});
+
+test("a suggestion with no screens, or only stylesheets, is refused before any claim", async () => {
+  const w = world({
+    loadFiles: async () => [{ path: "src/a.css", op: "edit", content: ".a{}", diff: null }],
+  });
+  w.deps.loadSuggestion = async () => ({
+    id: 5,
+    preview: { ...preview(), kinds: [{ kind: "ui", files: [{ path: "src/a.css", op: "edit", rule: "ui.styles" }], detail: null }] },
+  });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(r.status, 409);
+  assert.equal(w.claims.length, 0);
+});
+
+test("publicMockup: a stale drawing reads as timed out; a stored code becomes the fixed copy", () => {
+  const stale: ScreenMockup = { status: "drawing", requestedAt: T0.toISOString(), screens: [], notDrawn: [], contextFiles: [] };
+  const p = publicMockup(stale, new Date(T0.getTime() + 4 * 60_000));
+  assert.equal(p.status, "failed");
+  assert.equal(p.failure?.code, "mockup_timed_out");
+  assert.equal(publicMockup(stale, new Date(T0.getTime() + 60_000)).status, "drawing");
+
+  const rejected = publicMockup({ ...stale, status: "failed", failure: { code: "mockup_rejected" } });
+  assert.deepEqual(rejected.failure, {
+    code: "mockup_rejected",
+    sentence: "The drawing did not pass Kandryn's safety checks.",
+    action: "Draw again.",
+  });
+  const out = publicPreviewDetail(preview({ ...stale, status: "failed", failure: { code: "nonsense" } }));
+  const ui = out?.kinds.find((k) => k.kind === "ui");
+  assert.equal((ui?.detail as { mockup: { failure: { code: string } } }).mockup.failure.code, "unknown");
+});

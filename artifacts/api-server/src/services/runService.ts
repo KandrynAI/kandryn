@@ -212,6 +212,8 @@ async function generateAndPersistSuggestions(params: {
   runId: number;
   /** The run OWNER, for the preview step's entitlement check — never the actor. */
   ownerUserId: string;
+  /** The run's project, for the preview step's UI style profile. */
+  projectId: number;
   orchestrator: AIOrchestrator;
   synth: SynthesisEngine;
   devTask: DevCopilotTask;
@@ -231,7 +233,7 @@ async function generateAndPersistSuggestions(params: {
   inserted: (typeof suggestionsTable.$inferSelect)[];
   failures: AgentFailure[];
 }> {
-  const { runId, ownerUserId, orchestrator, synth, devTask, codeContext, stack, fileReader, planInput, contextPack, styleGuide, coherenceGit } =
+  const { runId, ownerUserId, projectId, orchestrator, synth, devTask, codeContext, stack, fileReader, planInput, contextPack, styleGuide, coherenceGit } =
     params;
   const emitter = params.emitter ?? NULL_EMITTER;
   const emit = emitter.emit.bind(emitter);
@@ -376,6 +378,7 @@ async function generateAndPersistSuggestions(params: {
       inserted.map((r) => r.id),
       ownerUserId,
       stack,
+      { projectId },
     );
   }
 
@@ -760,6 +763,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     const { raw, ranked, validRaw, inserted, failures } = await generateAndPersistSuggestions({
       runId,
       ownerUserId: run.userId,
+      projectId: run.projectId,
       orchestrator,
       synth,
       devTask,
@@ -1216,6 +1220,7 @@ async function regenerateFromPlan(
     const { raw, validRaw } = await generateAndPersistSuggestions({
       runId,
       ownerUserId: run.userId,
+      projectId: run.projectId,
       orchestrator,
       synth,
       devTask,

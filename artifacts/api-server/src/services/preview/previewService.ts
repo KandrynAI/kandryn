@@ -27,6 +27,8 @@ import type { StackProfile } from "../../stack/detector.js";
 import { loadFilesForSuggestions } from "../suggestionFiles.js";
 import { classifyChange, type ClassifyFileInput, type ClassifyResult } from "./classify.js";
 import { canUsePreview } from "./entitlement.js";
+import { buildStyleChanges, type ProfileToken } from "./styleDiff.js";
+import { loadProfileForRun } from "../uiStyleService.js";
 
 /** What gets written for one suggestion. */
 export interface PreviewRecord {
@@ -93,6 +95,34 @@ export function buildPreviewRecord(
   };
 }
 
+/**
+ * Fill the Screens area's style changes (screen mockup step, part A), straight
+ * after classification. Only the files the `ui.styles` rule claimed are read,
+ * and only as text. Exported for its test.
+ */
+export function attachStyleChanges(
+  record: PreviewRecord,
+  rows: Array<Pick<SuggestionFileRow, "filePath" | "op" | "content" | "diff">>,
+  tokens: ProfileToken[] | null,
+): PreviewRecord {
+  const ui = record.preview.kinds.find((k) => k.kind === "ui");
+  if (!ui) return record;
+  const stylePaths = new Set(ui.files.filter((f) => f.rule === "ui.styles").map((f) => f.path));
+  const styleFiles = rows
+    .filter((r) => stylePaths.has(r.filePath.replace(/\\/g, "/").replace(/^\.?\//, "")))
+    .map((r) => ({ path: r.filePath.replace(/\\/g, "/").replace(/^\.?\//, ""), op: r.op, content: r.content, diff: r.diff }));
+  ui.detail = { ...(ui.detail ?? {}), styleChanges: buildStyleChanges(styleFiles, tokens) };
+  return record;
+}
+
+/** Every token in the project's UI style profile, or null. Never throws. */
+async function loadProfileTokens(projectId: number, userId: string): Promise<ProfileToken[] | null> {
+  const profile = await loadProfileForRun(projectId, userId);
+  const t = profile?.tokens;
+  if (!t) return null;
+  return [...t.colors, ...t.typography, ...t.radius, ...t.spacing, ...t.shadows, ...t.other];
+}
+
 const writeRecord: PreviewWriter = async (suggestionId, record) => {
   await db
     .update(suggestionsTable)
@@ -122,11 +152,15 @@ export async function previewSuggestions(
     write?: PreviewWriter;
     loadFiles?: typeof loadFilesForSuggestions;
     canUse?: typeof canUsePreview;
+    /** The run's project, for the UI style profile the style changes resolve tokens against. */
+    projectId?: number | null;
+    loadTokens?: typeof loadProfileTokens;
   } = {},
 ): Promise<number> {
   const write = deps.write ?? writeRecord;
   const loadFiles = deps.loadFiles ?? loadFilesForSuggestions;
   const canUse = deps.canUse ?? canUsePreview;
+  const loadTokens = deps.loadTokens ?? loadProfileTokens;
 
   try {
     if (suggestionIds.length === 0) return 0;
@@ -142,11 +176,26 @@ export async function previewSuggestions(
       loadFailed = true;
     }
 
+    // The profile is read once, and only when some suggestion has a stylesheet
+    // to compare. A profile that cannot be read leaves every token unresolved.
+    let tokens: ProfileToken[] | null = null;
+    const needsTokens = Object.values(filesBySuggestion).some((rows) =>
+      rows.some((r) => /\.(css|scss|less)$/i.test(r.filePath)),
+    );
+    if (!loadFailed && needsTokens && deps.projectId != null) {
+      try {
+        tokens = await loadTokens(deps.projectId, userId);
+      } catch (err) {
+        logger.warn({ err }, "Change preview could not read the UI style profile");
+      }
+    }
+
     let written = 0;
     for (const id of suggestionIds) {
+      const rows = filesBySuggestion[id] ?? [];
       const record = loadFailed
         ? failed("files_unavailable", now)
-        : buildPreviewRecord(toInputs(filesBySuggestion[id] ?? []), stack, now);
+        : attachStyleChanges(buildPreviewRecord(toInputs(rows), stack, now), rows, tokens);
       try {
         await write(id, record);
         written += 1;

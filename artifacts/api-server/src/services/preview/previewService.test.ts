@@ -261,3 +261,53 @@ test("one timestamp for the whole batch, so a run's suggestions agree", async ()
   const stamps = new Set(sink.written.map((w) => w.record.preview.generatedAt));
   assert.equal(stamps.size, 1);
 });
+
+// ---------------------------------------------------------------------------
+// Style changes (screen mockup step, part A): filled straight after classification
+// ---------------------------------------------------------------------------
+
+test("a stylesheet edit fills the Screens area's style changes, tokens resolved from the profile", async () => {
+  const { computeFileDiff } = await import("../diffService.js");
+  const before = ".panel { background: var(--card); }";
+  const after = ".panel { background: #ffffff; }";
+  const sink = collect();
+  const asked: Array<[number, string]> = [];
+  await previewSuggestions([7], "owner_1", null, {
+    write: sink.write,
+    projectId: 42,
+    loadTokens: async (projectId, userId) => {
+      asked.push([projectId, userId]);
+      return [{ name: "--card", value: "#ffffff", scope: ":root", source: { file: "src/index.css", line: 3 } }];
+    },
+    loadFiles: async () => ({
+      7: [row({ filePath: "src/styles.css", content: after, diff: computeFileDiff(before, after).hunks as never })],
+    }),
+  });
+  assert.deepEqual(asked, [[42, "owner_1"]], "the profile is read once, through the run owner");
+  const ui = sink.written[0].record.preview.kinds.find((k) => k.kind === "ui");
+  assert.deepEqual(ui?.detail?.styleChanges, {
+    status: "ready",
+    files: [
+      {
+        path: "src/styles.css",
+        changes: [{ selector: ".panel", property: "background", before: "var(--card)", after: "#ffffff", beforeResolved: "#ffffff" }],
+      },
+    ],
+  });
+});
+
+test("a change with no Screens area gets no detail, and a profile that throws does not stop the preview", async () => {
+  const sink = collect();
+  const n = await previewSuggestions([7, 8], "owner_1", null, {
+    write: sink.write,
+    projectId: 42,
+    loadTokens: async () => {
+      throw new Error("db down");
+    },
+    loadFiles: async () => ({ 7: [row()], 8: [row({ filePath: "src/a.css", op: "create", content: ".a{top:0}" })] }),
+  });
+  assert.equal(n, 2);
+  assert.equal(sink.written[0].record.preview.kinds[0].detail, null);
+  const ui = sink.written[1].record.preview.kinds.find((k) => k.kind === "ui");
+  assert.equal(ui?.detail?.styleChanges?.status, "ready");
+});
