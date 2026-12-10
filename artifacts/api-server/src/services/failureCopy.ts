@@ -25,6 +25,7 @@ export type FailureCode =
   | "format_error"
   | "did_not_apply"
   | "provider_error"
+  | "model_unavailable"
   | "database_error"
   // Run-level (the whole run stopped).
   | "no_agent_output"
@@ -94,6 +95,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   provider_error: {
     sentence: "The agent service returned an error.",
     action: RERUN,
+  },
+  model_unavailable: {
+    sentence: "The agent model for this step is no longer available.",
+    action: "Contact Kandryn support.",
   },
   database_error: {
     sentence: "Kandryn could not reach its database.",
@@ -238,6 +243,21 @@ export function classifyAgentFailure(err: unknown): FailureCode {
 
   if (name === "ZodError" || name === "SyntaxError" || /non-text block|Unexpected token|not valid JSON|JSON at position|Unexpected end of JSON/i.test(msg)) {
     return "format_error";
+  }
+
+  // The provider does not know the model: retired, mistyped, or not offered to
+  // this account. Both answer 404: Anthropic with a `not_found_error` body that
+  // names the model, OpenAI with `code: "model_not_found"`. Re-running cannot
+  // fix it, so it must not read as a transient provider error. A bare 404 is
+  // NOT enough: a git read, a Confluence or Notion push can 404 inside the same
+  // routes, and naming the model for those would send the reader to support
+  // for a missing page. The text match covers stored messages.
+  if (
+    /not_found_error|model_not_found/i.test(msg) ||
+    field(err, "code") === "model_not_found" ||
+    (status === 404 && /\bmodel\b/i.test(msg))
+  ) {
+    return "model_unavailable";
   }
 
   if (Number.isFinite(status) && status >= 400) return "provider_error";

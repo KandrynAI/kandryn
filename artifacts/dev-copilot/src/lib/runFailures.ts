@@ -104,3 +104,34 @@ export function failureSummaryLine(failedAgents: string[], notAppliedAgents: str
   parts.push(many ? "The reasons are on their tabs." : "The reason is on its tab.");
   return parts.join(" ");
 }
+
+export interface ServerFailure {
+  sentence: string;
+  action: string;
+}
+
+/**
+ * The `{ sentence, action }` a failed agent call answered with (the server's
+ * `failureCopy`, sent as `failure` beside `error`), or null when the body
+ * carries none. Only those two strings are read: nothing else in an error body
+ * is shown.
+ */
+export function failureFromBody(body: unknown): ServerFailure | null {
+  if (body == null || typeof body !== "object") return null;
+  const f = (body as { failure?: unknown }).failure;
+  if (f == null || typeof f !== "object") return null;
+  const { sentence, action } = f as { sentence?: unknown; action?: unknown };
+  if (typeof sentence !== "string" || typeof action !== "string" || !sentence) return null;
+  return { sentence, action };
+}
+
+/** One line: the sentence, then what to do. */
+export function failureLine(f: ServerFailure): string {
+  return f.action ? `${f.sentence} ${f.action}` : f.sentence;
+}
+
+/** For a toast or an inline error: the server's sentence and action when sent, else the message it came with. */
+export function failureOrMessage(body: unknown, message: string): string {
+  const f = failureFromBody(body);
+  return f ? failureLine(f) : message;
+}

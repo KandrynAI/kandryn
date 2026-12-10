@@ -11,8 +11,8 @@ import { queryGraph, isGraphServable } from "./graphifyService.js";
 import { computePlanConfidence, confidenceReason, type ConfidenceSignals } from "./confidence.js";
 import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
+import { PLANNING_MODEL as PLANNER_MODEL, thinkingOffFor } from "./modelIds.js";
 
-const PLANNER_MODEL = "claude-sonnet-4-5";
 const CANDIDATE_CAP = 25;
 const FILE_CAP = 10; // §1.3 — never plan more than 10 files
 const TREE_CAP = 600; // bound the directory listing sent to the planner
@@ -458,13 +458,14 @@ async function callPlanner(
     try {
       const message = await client.messages.create({
         model: PLANNER_MODEL,
+        ...thinkingOffFor(PLANNER_MODEL),
         max_tokens: 2048,
         messages: [{ role: "user", content: buildPlannerPrompt(ctx, feedback) }],
       });
       inputTokens += message.usage?.input_tokens ?? 0;
       outputTokens += message.usage?.output_tokens ?? 0;
-      const block = message.content[0];
-      if (block.type !== "text") throw new Error("non-text block");
+      const block = message.content.find((b) => b.type === "text");
+      if (!block || block.type !== "text") throw new Error("non-text block");
       parsed = ChangePlanSchema.parse(extractJson<unknown>(block.text));
     } catch (err) {
       feedback = "The previous response was not valid JSON matching the schema.";

@@ -33,7 +33,7 @@ import { sequenceOverridesTable } from "@workspace/db";
 import { OVERRIDE_REASON_CATEGORIES } from "../../../../shared/types/sequence.js";
 import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
-import { describeFailure, publicRun } from "../services/failureCopy.js";
+import { classifyAgentFailure, describeFailure, publicRun } from "../services/failureCopy.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 
 const router: IRouter = Router();
@@ -1115,7 +1115,7 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
     req.log.info({ runId }, "Veria review completed");
     res.status(200).json({ review });
   } catch (err) {
-    req.log.error({ err }, "Veria review failed");
+    req.log.error({ err, runId }, "Veria review failed");
     await db.update(runsTable).set({ reviewStatus: "failed" }).where(eq(runsTable.id, runId));
     emitter.emit({
       agent: "veria",
@@ -1124,9 +1124,15 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
       durationMs: Date.now() - reviewStart,
     });
     await emitter.close();
-    const status = err instanceof VeriaError ? err.status : 502;
-    const message = err instanceof VeriaError ? err.message : "Veria could not complete the review. Try again.";
-    res.status(status).json({ error: message });
+    // A VeriaError carries a sentence Kandryn wrote. Anything else is a
+    // provider or runtime error: the fixed sentence and action go to the
+    // browser, the raw text stays in the log line above.
+    if (err instanceof VeriaError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    const failure = describeFailure(classifyAgentFailure(err));
+    res.status(502).json({ error: failure.sentence, failure });
   }
 });
 
@@ -1174,10 +1180,13 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
     );
     res.status(200).json({ draft });
   } catch (err) {
-    req.log.error({ err }, "Remediation draft failed");
-    const status = err instanceof VeriaError ? err.status : 502;
-    const message = err instanceof VeriaError ? err.message : "Could not draft a remediation prompt. Try again.";
-    res.status(status).json({ error: message });
+    req.log.error({ err, runId: run.id }, "Remediation draft failed");
+    if (err instanceof VeriaError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    const failure = describeFailure(classifyAgentFailure(err));
+    res.status(502).json({ error: failure.sentence, failure });
   }
 });
 
@@ -1626,7 +1635,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     });
     res.status(200).json({ runbook: result.markdown, url: pushedUrl, target, sections: result.sections.map((s) => s.title) });
   } catch (err) {
-    req.log.error({ err }, "Narratia generation failed");
+    req.log.error({ err, runId }, "Narratia generation failed");
     await db.update(runsTable).set({ runbookStatus: "failed" }).where(eq(runsTable.id, runId));
     narratiaEmitter.emit({
       agent: "narratia",
@@ -1635,7 +1644,8 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
       durationMs: Date.now() - narratiaStart,
     });
     await narratiaEmitter.close();
-    res.status(502).json({ error: "Narratia could not generate the runbook. Try again." });
+    const failure = describeFailure(classifyAgentFailure(err));
+    res.status(502).json({ error: failure.sentence, failure });
   }
 });
 

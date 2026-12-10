@@ -12,6 +12,7 @@ import {
   PRICED_MODELS,
 } from "./baselineScanCore.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
+import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
 
 const graph = (files: { sourceFile: string; fileType: string }[]): GraphifyGraph => ({
   nodes: files.map((f, i) => ({
@@ -280,12 +281,12 @@ test("with no scope the graph still falls back to the tree when it is empty", ()
 
 test("the actual cost is the reported tokens at the model's batch rate", () => {
   // 1M input at $5/Mtok plus 100k output at $25/Mtok.
-  assert.equal(actualCostUsd("claude-fable-5", 1_000_000, 100_000), 7.5);
+  assert.equal(actualCostUsd(AEGIS_MODEL, 1_000_000, 100_000), 7.5);
 });
 
 test("the fallback model is priced at half, which is what the dialog promises", () => {
-  const full = actualCostUsd("claude-fable-5", 1_000_000, 100_000)!;
-  const half = actualCostUsd("claude-opus-5", 1_000_000, 100_000)!;
+  const full = actualCostUsd(AEGIS_MODEL, 1_000_000, 100_000)!;
+  const half = actualCostUsd(AEGIS_ZDR_MODEL, 1_000_000, 100_000)!;
   assert.equal(half, full / 2);
 });
 
@@ -300,14 +301,14 @@ test("an unpriced model records no cost rather than a free scan", () => {
 test("a cheap scan is not rounded away to zero", () => {
   // A folder scan can genuinely cost a few cents; two decimal places would
   // record that as free.
-  const cost = actualCostUsd("claude-fable-5", 2_000, 300)!;
+  const cost = actualCostUsd(AEGIS_MODEL, 2_000, 300)!;
   assert.ok(cost > 0, `expected a non-zero cost, got ${cost}`);
   assert.equal(cost, Math.round(cost * 10_000) / 10_000);
 });
 
 test("zero tokens is zero cost, not null", () => {
   // Distinguishable from an unpriced model: this scan really did read nothing.
-  assert.equal(actualCostUsd("claude-fable-5", 0, 0), 0);
+  assert.equal(actualCostUsd(AEGIS_MODEL, 0, 0), 0);
 });
 
 test("the estimate and the actual agree on the default model's rate", () => {
@@ -319,10 +320,10 @@ test("the estimate and the actual agree on the default model's rate", () => {
   // actual charge; the two must match to the cent.
   const inputTokens = files * (430 + (8_000 * 0.65) / 3.5);
   const outputTokens = files * 300;
-  const asActual = actualCostUsd("claude-fable-5", inputTokens, outputTokens)!;
+  const asActual = actualCostUsd(AEGIS_MODEL, inputTokens, outputTokens)!;
   assert.equal(Math.round(asActual * 100) / 100, est.estimatedCostUsd);
 });
 
 test("every model the scan can run on has a rate", () => {
-  assert.deepEqual([...PRICED_MODELS].sort(), ["claude-fable-5", "claude-opus-5"]);
+  assert.deepEqual([...PRICED_MODELS].sort(), [AEGIS_MODEL, AEGIS_ZDR_MODEL].sort());
 });

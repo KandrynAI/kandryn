@@ -28,6 +28,7 @@ import {
   type Project,
   type BreakdownChild,
 } from "@/services/api";
+import { failureOrMessage } from "@/lib/runFailures";
 
 type Row = BreakdownChild & { selected: boolean };
 
@@ -63,7 +64,7 @@ export function BreakdownDialog({
     setLoading(true);
     breakdownWorkItem(parent.id)
       .then((res) => setRows(res.children.map((c) => ({ ...c, selected: true }))))
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not generate a breakdown."))
+      .catch((err) => setError(err instanceof ApiError ? failureOrMessage(err.body, err.message) : "Could not generate a breakdown."))
       .finally(() => setLoading(false));
   }, [open, parent]);
 

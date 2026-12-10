@@ -14,6 +14,15 @@ import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
 import { timelineAgent, type EmitInput } from "./runEventCore.js";
 import { classifyAgentFailure, type FailureCode } from "./failureCopy.js";
+import {
+  BREAKDOWN_MODEL,
+  GENERATION_MODEL,
+  OPENAI_GENERATION_MODEL,
+  RANKING_MODEL,
+  TESTS_MODEL,
+  replaceRetiredModel,
+  thinkingOffFor,
+} from "./modelIds.js";
 
 /**
  * Timeline hook (0044). Injected rather than imported so this module keeps
@@ -160,11 +169,9 @@ export interface AICreds {
   openaiModel?: string;
 }
 
-// Default generation models per provider. A project may pin a specific version
-// (projects.pinned_claude_model / pinned_openai_model); when unpinned these
-// apply. Exported so the pinning UI can show the effective default.
-export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-4-5";
-export const DEFAULT_OPENAI_MODEL = "gpt-4o";
+// Default generation models per provider live in modelIds.ts. A project may pin
+// a specific version (projects.pinned_claude_model / pinned_openai_model); when
+// unpinned those defaults apply.
 
 // ---------------------------------------------------------------------------
 // Mock providers
@@ -373,8 +380,16 @@ export class AIOrchestrator {
   constructor(creds?: AICreds) {
     this.anthropicApiKey = creds?.anthropicApiKey;
     this.openaiApiKey = creds?.openaiApiKey;
-    this.claudeModel = creds?.claudeModel || DEFAULT_CLAUDE_MODEL;
-    this.openaiModel = creds?.openaiModel || DEFAULT_OPENAI_MODEL;
+    // A pin saved before a retirement can name a retired id. Map it here, the
+    // one place a pin is read, and say so in the log; the stored row is left
+    // as it is.
+    const pinned = creds?.claudeModel || GENERATION_MODEL;
+    const resolved = replaceRetiredModel(pinned);
+    if (resolved.retired) {
+      logger.warn({ pinned, using: resolved.model }, "Pinned Claude model is retired; using its replacement");
+    }
+    this.claudeModel = resolved.model;
+    this.openaiModel = creds?.openaiModel || OPENAI_GENERATION_MODEL;
   }
 
   /**
@@ -518,6 +533,7 @@ export class AIOrchestrator {
     const client = new Anthropic({ apiKey: this.anthropicApiKey });
     const message = await client.messages.create({
       model: this.claudeModel,
+      ...thinkingOffFor(this.claudeModel),
       max_tokens: 16384,
       system: OUTPUT_CONTRACT,
       messages: [{ role: "user", content: prompt }],
@@ -532,8 +548,8 @@ export class AIOrchestrator {
       );
     }
 
-    const block = message.content[0];
-    if (block.type !== "text") throw new Error("Claude returned non-text block");
+    const block = message.content.find((b) => b.type === "text");
+    if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
     return ModelOutputSchema.parse(extractJson<unknown>(block.text));
   }
 
@@ -567,12 +583,13 @@ export class AIOrchestrator {
       if (agent === "claude") {
         const message = await new Anthropic({ apiKey: this.anthropicApiKey }).messages.create({
           model: this.claudeModel,
+          ...thinkingOffFor(this.claudeModel),
           max_tokens: 4096,
           system: "You correct a failed search/replace edit. Reply with JSON only.",
           messages: [{ role: "user", content: instruction }],
         });
-        const block = message.content[0];
-        if (block.type !== "text") return null;
+        const block = message.content.find((b) => b.type === "text");
+        if (!block || block.type !== "text") return null;
         return RepairSchema.parse(extractJson<unknown>(block.text)).hunks;
       }
       if (agent === "openai") {
@@ -768,12 +785,13 @@ export class SynthesisEngine {
     if (suggestions.length >= 2) {
       try {
         const message = await client.messages.create({
-          model: "claude-sonnet-4-5",
+          model: RANKING_MODEL,
+          ...thinkingOffFor(RANKING_MODEL),
           max_tokens: 8192,
           messages: [{ role: "user", content: buildScoreAnalysisPrompt(suggestions[0], suggestions[1], stack, context) }],
         });
-        const block = message.content[0];
-        if (block.type !== "text") throw new Error("Claude returned non-text block");
+        const block = message.content.find((b) => b.type === "text");
+        if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
         const pair = ScorePairSchema.parse(extractJson(block.text));
 
         const breakdowns = [pair.suggestionA, pair.suggestionB];
@@ -806,12 +824,13 @@ export class SynthesisEngine {
     let scored: ScoredEntry[];
     try {
       const message = await client.messages.create({
-        model: "claude-sonnet-4-5",
+        model: RANKING_MODEL,
+        ...thinkingOffFor(RANKING_MODEL),
         max_tokens: 8192,
         messages: [{ role: "user", content: synthesisPrompt }],
       });
-      const block = message.content[0];
-      if (block.type !== "text") throw new Error("Claude returned non-text block");
+      const block = message.content.find((b) => b.type === "text");
+      if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
       scored = extractJson<ScoredEntry[]>(block.text);
       if (!Array.isArray(scored)) throw new SyntaxError("Ranking reply was not a JSON array");
     } catch (err) {
@@ -1001,12 +1020,13 @@ export async function generateBreakdown(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const message = await client.messages.create({
-      model: "claude-sonnet-4-5",
+      model: BREAKDOWN_MODEL,
+      ...thinkingOffFor(BREAKDOWN_MODEL),
       max_tokens: 4096,
       messages: [{ role: "user", content: buildBreakdownPrompt(item, stack, attempt > 0) }],
     });
-    const block = message.content[0];
-    if (block.type !== "text") throw new AIFormatError("Model returned a non-text block.");
+    const block = message.content.find((b) => b.type === "text");
+    if (!block || block.type !== "text") throw new AIFormatError("Model returned a non-text block.");
 
     try {
       const parsed = BreakdownSchema.parse(extractJson(block.text));
@@ -1151,7 +1171,8 @@ export async function generateTests(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const message = await client.messages.create({
-      model: "claude-sonnet-4-5",
+      model: TESTS_MODEL,
+      ...thinkingOffFor(TESTS_MODEL),
       max_tokens: TEST_GEN_MAX_TOKENS,
       messages: [{ role: "user", content: buildTestPrompt(input, stack, attempt > 0) }],
     });
@@ -1173,8 +1194,8 @@ export async function generateTests(
       );
     }
 
-    const block = message.content[0];
-    if (block.type !== "text") throw new AIFormatError("Model returned a non-text block.");
+    const block = message.content.find((b) => b.type === "text");
+    if (!block || block.type !== "text") throw new AIFormatError("Model returned a non-text block.");
     try {
       const parsed = TestGenSchema.parse(extractJson(block.text));
       // Guarantee stable ids even if the model omitted or duplicated them.

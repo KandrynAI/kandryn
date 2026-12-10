@@ -285,7 +285,7 @@ export default function ProjectSettingsPage() {
             <Input
               value={claudePin}
               onChange={(e) => setClaudePin(e.target.value)}
-              placeholder="claude-sonnet-4-5 (default)"
+              placeholder="Default"
               className="h-9 w-72"
             />
           </div>
@@ -294,7 +294,7 @@ export default function ProjectSettingsPage() {
             <Input
               value={openaiPin}
               onChange={(e) => setOpenaiPin(e.target.value)}
-              placeholder="gpt-4o (default)"
+              placeholder="Default"
               className="h-9 w-72"
             />
           </div>

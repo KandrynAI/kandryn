@@ -14,6 +14,7 @@
 import { db, projectsTable, tasksTable, runsTable, runEventsTable } from "@workspace/db";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { createRunEmitter } from "../../src/services/runEvents.js";
+import { GENERATION_MODEL, OPENAI_GENERATION_MODEL } from "../../src/services/modelIds.js";
 
 const U = "u_pipeline_1";
 let pass = 0, fail = 0;
@@ -72,13 +73,13 @@ async function main() {
   em.emit({ agent: "system", type: "gate.result", data: { gate: "confidence", outcome: "passed" } });
   em.emit({ agent: "system", type: "context.read", data: { kind: "ui_style" } });
   // Both generation agents start before either finishes.
-  em.emit({ agent: "raptia", type: "stage.started", data: { stage: "generate", model: "claude-sonnet-4-5" } });
-  em.emit({ agent: "fovea", type: "stage.started", data: { stage: "generate", model: "gpt-4o" } });
+  em.emit({ agent: "raptia", type: "stage.started", data: { stage: "generate", model: GENERATION_MODEL } });
+  em.emit({ agent: "fovea", type: "stage.started", data: { stage: "generate", model: OPENAI_GENERATION_MODEL } });
   em.emit({ agent: "raptia", type: "file.write", data: { path: "src/policy.ts", action: "create", linesAdded: 12, linesRemoved: 0, applyStatus: "applied" } });
   em.emit({ agent: "raptia", type: "file.write", data: { path: "src/claims.ts", action: "modify", linesAdded: 3, linesRemoved: 1, applyStatus: "applied" } });
-  em.emit({ agent: "raptia", type: "stage.completed", data: { stage: "generate", model: "claude-sonnet-4-5" }, durationMs: 18400 });
+  em.emit({ agent: "raptia", type: "stage.completed", data: { stage: "generate", model: GENERATION_MODEL }, durationMs: 18400 });
   em.emit({ agent: "fovea", type: "file.write", data: { path: "src/claims.ts", action: "modify", linesAdded: 2, linesRemoved: 1, applyStatus: "applied" } });
-  em.emit({ agent: "fovea", type: "stage.completed", data: { stage: "generate", model: "gpt-4o" }, durationMs: 21900 });
+  em.emit({ agent: "fovea", type: "stage.completed", data: { stage: "generate", model: OPENAI_GENERATION_MODEL }, durationMs: 21900 });
   em.emit({ agent: "system", type: "stage.started", data: { stage: "coherence" } });
   em.emit({ agent: "system", type: "check.result", data: { check: "coherence", outcome: "passed", findings: 0 } });
   em.emit({ agent: "system", type: "stage.completed", data: { stage: "coherence" }, durationMs: 90 });

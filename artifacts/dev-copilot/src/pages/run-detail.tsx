@@ -14,7 +14,7 @@ import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
 import { agentDisplay } from "@/lib/agents";
-import { failureSummaryLine, scoreReasonsOpenByDefault, splitFailures } from "@/lib/runFailures";
+import { failureFromBody, failureLine as serverFailureLine, failureOrMessage, failureSummaryLine, scoreReasonsOpenByDefault, splitFailures, type ServerFailure } from "@/lib/runFailures";
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind } from "@/lib/screenMockup";
@@ -146,6 +146,10 @@ export default function RunDetailPage() {
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  // Why the last Veria or runbook attempt failed, as the server worded it.
+  // Held for this page view only: the run row stores the status, not the cause.
+  const [reviewFailure, setReviewFailure] = useState<ServerFailure | null>(null);
+  const [runbookFailure, setRunbookFailure] = useState<ServerFailure | null>(null);
   // Remediation re-run: draft an editable prompt from the Veria review, then
   // open the run panel pre-filled with it.
   const [drafting, setDrafting] = useState(false);
@@ -317,7 +321,7 @@ export default function RunDetailPage() {
     } catch (err) {
       toast({
         title: "Could not draft a remediation prompt",
-        description: err instanceof ApiError ? err.message : "Something went wrong.",
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : "Something went wrong.",
         variant: "destructive",
       });
     } finally {
@@ -411,6 +415,7 @@ export default function RunDetailPage() {
 
   const onReview = async () => {
     setReviewing(true);
+    setReviewFailure(null);
     try {
       const res = await runReview(runId);
       toast({ title: res.review ? "Veria review complete." : "Veria is running — check back in a moment." });
@@ -425,9 +430,13 @@ export default function RunDetailPage() {
         // with one sentence, so a truncated review, a provider refusal and a
         // malformed reply were indistinguishable on screen and run #46 took a
         // screenshot to diagnose. TestStage already passes the message through.
+        // A provider failure arrives as a fixed sentence and action, which also
+        // stay beside Retry once the toast has gone.
+        const failure = err instanceof ApiError ? failureFromBody(err.body) : null;
+        setReviewFailure(failure);
         toast({
           title: "Veria could not complete",
-          description: err instanceof ApiError ? err.message : "Something went wrong.",
+          description: failure ? serverFailureLine(failure) : err instanceof ApiError ? err.message : "Something went wrong.",
           variant: "destructive",
         });
       }
@@ -459,6 +468,7 @@ export default function RunDetailPage() {
 
   const onNarratia = async (target: RunbookTarget) => {
     setNarratiaLoading(true);
+    setRunbookFailure(null);
     try {
       await runNarratia(runId, target);
       toast({ title: "Runbook generated." });
@@ -471,7 +481,13 @@ export default function RunDetailPage() {
       } else if (err instanceof ApiError && err.status === 424) {
         toast({ title: "Add your Agent A credentials in Settings to run Narratia.", variant: "destructive" });
       } else {
-        toast({ title: "Generation failed. Try again.", variant: "destructive" });
+        const failure = err instanceof ApiError ? failureFromBody(err.body) : null;
+        setRunbookFailure(failure);
+        toast({
+          title: failure ? "Narratia could not generate the runbook" : "Generation failed. Try again.",
+          description: failure ? serverFailureLine(failure) : undefined,
+          variant: "destructive",
+        });
       }
     } finally {
       setNarratiaLoading(false);
@@ -869,7 +885,7 @@ export default function RunDetailPage() {
 
       {isCommitted && run.reviewStatus && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <VeriaReview run={run} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} />
+          <VeriaReview run={run} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} failure={reviewFailure} />
         </div>
       )}
 
@@ -881,7 +897,7 @@ export default function RunDetailPage() {
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} />
+          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} failure={runbookFailure} />
         </div>
       )}
 
@@ -975,12 +991,14 @@ function NarratiaSection({
   loading,
   target,
   setTarget,
+  failure,
 }: {
   run: Run;
   onGenerate: (t: RunbookTarget) => void;
   loading: boolean;
   target: RunbookTarget;
   setTarget: (t: RunbookTarget) => void;
+  failure: ServerFailure | null;
 }) {
   const [showRunbook, setShowRunbook] = useState(false);
   const { toast } = useToast();
@@ -1021,6 +1039,7 @@ function NarratiaSection({
     return card(
       <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
         <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Narratia could not generate the runbook.</span>
+        {failure && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
         <button className="bm-ghost" onClick={() => onGenerate(target)} disabled={loading}>
           {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
         </button>
@@ -1560,7 +1579,7 @@ function OverrideRecord({ o }: { o: AegisOverrideRow }) {
   );
 }
 
-function VeriaReview({ run, onReview, reviewing, onRemediate, drafting }: { run: Run; onReview: () => void; reviewing: boolean; onRemediate: () => void; drafting: boolean }) {
+function VeriaReview({ run, onReview, reviewing, onRemediate, drafting, failure }: { run: Run; onReview: () => void; reviewing: boolean; onRemediate: () => void; drafting: boolean; failure: ServerFailure | null }) {
   if (run.reviewStatus === "running") {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0" }}>
@@ -1575,6 +1594,7 @@ function VeriaReview({ run, onReview, reviewing, onRemediate, drafting }: { run:
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0" }}>
         <AlertCircle size={13} style={{ color: "var(--c-red)" }} />
         <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-red)" }}>Veria could not complete the review.</span>
+        {failure && <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
         <button className="bm-ghost" style={{ marginLeft: "auto" }} onClick={onReview} disabled={reviewing}>
           {reviewing ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
         </button>

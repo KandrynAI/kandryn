@@ -23,10 +23,8 @@ import {
 } from "./sequenceImpact.js";
 import type { ImpactAnalysis, SequenceFact, SequenceFinding } from "../../../../shared/types/sequence.js";
 import { logger } from "../lib/logger.js";
+import { SEQUENCE_IMPACT_MODEL as IMPACT_MODEL, thinkingOffFor } from "./modelIds.js";
 
-/** The repo pins this for every non-Aegis agent; the narrative is a light task
- *  and adds no provider. */
-const IMPACT_MODEL = "claude-sonnet-4-5";
 /** Hard ceiling on the model leg. The dialog shows a skeleton for this long
  *  and then renders whatever it has, which is never nothing. */
 const IMPACT_TIMEOUT_MS = 8000;
@@ -296,8 +294,8 @@ async function narrate(
     const res = await client.messages.create(
       {
         model: IMPACT_MODEL,
+        ...thinkingOffFor(IMPACT_MODEL),
         max_tokens: 900,
-        temperature: 0.2,
         system: SYSTEM_PROMPT,
         messages: [
           {

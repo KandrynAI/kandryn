@@ -23,6 +23,7 @@ import {
   type DomainExtraction,
 } from "@workspace/db";
 import { logger } from "../lib/logger.js";
+import { DOMAIN_EXTRACTION_MODEL as MODEL, thinkingOffFor } from "./modelIds.js";
 import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
 import { actualCostUsd } from "./baselineScanCore.js";
 import { getProjectRepository } from "./repoResolver.js";
@@ -36,7 +37,6 @@ import {
 } from "./domainExtractCore.js";
 import { isExtractableStatus } from "../../../../shared/types/domainRule.js";
 
-const MODEL = "claude-sonnet-4-5";
 const MAX_OUTPUT_TOKENS = 16_384;
 
 /**
@@ -280,6 +280,7 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
     const client = new Anthropic({ apiKey: agentKey.key });
     const message = await client.messages.create({
       model: MODEL,
+      ...thinkingOffFor(MODEL),
       max_tokens: MAX_OUTPUT_TOKENS,
       messages: [{ role: "user", content: prompt }],
     });
@@ -295,7 +296,7 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
       return;
     }
 
-    const block = message.content[0];
+    const block = message.content.find((b) => b.type === "text");
     if (!block || block.type !== "text") {
       await fail(id, "The model returned no text.");
       return;

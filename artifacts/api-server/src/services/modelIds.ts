@@ -1,0 +1,110 @@
+/**
+ * Every provider model id the server sends, and nothing else.
+ *
+ * One file because a retired id in a dozen places is how one provider
+ * retirement became a dozen broken features at once (run 48: generation,
+ * ranking and review all failed on the same id). `modelIds.guard.test.ts`
+ * fails the build when an id string appears anywhere else in the server.
+ *
+ * Ids live in server code and logs only. Nothing here may reach a user-facing
+ * string: a failure is described by `failureCopy`, never by naming a model.
+ *
+ * Pure: no database, no logger, no network.
+ */
+import type Anthropic from "@anthropic-ai/sdk";
+
+/** The Sonnet line's current model, which replaced the one retired on 2026-11-30. */
+const SONNET = "claude-sonnet-5-5";
+
+/** Raptia's default generation model. A project may pin another (0030). */
+export const GENERATION_MODEL = SONNET;
+/** Fovea's default generation model. A project may pin another (0030). */
+export const OPENAI_GENERATION_MODEL = "gpt-4o";
+/** Synthesia: ranks the candidates. */
+export const RANKING_MODEL = SONNET;
+/** The change planner. */
+export const PLANNING_MODEL = SONNET;
+/** Veria: the post-commit review and its remediation draft. */
+export const REVIEW_MODEL = SONNET;
+/** Narratia: the runbook. */
+export const RUNBOOK_MODEL = SONNET;
+/** Generated tests for a committed change. */
+export const TESTS_MODEL = SONNET;
+/** Breaking an epic or story into children. */
+export const BREAKDOWN_MODEL = SONNET;
+/** Domain extraction (0052). */
+export const DOMAIN_EXTRACTION_MODEL = SONNET;
+/** The Sequence Guard impact narrative. */
+export const SEQUENCE_IMPACT_MODEL = SONNET;
+/** The screen mockup (PV-1 step 2). */
+export const SCREEN_MOCKUP_MODEL = SONNET;
+
+/** The model Aegis scans with by default. */
+export const AEGIS_MODEL = "claude-fable-5";
+
+/**
+ * The model Aegis falls back to for an organisation on zero data retention.
+ *
+ * The default Aegis model is a Covered Model: it requires 30-day data
+ * retention, and an Anthropic organisation configured for zero data retention
+ * gets a 400 on every request to it. That is precisely the configuration a
+ * regulated customer is most likely to have, so without a fallback the
+ * security scan is unavailable to exactly the buyers who need it most. This
+ * fallback carries elevated cybersecurity safeguards, is not retention-gated,
+ * and costs half as much.
+ */
+export const AEGIS_ZDR_MODEL = "claude-opus-5";
+
+/**
+ * Retired ids and what replaces each. A project's pinned model (0030) is free
+ * text saved before the retirement, so a stored pin can still name one; it is
+ * mapped here at read time and never rewritten in the database.
+ */
+export const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, string>> = {
+  "claude-sonnet-4-5": SONNET,
+  "claude-sonnet-4-5-20250929": SONNET,
+};
+
+/** The id to send for a stored id: its replacement when it is retired, else itself. */
+export function replaceRetiredModel(id: string): { model: string; retired: boolean } {
+  const replacement = Object.prototype.hasOwnProperty.call(RETIRED_MODEL_REPLACEMENTS, id)
+    ? RETIRED_MODEL_REPLACEMENTS[id]
+    : undefined;
+  return replacement ? { model: replacement, retired: true } : { model: id, retired: false };
+}
+
+/**
+ * The request fields that keep a call thinking-off on the model it is sent to.
+ *
+ * Every caller here was written for a model that did not think unless asked.
+ * The current Sonnet thinks by default when `thinking` is omitted, which spends
+ * the output budget on thinking and puts a thinking block first in `content`.
+ * `{type: "disabled"}` is a 400 on it; `between_tools` is the documented way to
+ * turn thinking off there, and every OTHER model rejects that value, so it is
+ * sent only for the current Sonnet. A pinned model of another kind gets exactly
+ * the request it got before. The SDK version in use predates the value, hence
+ * the cast, kept to this one place.
+ */
+export function thinkingOffFor(model: string): { thinking?: Anthropic.ThinkingConfigParam } {
+  if (model !== SONNET) return {};
+  return { thinking: { type: "between_tools" } as unknown as Anthropic.ThinkingConfigParam };
+}
+
+/** The ids in use, for the health output an admin reads in logs. No network call. */
+export function modelIdsInUse(): Record<string, string> {
+  return {
+    generation: GENERATION_MODEL,
+    openaiGeneration: OPENAI_GENERATION_MODEL,
+    ranking: RANKING_MODEL,
+    planning: PLANNING_MODEL,
+    review: REVIEW_MODEL,
+    runbook: RUNBOOK_MODEL,
+    tests: TESTS_MODEL,
+    breakdown: BREAKDOWN_MODEL,
+    domainExtraction: DOMAIN_EXTRACTION_MODEL,
+    sequenceImpact: SEQUENCE_IMPACT_MODEL,
+    screenMockup: SCREEN_MOCKUP_MODEL,
+    aegis: AEGIS_MODEL,
+    aegisZdr: AEGIS_ZDR_MODEL,
+  };
+}

@@ -27,6 +27,7 @@ import type {
 import { classifyAgentFailure, describeFailure, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { GitService } from "../gitService.js";
 import { resolveGitCreds } from "../gitToken.js";
+import { SCREEN_MOCKUP_MODEL as MOCKUP_MODEL, thinkingOffFor } from "../modelIds.js";
 import { noModelKeyMessage, resolveModelKey } from "../modelKey.js";
 import { getRunRepository } from "../repoResolver.js";
 import { loadSuggestionFiles } from "../suggestionFiles.js";
@@ -53,8 +54,6 @@ import {
   type ScreenChoice,
   type ScreenSource,
 } from "./mockupCore.js";
-
-const MOCKUP_MODEL = "claude-sonnet-4-5";
 
 // ---------------------------------------------------------------------------
 // The claim. One conditional UPDATE inside the preview jsonb, no new column.
@@ -199,10 +198,15 @@ export interface MockupDeps {
 async function callModelDefault(apiKey: string, prompt: string): Promise<{ text: string; stopReason: string | null }> {
   const client = new Anthropic({ apiKey });
   const message = await client.messages.create(
-    { model: MOCKUP_MODEL, max_tokens: MOCKUP_MAX_TOKENS, messages: [{ role: "user", content: prompt }] },
+    {
+      model: MOCKUP_MODEL,
+      ...thinkingOffFor(MOCKUP_MODEL),
+      max_tokens: MOCKUP_MAX_TOKENS,
+      messages: [{ role: "user", content: prompt }],
+    },
     { timeout: MOCKUP_CALL_TIMEOUT_MS, maxRetries: 0 },
   );
-  const block = message.content[0];
+  const block = message.content.find((b) => b.type === "text");
   return { text: block?.type === "text" ? block.text : "", stopReason: message.stop_reason ?? null };
 }
 
@@ -242,7 +246,9 @@ function failureFor(err: unknown): FailureCode {
   if (name === "APIConnectionTimeoutError" || name === "AbortError") return "mockup_timed_out";
   const code = classifyAgentFailure(err);
   if (code === "timed_out") return "mockup_timed_out";
-  if (code === "invalid_credentials" || code === "out_of_credit" || code === "no_credentials") return code;
+  if (code === "invalid_credentials" || code === "out_of_credit" || code === "no_credentials" || code === "model_unavailable") {
+    return code;
+  }
   return "mockup_failed";
 }
 

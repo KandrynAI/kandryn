@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { RUNBOOK_MODEL, thinkingOffFor } from "./modelIds.js";
 import type {
   NarratiaResult,
   RunbookTarget,
@@ -152,7 +153,8 @@ export async function runNarratia(
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
 
   const response = await client.messages.create({
-    model: "claude-sonnet-4-5",
+    model: RUNBOOK_MODEL,
+    ...thinkingOffFor(RUNBOOK_MODEL),
     max_tokens: 3000,
     messages: [{ role: "user", content: NARRATIA_PROMPT(input) }],
   });

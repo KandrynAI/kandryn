@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
+import { REVIEW_MODEL, thinkingOffFor } from "./modelIds.js";
 import type { ReviewResult } from "../../../../shared/types/reviewResult.js";
 
 /** Veria failure with an HTTP status — lets the route surface a clean, specific
@@ -162,7 +163,8 @@ export async function runVeriaReview(
     // in one context, so its output scales with the file count: 1500 truncated
     // the JSON mid-string, and 8192 left little headroom on the ten-file change
     // in run #46. The guard below turns an overrun into a 503 that says so.
-    model: "claude-sonnet-4-5",
+    model: REVIEW_MODEL,
+    ...thinkingOffFor(REVIEW_MODEL),
     max_tokens: 16384,
     messages: [{ role: "user", content: buildVeriaPrompt(input) }],
   });
@@ -254,7 +256,8 @@ export async function buildVeriaRemediationDraft(
 ): Promise<string> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
   const response = await client.messages.create({
-    model: "claude-sonnet-4-5",
+    model: REVIEW_MODEL,
+    ...thinkingOffFor(REVIEW_MODEL),
     max_tokens: 1500,
     messages: [{ role: "user", content: buildDraftPrompt(input.itemTitle, input.review) }],
   });

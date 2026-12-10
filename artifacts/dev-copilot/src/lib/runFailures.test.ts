@@ -13,6 +13,9 @@ import {
   isUnscored,
   scoreLabel,
   splitFailures,
+  failureFromBody,
+  failureLine,
+  failureOrMessage,
 } from "./runFailures.ts";
 
 const rec = (id: number, score: number | null) => ({ id, score, recommendation: score == null ? null : "Recommended" });
@@ -109,4 +112,25 @@ test("ranking's failure is split out, so it never becomes a Failed tab", () => {
   assert.deepEqual(splitFailures([raptia, rank]), { agentFailures: [raptia], rankFailure: rank });
   assert.deepEqual(splitFailures(null), { agentFailures: [], rankFailure: null });
   assert.match(NOT_SCORED_NOTE, /none is recommended/);
+});
+
+test("a failed call's sentence and action are read from the body, and nothing else", () => {
+  const body = {
+    error: "The agent model for this step is no longer available.",
+    failure: { code: "model_unavailable", sentence: "The agent model for this step is no longer available.", action: "Contact Kandryn support." },
+  };
+  const f = failureFromBody(body);
+  assert.deepEqual(f, { sentence: "The agent model for this step is no longer available.", action: "Contact Kandryn support." });
+  assert.equal(failureLine(f!), "The agent model for this step is no longer available. Contact Kandryn support.");
+  for (const none of [null, undefined, "x", { error: "raw text" }, { failure: null }, { failure: { sentence: 1, action: "a" } }, { failure: { sentence: "", action: "a" } }]) {
+    assert.equal(failureFromBody(none), null, JSON.stringify(none));
+  }
+});
+
+test("an error with no failure copy keeps the message it came with", () => {
+  assert.equal(failureOrMessage({ error: "Commit a suggestion first." }, "Commit a suggestion first."), "Commit a suggestion first.");
+  assert.equal(
+    failureOrMessage({ error: "x", failure: { code: "provider_error", sentence: "The agent service returned an error.", action: "Re-run this item." } }, "x"),
+    "The agent service returned an error. Re-run this item.",
+  );
 });

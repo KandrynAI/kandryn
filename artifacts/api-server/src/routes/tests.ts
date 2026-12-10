@@ -14,6 +14,7 @@ import { getProjectRepository } from "../services/repoResolver.js";
 import { loadSuggestionFiles } from "../services/suggestionFiles.js";
 import { GitService } from "../services/gitService.js";
 import { generateTests, AIFormatError } from "../services/aiService.js";
+import { classifyAgentFailure, describeFailure } from "../services/failureCopy.js";
 import { resolveModelKey, noModelKeyMessage } from "../services/modelKey.js";
 import { resolveGitCreds, gitWriteRefusal } from "../services/gitToken.js";
 import { createPlmTestCase } from "../services/plmWrite.js";
@@ -164,7 +165,12 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
       res.status(422).json({ error: err.message });
       return;
     }
-    throw err;
+    // Rethrowing sent the provider's own text to the browser through the
+    // global handler. The fixed sentence and action go out; the raw text
+    // stays in this log line.
+    req.log.error({ err, workItemId: workItem.id }, "Test generation failed");
+    const failure = describeFailure(classifyAgentFailure(err));
+    res.status(502).json({ error: failure.sentence, failure });
   }
 });
 

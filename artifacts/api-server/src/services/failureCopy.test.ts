@@ -158,3 +158,28 @@ test("old agent-failure rows show unknown and never their message", () => {
   assert.ok(!JSON.stringify(out).includes("message"));
   assert.equal(publicAgentFailures(null), null);
 });
+
+test("a model the provider does not know reads as model_unavailable, never a transient error", () => {
+  const copy = describeFailure("model_unavailable");
+  assert.equal(copy.sentence, "The agent model for this step is no longer available.");
+  assert.equal(copy.action, "Contact Kandryn support.");
+  const cases: unknown[] = [
+    // What the Anthropic SDK throws for a retired id: NotFoundError, status 404.
+    sdkError(404, '404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}', "NotFoundError"),
+    // OpenAI's shape for the same thing.
+    sdkError(404, "404 The model `gpt-x` does not exist or you do not have access to it.", "NotFoundError"),
+    // A stored message with no status left on it.
+    new Error('404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}'),
+    new Error("Error code: model_not_found"),
+    // OpenAI's SDK puts the code on the error, not always in the message.
+    Object.assign(sdkError(404, "404 The requested resource was not found"), { code: "model_not_found" }),
+  ];
+  for (const err of cases) assert.equal(classifyAgentFailure(err), "model_unavailable", String(err));
+  // The copy names no model and no vendor, whatever the error said.
+  assert.doesNotMatch(`${copy.sentence} ${copy.action}`, /claude|gpt|anthropic|openai/i);
+  // A 404 that is not about a model (a git read, a page push) is not this.
+  assert.equal(classifyAgentFailure(sdkError(404, "Not Found - https://docs.github.com/rest/repos/contents", "HttpError")), "provider_error");
+  // Other provider errors are unchanged.
+  assert.equal(classifyAgentFailure(sdkError(500, "500 Internal server error")), "provider_error");
+  assert.equal(classifyAgentFailure(sdkError(400, "400 invalid_request_error")), "provider_error");
+});

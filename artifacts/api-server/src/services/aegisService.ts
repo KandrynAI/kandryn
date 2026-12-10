@@ -1,6 +1,7 @@
 import Anthropic, { BadRequestError } from "@anthropic-ai/sdk";
 import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
+import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
 import type {
   AegisScanResult,
   AegisFinding,
@@ -41,20 +42,10 @@ const PER_FILE_TIMEOUT_MS = 90_000;
  */
 const SCAN_CONCURRENCY = 8;
 
-/** The model Aegis scans with by default. */
-export const AEGIS_MODEL = "claude-fable-5";
-
-/**
- * The model Aegis falls back to for an organisation on zero data retention.
- *
- * claude-fable-5 is a Covered Model: it requires 30-day data retention, and an
- * Anthropic organisation configured for zero data retention gets a 400 on every
- * request to it. That is precisely the configuration a regulated customer is
- * most likely to have, so without a fallback the security scan is unavailable
- * to exactly the buyers who need it most. claude-opus-5 carries elevated
- * cybersecurity safeguards, is not retention-gated, and costs half as much.
- */
-export const AEGIS_ZDR_MODEL = "claude-opus-5";
+// AEGIS_MODEL (the default) and AEGIS_ZDR_MODEL (the zero-retention fallback)
+// live in modelIds.ts with every other model id; the reasoning for the
+// fallback is written there. Re-exported so existing importers are unchanged.
+export { AEGIS_MODEL, AEGIS_ZDR_MODEL };
 
 /**
  * True for the 400 Anthropic returns when the organisation's data-retention

@@ -13,6 +13,7 @@ import {
   type TestCase,
   type TestScript,
 } from "@/services/api";
+import { failureOrMessage } from "@/lib/runFailures";
 
 type CaseRow = TestCase & { selected: boolean };
 type Filter = "all" | "happy-path" | "edge-case" | "failure";
@@ -90,7 +91,7 @@ export function TestStage({
     } catch (err) {
       toast({
         title: "Could not generate tests",
-        description: err instanceof ApiError ? err.message : "Something went wrong.",
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : "Something went wrong.",
         variant: "destructive",
       });
     } finally {

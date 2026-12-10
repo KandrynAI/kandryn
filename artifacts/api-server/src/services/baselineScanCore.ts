@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
+import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
 
 /**
  * The parts of a baseline scan that are pure functions of their input: which
@@ -15,7 +16,7 @@ import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 export const MAX_FILES = 5_000;
 /** Matches the runtime scanner's per-file slice. */
 export const MAX_FILE_CHARS = 8_000;
-// Batch pricing is half of standard. claude-fable-5 is $10/$50 per Mtok, so
+// Batch pricing is half of standard. AEGIS_MODEL is $10/$50 per Mtok, so
 // $5/$25 here. Per file: ~430 tokens of instructions plus the code slice, and
 // an output that is a short JSON object for a clean file and a few hundred
 // tokens when there are findings.
@@ -37,8 +38,8 @@ const OUTPUT_USD_PER_TOKEN = 25 / 1_000_000;
  * recorded tokens still let an old scan be re-priced.
  */
 const MODEL_RATES: Record<string, { input: number; output: number }> = {
-  "claude-fable-5": { input: INPUT_USD_PER_TOKEN, output: OUTPUT_USD_PER_TOKEN },
-  "claude-opus-5": { input: INPUT_USD_PER_TOKEN / 2, output: OUTPUT_USD_PER_TOKEN / 2 },
+  [AEGIS_MODEL]: { input: INPUT_USD_PER_TOKEN, output: OUTPUT_USD_PER_TOKEN },
+  [AEGIS_ZDR_MODEL]: { input: INPUT_USD_PER_TOKEN / 2, output: OUTPUT_USD_PER_TOKEN / 2 },
 };
 const PROMPT_OVERHEAD_TOKENS = 430;
 const CHARS_PER_TOKEN = 3.5;
