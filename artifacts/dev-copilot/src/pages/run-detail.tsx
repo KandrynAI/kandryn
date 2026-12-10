@@ -14,7 +14,7 @@ import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
 import { agentDisplay } from "@/lib/agents";
-import { failureSummaryLine, scoreReasonsOpenByDefault } from "@/lib/runFailures";
+import { failureSummaryLine, scoreReasonsOpenByDefault, splitFailures } from "@/lib/runFailures";
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
 import { useTeam } from "@/context/TeamContext";
@@ -549,7 +549,9 @@ export default function RunDetailPage() {
   // A run asks both models in parallel; if one throws, the other still answers
   // and the run looks normal while running on half the candidates. Say so —
   // that difference is what turns one bad reply into a failed run.
-  const agentFailures = run.agentFailures ?? [];
+  // Ranking's failure is stored beside the agents' but is not an agent: it
+  // marks the changes "Not scored" instead of getting a Failed tab.
+  const { agentFailures, rankFailure } = splitFailures(run.agentFailures);
   // One line naming who failed; the reason is on that agent's tab (B3).
   const failureLine = failureSummaryLine(
     agentFailures.map((f) => f.agent),
@@ -798,6 +800,7 @@ export default function RunDetailPage() {
               plannedPaths={planReady ? plan!.files.map((f) => f.filePath) : undefined}
               onSelect={setPreviewSug}
               failures={agentFailures}
+              rankFailure={rankFailure}
             />
           </div>
         )}

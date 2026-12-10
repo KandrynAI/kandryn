@@ -140,6 +140,13 @@ export interface AgentFailure {
   message: string;
 }
 
+/**
+ * The name a RANKING failure is stored under in `runs.agent_failures`, beside
+ * the generation agents' failures. It is not a generation agent, so the run
+ * page reads this one entry as "not scored" rather than as a Failed tab.
+ */
+export const RANK_FAILURE_AGENT = "synthesia";
+
 // ---------------------------------------------------------------------------
 // Credentials type
 // ---------------------------------------------------------------------------
@@ -704,6 +711,18 @@ export function assignRecommendation(sorted: CodeSuggestion[]): void {
 }
 
 /**
+ * The suggestion auto-commit may commit, or null. Only a Recommended one that
+ * was actually SCORED and did not fail the coherence check: an unscored
+ * suggestion (ranking failed) is never committed unattended, so the run stops
+ * with its suggestions for a person to review.
+ */
+export function pickAutoCommit(ranked: CodeSuggestion[]): CodeSuggestion | null {
+  const top = ranked.find((s) => s.recommendation === "Recommended");
+  if (!top || top.score == null || top.coherence?.status === "failed") return null;
+  return top;
+}
+
+/**
  * Emit one `score.dimension` event per scored dimension, attributed to the
  * suggestion's own agent (0044).
  *
@@ -739,8 +758,9 @@ export class SynthesisEngine {
     stack: StackProfile,
     context?: SynthesisContext,
     onEvent?: EmitEvent,
-  ): Promise<CodeSuggestion[]> {
-    if (suggestions.length === 0) return [];
+  ): Promise<{ suggestions: CodeSuggestion[]; failure: AgentFailure | null }> {
+    if (suggestions.length === 0) return { suggestions: [], failure: null };
+    const rankStart = Date.now();
 
     const client = new Anthropic({ apiKey: this.anthropicApiKey });
 
@@ -775,7 +795,7 @@ export class SynthesisEngine {
         result.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
         assignRecommendation(result);
         if (onEvent) emitScoreDimensions(result, onEvent);
-        return result;
+        return { suggestions: result, failure: null };
       } catch (err) {
         logger.warn({ err }, "SynthesisEngine: breakdown scoring failed — falling back to simple scoring");
       }
@@ -793,9 +813,32 @@ export class SynthesisEngine {
       const block = message.content[0];
       if (block.type !== "text") throw new Error("Claude returned non-text block");
       scored = extractJson<ScoredEntry[]>(block.text);
+      if (!Array.isArray(scored)) throw new SyntaxError("Ranking reply was not a JSON array");
     } catch (err) {
-      logger.warn({ err }, "SynthesisEngine: Claude scoring failed — using default scores");
-      scored = suggestions.map((_, i) => ({ score: suggestions.length - i, recommendation: "" }));
+      // Ranking failed: the suggestions go back UNSCORED, with no number, no
+      // recommendation and no breakdown. This used to invent a rank position
+      // (`suggestions.length - i`), so a lone candidate read as 1/10 and was
+      // still Recommended, and nothing on screen said ranking had failed.
+      logger.warn({ err }, "SynthesisEngine: ranking failed — suggestions left unscored");
+      const code = classifyAgentFailure(err);
+      // A code, never the message: a provider error can quote the prompt back.
+      onEvent?.({
+        agent: "synthesia",
+        type: "stage.failed",
+        data: { stage: "rank", reason: code },
+        durationMs: Date.now() - rankStart,
+      });
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        suggestions: suggestions.map((s) => ({
+          ...s,
+          score: undefined,
+          recommendation: undefined,
+          scoreBreakdown: null,
+          scoreNarrative: null,
+        })),
+        failure: { agent: RANK_FAILURE_AGENT, code, message: message.slice(0, 500) },
+      };
     }
 
     const result: CodeSuggestion[] = suggestions.map((s, i) => ({
@@ -807,7 +850,7 @@ export class SynthesisEngine {
     // Exclusion rule holds here too — a coherence-failed suggestion is never
     // Recommended, even when it is the only suggestion in the run (Phase 3).
     assignRecommendation(result);
-    return result;
+    return { suggestions: result, failure: null };
   }
 }
 

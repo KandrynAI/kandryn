@@ -7,6 +7,12 @@ import {
   candidateBadge,
   failureSummaryLine,
   scoreReasonsOpenByDefault,
+  NOT_SCORED_LABEL,
+  NOT_SCORED_NOTE,
+  RANK_FAILURE_AGENT,
+  isUnscored,
+  scoreLabel,
+  splitFailures,
 } from "./runFailures.ts";
 
 const rec = (id: number, score: number | null) => ({ id, score, recommendation: score == null ? null : "Recommended" });
@@ -64,4 +70,43 @@ test("the amber line names the agent and points at its tab", () => {
     "Raptia produced no change. Fovea's change did not apply cleanly. The reasons are on their tabs.",
   );
   assert.equal(failureSummaryLine([], []), null);
+});
+
+// --- Ranking failed: "Not scored" -------------------------------------------
+
+const unscored = (id: number) => ({ id, score: null, recommendation: null, applyFailure: null });
+
+test("an unscored change shows Not scored where the score would be, and no badge", () => {
+  const s = unscored(1);
+  assert.equal(isUnscored(s), true);
+  assert.equal(scoreLabel(s), NOT_SCORED_LABEL);
+  assert.equal(NOT_SCORED_LABEL, "Not scored");
+  assert.equal(candidateBadge(s, [s]), null);
+});
+
+test("with two unscored changes neither is recommended", () => {
+  const all = [unscored(1), unscored(2)];
+  assert.deepEqual(all.map((s) => candidateBadge(s, all)), [null, null]);
+  assert.deepEqual(all.map(scoreLabel), [NOT_SCORED_LABEL, NOT_SCORED_LABEL]);
+});
+
+test("a stored Recommended with no score still gets no REC badge", () => {
+  const s = { id: 1, score: null, recommendation: "Recommended", applyFailure: null };
+  assert.equal(candidateBadge(s, [s]), null);
+});
+
+test("a scored change shows its score; a change that did not apply shows nothing", () => {
+  assert.equal(scoreLabel({ id: 1, score: 7 }), "7/10");
+  assert.equal(scoreLabel({ id: 2, score: 0 }), "0/10");
+  const notApplied = { id: 3, score: null, applyFailure: { code: "did_not_apply" } };
+  assert.equal(isUnscored(notApplied), false);
+  assert.equal(scoreLabel(notApplied), null);
+});
+
+test("ranking's failure is split out, so it never becomes a Failed tab", () => {
+  const raptia = { agent: "claude", code: "timed_out" };
+  const rank = { agent: RANK_FAILURE_AGENT, code: "out_of_credit" };
+  assert.deepEqual(splitFailures([raptia, rank]), { agentFailures: [raptia], rankFailure: rank });
+  assert.deepEqual(splitFailures(null), { agentFailures: [], rankFailure: null });
+  assert.match(NOT_SCORED_NOTE, /none is recommended/);
 });

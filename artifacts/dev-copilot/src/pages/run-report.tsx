@@ -3,6 +3,16 @@ import { useParams, useLocation } from "wouter";
 import { useUser } from "@clerk/react";
 import { ArrowLeft, Download, ExternalLink } from "lucide-react";
 import { agentDisplay } from "@/lib/agents";
+import {
+  NOT_SCORED_LABEL,
+  NOT_SCORED_NOTE,
+  ONLY_CANDIDATE_LABEL,
+  ONLY_CANDIDATE_NOTE,
+  candidateBadge,
+  isUnscored,
+  scoreLabel,
+  splitFailures,
+} from "@/lib/runFailures";
 import { Logo } from "@/components/Logo";
 import { useRepo } from "@/context/RepoContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
@@ -98,6 +108,11 @@ export default function RunReportPage() {
   const raptia = suggestions.find((s) => agentDisplay(s.agent).name === "Raptia");
   const fovea = suggestions.find((s) => agentDisplay(s.agent).name === "Fovea");
   const recommended = suggestions.find((s) => s.recommendation === "Recommended") ?? suggestions[0];
+  // The run page's rules (lib/runFailures.ts): a lone low scorer is the "only
+  // candidate", not a recommendation, and an unscored change is not ranked.
+  const summaryBadge = recommended ? candidateBadge(recommended, suggestions) : null;
+  const notScored = recommended != null && isUnscored(recommended);
+  const { rankFailure } = splitFailures(run.agentFailures);
   const ordered = [...suggestions].sort((a) => (a.recommendation === "Recommended" ? -1 : 1));
   const ac = workItem?.acceptanceCriteria?.split(/\n/).map((s) => s.trim()).filter(Boolean) ?? [];
   const reportDate = new Date().toLocaleString();
@@ -164,11 +179,26 @@ export default function RunReportPage() {
           <div className="rr-section">Executive summary</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
             <div>
-              {recommended ? (
+              {notScored ? (
+                <>
+                  <div style={{ fontSize: "var(--fs-base)", fontWeight: 600, color: "var(--c-ink)" }}>{NOT_SCORED_LABEL}</div>
+                  <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.6, marginTop: 4 }}>{NOT_SCORED_NOTE}</p>
+                  {rankFailure && (
+                    <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.6, marginTop: 4 }}>
+                      {rankFailure.sentence} {rankFailure.action}
+                    </p>
+                  )}
+                </>
+              ) : recommended ? (
                 <>
                   <div style={{ fontSize: "var(--fs-base)", fontWeight: 600, color: "var(--c-ink)" }}>
-                    Synthesis recommended {agentDisplay(recommended.agent).name}
+                    {summaryBadge === "only_candidate"
+                      ? `${ONLY_CANDIDATE_LABEL}: ${agentDisplay(recommended.agent).name}`
+                      : `Synthesis recommended ${agentDisplay(recommended.agent).name}`}
                   </div>
+                  {summaryBadge === "only_candidate" && (
+                    <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.6, marginTop: 4 }}>{ONLY_CANDIDATE_NOTE}</p>
+                  )}
                   {recommended.scoreBreakdown ? (
                     <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 2 }}>
                       {Math.round(recommended.scoreBreakdown.confidence)}% confidence · {recommended.scoreBreakdown.confidenceReason}
@@ -202,8 +232,8 @@ export default function RunReportPage() {
                   })}
                   <tr style={{ borderTop: "1px solid var(--c-border)" }}>
                     <td style={{ fontWeight: 700 }}>Overall</td>
-                    <td style={{ fontWeight: 700 }}>{raptia?.score != null ? `${raptia.score}/10` : "—"}</td>
-                    <td style={{ fontWeight: 700 }}>{fovea?.score != null ? `${fovea.score}/10` : "—"}</td>
+                    <td style={{ fontWeight: 700 }}>{(raptia && scoreLabel(raptia)) ?? "—"}</td>
+                    <td style={{ fontWeight: 700 }}>{(fovea && scoreLabel(fovea)) ?? "—"}</td>
                   </tr>
                 </tbody>
               </table>
@@ -240,7 +270,7 @@ export default function RunReportPage() {
 
         {/* SECTIONS 4 & 5 — SUGGESTIONS (recommended first) */}
         {ordered.map((s) => (
-          <SuggestionSection key={s.id} s={s} />
+          <SuggestionSection key={s.id} s={s} all={suggestions} />
         ))}
 
         {/* SECTION 6 — TEST CASES */}
@@ -310,12 +340,16 @@ export default function RunReportPage() {
   );
 }
 
-function SuggestionSection({ s }: { s: RunSuggestion }) {
+function SuggestionSection({ s, all }: { s: RunSuggestion; all: RunSuggestion[] }) {
   const name = agentDisplay(s.agent).name;
   const b = s.scoreBreakdown;
+  const badge = candidateBadge(s, all);
   return (
     <div className="report-section">
-      <div className="rr-section">{name} · Score {s.score ?? "—"}{s.score != null ? "/10" : ""}{s.recommendation === "Recommended" ? " · Recommended" : ""}</div>
+      <div className="rr-section">
+        {name} · {isUnscored(s) ? NOT_SCORED_LABEL : `Score ${s.score ?? "—"}${s.score != null ? "/10" : ""}`}
+        {badge === "rec" ? " · Recommended" : badge === "only_candidate" ? ` · ${ONLY_CANDIDATE_LABEL}` : ""}
+      </div>
 
       {b && (
         <div style={{ marginBottom: 12 }}>

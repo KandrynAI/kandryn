@@ -244,6 +244,18 @@ export function classifyRunError(error: unknown): FailureCode {
   return classifyAgentFailure(msg);
 }
 
+/**
+ * What `runs.agent_failures` holds after one generation: `{ agent, code }` per
+ * failure (generation agents, and ranking under its own name), never the
+ * message, and null when nothing failed. Written on every generation, so a
+ * regeneration REPLACES the previous attempt's list rather than adding to it.
+ */
+export function storedFailures(
+  failures: ReadonlyArray<{ agent: string; code: FailureCode }>,
+): Array<{ agent: string; code: FailureCode }> | null {
+  return failures.length > 0 ? failures.map((f) => ({ agent: f.agent, code: f.code })) : null;
+}
+
 export interface PublicAgentFailure extends FailureCopy {
   agent: string;
 }

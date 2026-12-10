@@ -179,7 +179,7 @@ router.post("/tasks/:taskId/suggestions", async (req, res): Promise<void> => {
     description: effectiveDescription ?? null,
   });
   const { suggestions } = await aiOrchestrator.generateSuggestions(devCopilotTask, codeContext, stack, fileReader);
-  const ranked = await synthesisEngine.synthesize(
+  const { suggestions: ranked } = await synthesisEngine.synthesize(
     suggestions.filter((s) => s.valid),
     stack,
   );

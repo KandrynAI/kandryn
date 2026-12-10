@@ -21,7 +21,10 @@ import {
   NOT_APPLIED_TAB_WORD,
   ONLY_CANDIDATE_LABEL,
   ONLY_CANDIDATE_NOTE,
+  NOT_SCORED_NOTE,
   candidateBadge,
+  isUnscored,
+  scoreLabel,
 } from "@/lib/runFailures";
 
 /* ------------------------------------------------------------------ helpers */
@@ -388,6 +391,8 @@ export interface DiffViewerProps {
    * diff. With no suggestions at all, those tabs are the whole viewer.
    */
   failures?: AgentFailureView[];
+  /** Ranking failed: its sentence and action, shown on an unscored change. */
+  rankFailure?: FailureCopy | null;
 }
 
 export function DiffViewer({
@@ -405,6 +410,7 @@ export function DiffViewer({
   plannedPaths,
   onSelect,
   failures = [],
+  rankFailure = null,
 }: DiffViewerProps) {
   const isCommitted = committedId != null;
 
@@ -545,7 +551,7 @@ export function DiffViewer({
               title={valid ? undefined : "This suggestion could not be applied"}
             >
               <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", fontWeight: 600, color: active ? d.colour : "var(--c-ink-3)" }}>{d.name}</span>
-              {s.score != null && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>{s.score}/10</span>}
+              {scoreLabel(s) && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>{scoreLabel(s)}</span>}
               {committedTab ? (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--fs-xs)", fontWeight: 700, color: "var(--c-green)" }}>
                   <Check size={11} />Committed
@@ -594,6 +600,12 @@ export function DiffViewer({
       <>
       {candidateBadge(suggestion, suggestions) === "only_candidate" && (
         <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{ONLY_CANDIDATE_NOTE}</div>
+      )}
+      {isUnscored(suggestion) && (
+        <>
+          <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{NOT_SCORED_NOTE}</div>
+          {rankFailure && <FailureNotice failure={rankFailure} />}
+        </>
       )}
 
       {/* Summary bar */}

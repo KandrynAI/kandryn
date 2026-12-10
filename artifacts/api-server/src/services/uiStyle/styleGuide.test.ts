@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   STYLE_GUIDE_BUDGET_TOKENS,
+  TOKEN_RULE,
   buildStyleGuideBlock,
   decideInjection,
   isStylingFile,
@@ -93,11 +94,12 @@ test("1c. over budget it drops spacing, then shadows, then components, then colo
   assert.match(tight.text, /Use these tokens:/);
   assert.ok(tight.approxTokens <= 260, `${tight.approxTokens}`);
 
-  // Squeezed harder, components go before the colours do.
-  const tighter = buildStyleGuideBlock(full, 150);
+  // Squeezed harder, components go before the colours do. (180, not 150:
+  // the never-trimmed token rule raised the floor by about 30 tokens.)
+  const tighter = buildStyleGuideBlock(full, 180);
   assert.doesNotMatch(tighter.text, /Reuse these components:/);
   assert.match(tighter.text, /Use these tokens:/);
-  assert.ok(tighter.approxTokens <= 150, `${tighter.approxTokens}`);
+  assert.ok(tighter.approxTokens <= 180, `${tighter.approxTokens}`);
 });
 
 test("1d. a real profile fits the default budget", () => {
@@ -284,4 +286,33 @@ test("6b. a backend commit leaves the profile alone", () => {
   assert.equal(isStylingFile("docs/db/0042.sql"), false);
   assert.equal(isStylingFile("src/pages/board.tsx"), false);
   assert.equal(touchesStyling(["src/services/claims.ts", "src/routes/index.ts"]), false);
+});
+
+test("1g. the block says to write a token by name, never its value (run 48)", () => {
+  const { text, approxTokens } = buildStyleGuideBlock(profile());
+  assert.ok(text.includes(TOKEN_RULE));
+  assert.match(text, /Write tokens as var\(--name\), never their values\./);
+  assert.match(text, /Never replace an existing var\(--name\) with a literal value\./);
+  assert.ok(approxTokens <= STYLE_GUIDE_BUDGET_TOKENS, `${approxTokens}`);
+
+  // A full profile, capped lists and all, still fits whole: nothing trimmed.
+  const colors = Array.from({ length: 40 }, (_, i) => token(`--color-${i}`, `#1d4e${(i % 90) + 10}`));
+  const components = Array.from({ length: 40 }, (_, i) => component(`Component${i}`));
+  const tokens = {
+    ...emptyTokens,
+    colors,
+    typography: [token("--fs-md", "15px")],
+    radius: [token("--r-md", "8px")],
+    spacing: [token("--sp-2", "8px")],
+    shadows: [token("--shadow-sm", "0 1px 2px rgba(0,0,0,.1)")],
+  };
+  const big = buildStyleGuideBlock(profile({ tokens, components }));
+  assert.ok(big.text.includes(TOKEN_RULE));
+  assert.match(big.text, /Spacing:/);
+  assert.match(big.text, /Shadows:/);
+  assert.ok(big.approxTokens <= STYLE_GUIDE_BUDGET_TOKENS, `${big.approxTokens}`);
+
+  // No tokens at all, no rule: it would point at a list that is not there.
+  const none = buildStyleGuideBlock(profile({ tokens: { ...emptyTokens } }));
+  assert.ok(!none.text.includes(TOKEN_RULE));
 });

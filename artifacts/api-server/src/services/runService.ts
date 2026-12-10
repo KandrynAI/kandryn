@@ -15,7 +15,7 @@ import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
 import { previewSuggestions } from "./preview/previewService.js";
 import { resolveCommitFiles, STALE_BRANCH_MESSAGE } from "./commitResolver.js";
-import { AIOrchestrator, SynthesisEngine, type AgentFailure, type FileReader } from "./aiService.js";
+import { AIOrchestrator, SynthesisEngine, pickAutoCommit, type AgentFailure, type FileReader } from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
 import { canAdminister } from "./resourceAdmin.js";
@@ -39,6 +39,7 @@ import { getConfigs } from "./configService.js";
 import { resolveModelKeys } from "./modelKey.js";
 import { resolveGitCreds, gitWriteRefusal } from "./gitToken.js";
 import { sendRunCompleted, sendRunFailed, sendRunParked } from "./emailService.js";
+import { classifyRunError, describeFailure, storedFailures } from "./failureCopy.js";
 import { confidenceReason } from "./confidence.js";
 import { recordOverrideOutcome } from "./sequenceGate.js";
 import { extractKeywords, dbTaskToDevCopilotTask } from "../routes/taskActions.js";
@@ -284,11 +285,12 @@ async function generateAndPersistSuggestions(params: {
   }
   const rankStart = Date.now();
   if (validRaw.length > 0) emit({ agent: "synthesia", type: "stage.started", data: { stage: "rank" } });
-  const ranked =
+  const { suggestions: ranked, failure: rankFailure } =
     validRaw.length > 0
       ? await synth.synthesize(validRaw, stack, { title: devTask.title, acceptanceCriteria: devTask.acceptanceCriteria }, emit)
-      : [];
-  if (validRaw.length > 0) {
+      : { suggestions: [], failure: null };
+  // A failed rank already emitted its own stage.failed.
+  if (validRaw.length > 0 && !rankFailure) {
     emit({
       agent: "synthesia",
       type: "stage.completed",
@@ -296,6 +298,20 @@ async function generateAndPersistSuggestions(params: {
       durationMs: Date.now() - rankStart,
     });
   }
+
+  // Which agents dropped out (0039), and whether ranking did. Written HERE,
+  // on every path that generates (the first run and a regeneration against a
+  // revised plan alike), and written every time: a regeneration replaces the
+  // previous attempt's list, so an agent that succeeded this time loses its
+  // Failed tab instead of showing the last attempt's reason.
+  // Only the CODE is stored. The raw message can quote a SQL statement, a
+  // user id or a key fragment back, so it goes to the log with the run id
+  // and nowhere else.
+  const allFailures = rankFailure ? [...failures, rankFailure] : failures;
+  for (const f of allFailures) {
+    logger.error({ runId, agent: f.agent, code: f.code, message: f.message }, "Agent produced no suggestion");
+  }
+  await db.update(runsTable).set({ agentFailures: storedFailures(allFailures) }).where(eq(runsTable.id, runId));
 
   // Persist ALL suggestions, merging scores back onto the ranked/valid ones by
   // agent. Rows are index-aligned with `raw`.
@@ -757,22 +773,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       emitter,
     });
 
-    // Which agents dropped out (0039). Recorded even on a run that went on to
-    // succeed, because losing one of two candidates is the difference between
-    // a bad reply being survivable and being fatal, and it was previously
-    // invisible everywhere but the server log.
-    // Only the CODE is stored. The raw message can quote a SQL statement, a
-    // user id or a key fragment back, so it goes to the log with the run id
-    // and nowhere else.
-    if (failures.length > 0) {
-      for (const f of failures) {
-        logger.error({ runId, agent: f.agent, code: f.code, message: f.message }, "Agent produced no suggestion");
-      }
-      await db
-        .update(runsTable)
-        .set({ agentFailures: failures.map((f) => ({ agent: f.agent, code: f.code })) })
-        .where(eq(runsTable.id, runId));
-    }
+    // Agent and ranking failures were recorded inside
+    // generateAndPersistSuggestions, on this path and on regeneration alike.
 
     // No agent answered at all. Previously this fell through to "succeeded"
     // with zero suggestions — a run that did nothing and said it was fine.
@@ -803,7 +805,10 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       // when every suggestion failed the check there is no Recommended one and
       // auto-commit is skipped — even in a single-suggestion run (Phase 3). The
       // status re-check below is belt-and-suspenders on that guarantee.
-      const top = ranked.find((s) => s.recommendation === "Recommended");
+      // An UNSCORED suggestion (ranking failed) is never auto-committed either:
+      // the run finishes with its suggestions for a person to review, and the
+      // run page says why.
+      const top = pickAutoCommit(ranked) ?? undefined;
       // `inserted` is aligned with `raw`; find the persisted row for the chosen agent.
       const insertedIdx = top ? raw.findIndex((s) => s.agent === top.agent) : -1;
       if (top && top.coherence?.status !== "failed") {
@@ -920,7 +925,10 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       const [wi] = await db.select({ title: tasksTable.title }).from(tasksTable).where(eq(tasksTable.id, run.workItemId));
       const email = await primaryEmail(run.userId);
       if (email) {
-        await sendRunFailed(email, { itemTitle: wi?.title ?? "work item", runId, error: msg }).catch((e) =>
+        // The fixed sentence and action for this failure, never `msg`: it can
+        // carry SQL, a user id or a provider's reply.
+        const failure = describeFailure(classifyRunError(msg));
+        await sendRunFailed(email, { itemTitle: wi?.title ?? "work item", runId, failure }).catch((e) =>
           logger.warn({ runId, err: e }, "Run-failed email failed"),
         );
       }

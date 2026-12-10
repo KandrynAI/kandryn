@@ -1,4 +1,5 @@
 import { logger } from "../lib/logger.js";
+import type { FailureCopy } from "./failureCopy.js";
 
 /** Where new waitlist signups are emailed (internal team notification). */
 const NOTIFY_TO = "arvind.kandula@venakaninfo.com";
@@ -219,22 +220,31 @@ export async function sendRunCompleted(
   await sendViaResend({ to: [to], subject: `Run finished: ${d.itemTitle}`, text });
 }
 
-/** Notify the run owner that a scheduled run failed (§5.5). */
-export async function sendRunFailed(
-  to: string,
-  d: { itemTitle: string; runId: number; error: string },
-): Promise<void> {
-  const text = [
+/**
+ * The body of the run-failed email. Takes the fixed `{ sentence, action }` for
+ * the failure (`services/failureCopy.ts`), never the error itself: `runs.error`
+ * can hold SQL, a user id or a provider's reply, and email leaves our hands.
+ */
+export function runFailedText(d: { itemTitle: string; runId: number; failure: FailureCopy }): string {
+  return [
     "Your scheduled Kandryn run did not complete.",
     "",
     `Work item: ${d.itemTitle}`,
-    `Reason: ${d.error}`,
+    `Reason: ${d.failure.sentence}`,
+    `What to do: ${d.failure.action}`,
     "",
     `Details: ${APP_BASE}/runs/${d.runId}`,
     "",
     "— kandryn.com",
   ].join("\n");
-  await sendViaResend({ to: [to], subject: `Run failed: ${d.itemTitle}`, text });
+}
+
+/** Notify the run owner that a scheduled run failed (§5.5). */
+export async function sendRunFailed(
+  to: string,
+  d: { itemTitle: string; runId: number; failure: FailureCopy },
+): Promise<void> {
+  await sendViaResend({ to: [to], subject: `Run failed: ${d.itemTitle}`, text: runFailedText(d) });
 }
 
 /**

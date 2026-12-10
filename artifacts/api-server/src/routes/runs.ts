@@ -389,7 +389,7 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     .select()
     .from(suggestionsTable)
     .where(and(eq(suggestionsTable.runId, run.id), eq(suggestionsTable.superseded, false)))
-    .orderBy(desc(suggestionsTable.score));
+    .orderBy(desc(suggestionsTable.score), asc(suggestionsTable.id));
 
   // Minimal work-item summary so the client can gate PLM actions (e.g. pushing
   // test cases) on the item's real PLM-link state instead of assuming it.
@@ -606,7 +606,7 @@ router.post("/runs/:id/execute", async (req, res): Promise<void> => {
     .select()
     .from(suggestionsTable)
     .where(and(eq(suggestionsTable.runId, runId), eq(suggestionsTable.superseded, false)))
-    .orderBy(desc(suggestionsTable.score));
+    .orderBy(desc(suggestionsTable.score), asc(suggestionsTable.id));
   const files = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   res.status(200).json({
     run: publicRun(finished),

@@ -37,6 +37,15 @@ const CAP_EXEMPLARS = 3;
 const NOTE =
   "How this project's interface is already styled. Reuse it. Do not introduce new colors, fonts, spacing scales, icon sets or UI libraries unless the acceptance criteria require it.";
 
+/**
+ * How to USE a listed token. The lists give name and value side by side, and
+ * on run 48 a generator read that as permission to write the value: it
+ * replaced `var(--card)` with a hard-coded `#ffffff`. Kept short and never
+ * trimmed, so it costs the budget about 30 tokens.
+ */
+export const TOKEN_RULE =
+  "Write tokens as var(--name), never their values. Never replace an existing var(--name) with a literal value.";
+
 /** What the builder needs from a profile row. */
 export interface StyleGuideInput {
   framework: UiStyleFramework | null;
@@ -170,6 +179,7 @@ export function buildStyleGuideBlock(
     if (radius.length > 0) lines.push(`Radius: ${radius.map(renderToken).join(", ")}`);
     if (spacing.length > 0) lines.push(`Spacing: ${spacing.map(renderToken).join(", ")}`);
     if (shadows.length > 0) lines.push(`Shadows: ${shadows.map(renderToken).join(", ")}`);
+    if (colors.length + typography.length + radius.length + spacing.length + shadows.length > 0) lines.push(TOKEN_RULE);
     if (components.length > 0) {
       const list = components.map((c) => `${safe(c.name)} from "${safe(c.importPath)}"`).join(", ");
       lines.push(`Reuse these components: ${list}`);

@@ -16,11 +16,42 @@ export const FAILED_TAB_WORD = "Failed";
 export const NOT_APPLIED_TAB_WORD = "Did not apply";
 export const ONLY_CANDIDATE_LABEL = "Only candidate";
 export const ONLY_CANDIDATE_NOTE = "Only one agent produced a change and it scored low. Review carefully or re-run.";
+export const NOT_SCORED_LABEL = "Not scored";
+export const NOT_SCORED_NOTE =
+  "Ranking did not finish, so these changes were not scored and none is recommended. You can still review and commit one.";
+
+/**
+ * The name a ranking failure is stored under in `runs.agent_failures`
+ * (`RANK_FAILURE_AGENT` in aiService.ts). Not a generation agent, so it never
+ * gets a Failed tab.
+ */
+export const RANK_FAILURE_AGENT = "synthesia";
 
 interface Scored {
   id: number;
   score?: number | null;
   recommendation?: string | null;
+  applyFailure?: unknown;
+}
+
+/** Split the run's stored failures into the generation agents' and ranking's. */
+export function splitFailures<F extends { agent: string }>(all: F[] | null | undefined): { agentFailures: F[]; rankFailure: F | null } {
+  const list = all ?? [];
+  return {
+    agentFailures: list.filter((f) => f.agent !== RANK_FAILURE_AGENT),
+    rankFailure: list.find((f) => f.agent === RANK_FAILURE_AGENT) ?? null,
+  };
+}
+
+/** A change that applied but has no score: ranking failed (or never ran on it). */
+export function isUnscored(s: Scored): boolean {
+  return s.score == null && s.applyFailure == null;
+}
+
+/** What sits where the score would be: "7/10", "Not scored", or nothing (a change that did not apply). */
+export function scoreLabel(s: Scored): string | null {
+  if (s.score != null) return `${s.score}/10`;
+  return isUnscored(s) ? NOT_SCORED_LABEL : null;
 }
 
 /**
@@ -32,7 +63,8 @@ interface Scored {
  * the ranker saying "the only one I had", not a judgment, so it reads as such.
  */
 export function candidateBadge(s: Scored, all: Scored[]): "rec" | "only_candidate" | null {
-  if (s.recommendation !== "Recommended") return null;
+  // No score, no badge: an unscored change is never presented as recommended.
+  if (s.recommendation !== "Recommended" || s.score == null) return null;
   const candidates = all.filter((x) => x.score != null);
   if (candidates.length === 1 && candidates[0].id === s.id && s.score != null && s.score < LOW_SCORE) {
     return "only_candidate";
