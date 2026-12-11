@@ -251,6 +251,9 @@ export interface Project {
    * connect form arrives on. Null for a project created before the column.
    */
   setupChoice: RepoSetupChoice | null;
+  /** The Jira custom field acceptance criteria are read from (0057); null = description only. */
+  jiraAcFieldId?: string | null;
+  jiraAcFieldName?: string | null;
   lastSyncedAt: string | null;
   createdAt: string;
   counts?: { open: number; running: number; review: number };
@@ -270,6 +273,8 @@ export interface WorkItem {
   title: string;
   description: string | null;
   acceptanceCriteria: string | null;
+  /** Where the criteria came from (0057); null when not recorded. */
+  acceptanceCriteriaSource?: 'kandryn' | 'jira_field' | 'jira_description' | null;
   priority: string;
   status: string;
   linkedCommit: string | null;
@@ -290,6 +295,19 @@ export function fetchProject(id: number): Promise<Project> {
   return request<Project>(`/api/projects/${id}`);
 }
 
+/** A Jira custom field acceptance criteria can be read from (0057). */
+export interface JiraCriteriaField {
+  id: string;
+  name: string;
+}
+
+/** The project's Jira text fields, for the acceptance criteria picker, and the current choice. */
+export function fetchJiraCriteriaFields(
+  projectId: number,
+): Promise<{ fields: JiraCriteriaField[]; current: JiraCriteriaField | null }> {
+  return request(`/api/projects/${projectId}/jira-fields`);
+}
+
 export function updateProject(
   id: number,
   data: {
@@ -299,6 +317,7 @@ export function updateProject(
     pinnedClaudeModel?: string | null;
     pinnedOpenaiModel?: string | null;
     requireSecondApprover?: boolean;
+    jiraAcField?: JiraCriteriaField | null;
   },
 ): Promise<Project> {
   return request<Project>(`/api/projects/${id}`, {

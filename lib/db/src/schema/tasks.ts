@@ -5,8 +5,10 @@ import {
   integer,
   timestamp,
   index,
+  check,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { repositoriesTable } from "./repositories";
@@ -32,6 +34,11 @@ export const tasksTable = pgTable(
     title: text("title").notNull(),
     description: text("description"),
     acceptanceCriteria: text("acceptance_criteria"),
+    // Where acceptance_criteria came from (0057): typed into Kandryn, a Jira
+    // custom field, or a section of the Jira description. Null = written
+    // before 0057, or by Azure DevOps sync; read as "not from Jira", so a
+    // null from Jira never clears it.
+    acceptanceCriteriaSource: text("acceptance_criteria_source").$type<"kandryn" | "jira_field" | "jira_description" | null>(),
     priority: text("priority").notNull().default("medium"),
     status: text("status").notNull().default("open"),
     linkedCommit: text("linked_commit"),
@@ -69,6 +76,10 @@ export const tasksTable = pgTable(
     index("tasks_user_id_idx").on(t.userId),
     index("tasks_project_id_idx").on(t.projectId),
     index("tasks_parent_id_idx").on(t.parentId),
+    check(
+      "tasks_ac_source_chk",
+      sql`${t.acceptanceCriteriaSource} IS NULL OR ${t.acceptanceCriteriaSource} IN ('kandryn', 'jira_field', 'jira_description')`,
+    ),
   ],
 );
 

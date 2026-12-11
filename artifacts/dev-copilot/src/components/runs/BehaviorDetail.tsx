@@ -38,6 +38,7 @@ import {
   type RowView,
   type ValueView,
 } from "@/lib/behaviorTable";
+import { JIRA_CRITERIA_HINT } from "@/lib/acceptanceCriteria";
 import type { BehaviorCriterion, ChangePreviewFile } from "../../../../../shared/types/changePreview";
 
 /**
@@ -284,6 +285,7 @@ export function BehaviorDetail({
   onChanged,
   applied = true,
   hasAcceptanceCriteria = null,
+  jiraItem = false,
   committed = false,
 }: {
   runId: number;
@@ -297,6 +299,8 @@ export function BehaviorDetail({
   applied?: boolean;
   /** From the run's work item, so the card can say so before a table exists. */
   hasAcceptanceCriteria?: boolean | null;
+  /** Whether the work item came from Jira, which adds where Kandryn looks for its criteria. */
+  jiraItem?: boolean;
   /** A4: whether the run is committed, which drops "before commit" from the concerns title. */
   committed?: boolean;
 }) {
@@ -364,7 +368,7 @@ export function BehaviorDetail({
       {state.kind === "not_requested" && (
         <>
           <div style={muted}>{NOT_REQUESTED_NOTE}</div>
-          {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}</div>}
+          {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}{jiraItem ? ` ${JIRA_CRITERIA_HINT}` : ""}</div>}
           {footer(PREPARE_BUTTON, false)}
         </>
       )}
@@ -394,7 +398,7 @@ export function BehaviorDetail({
       {state.kind === "ready" && (
         <TooltipProvider delayDuration={200}>
           <div style={{ ...small, color: "var(--c-ink-3)", marginBottom: 4 }}>{READING_NOTE}</div>
-          {state.noCriteria && <div style={{ ...muted, marginBottom: 4 }}>{NO_CRITERIA_NOTE}</div>}
+          {state.noCriteria && <div style={{ ...muted, marginBottom: 4 }}>{NO_CRITERIA_NOTE}{jiraItem ? ` ${JIRA_CRITERIA_HINT}` : ""}</div>}
           <Concerns concerns={state.concerns} committed={committed} />
           <div>
             {state.rows.map((r, i) => (
@@ -422,7 +426,7 @@ export function BehaviorDetail({
                 <DialogDescription>{READING_NOTE}</DialogDescription>
               </DialogHeader>
               <div style={SCROLLING_DIALOG_BODY}>
-                {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}</div>}
+                {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}{jiraItem ? ` ${JIRA_CRITERIA_HINT}` : ""}</div>}
                 <Concerns concerns={state.concerns} committed={committed} />
                 <FullTable groups={state.groups} />
                 <CoverageLine coverage={state.coverage} />

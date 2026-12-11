@@ -86,7 +86,7 @@ export function dbTaskToDevCopilotTask(task: typeof tasksTable.$inferSelect): De
     title: task.title,
     description: task.description ?? "",
     acceptanceCriteria: task.acceptanceCriteria
-      ? task.acceptanceCriteria.split(/\n|;/).map((s) => s.trim()).filter(Boolean)
+      ? task.acceptanceCriteria.split(/\n/).map((s) => s.trim()).filter(Boolean)
       : [],
     priority: priorityMap[task.priority] ?? 3,
     rawSource: {},

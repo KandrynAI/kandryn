@@ -161,6 +161,7 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: "Everything the agents will read about this piece of work, in one panel.",
     steps: [
       "\"Description\" and \"Acceptance criteria\" are what the agents are held to. Thin acceptance criteria are the single most common reason a run produces something you did not want.",
+      "For a Jira item, the acceptance criteria come from the Jira field chosen under \"Acceptance criteria\" in project settings, or else from the part of the description under an Acceptance Criteria heading. A line under them says where they came from. They refresh at the next Sync.",
       "\"Run history\" lists this item's previous runs. \"View run\" opens one.",
       "Use \"Open in PLM\" to jump to the issue in Jira or Azure DevOps. Edit the ticket text there and re-sync the board.",
       "To steer one run without changing the ticket, put your instruction in \"Refinement (optional)\" when you start the run.",

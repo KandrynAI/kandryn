@@ -106,7 +106,13 @@ router.patch("/tasks/:id", async (req, res): Promise<void> => {
   }
   const [task] = await db
     .update(tasksTable)
-    .set(parsed.data)
+    .set({
+      ...parsed.data,
+      // Criteria typed on the task page are recorded as entered in Kandryn (0057).
+      ...(parsed.data.acceptanceCriteria !== undefined
+        ? { acceptanceCriteriaSource: parsed.data.acceptanceCriteria?.trim() ? ("kandryn" as const) : null }
+        : {}),
+    })
     .where(and(eq(tasksTable.id, params.data.id), eq(tasksTable.userId, req.userId)))
     .returning();
   if (!task) {

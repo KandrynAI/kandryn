@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { X, ExternalLink, ChevronRight, Play, Clock } from "lucide-react";
 import { fetchRunsForItem, type WorkItem, type Run } from "@/services/api";
+import { JIRA_CRITERIA_HINT, criteriaSourceLabel, isJiraItem } from "@/lib/acceptanceCriteria";
 
 interface WorkItemPanelProps {
   item: WorkItem | null;
@@ -88,6 +89,7 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
   const acItems = item.acceptanceCriteria
     ? item.acceptanceCriteria.split(/\n/).map((s) => s.trim()).filter(Boolean)
     : [];
+  const acSource = criteriaSourceLabel(item.acceptanceCriteriaSource);
   const plmStatus = item.plmStatus ?? item.status;
   const ps = plmStatusStyle(plmStatus);
 
@@ -180,6 +182,12 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
             </ol>
           ) : (
             <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", fontStyle: "italic" }}>No acceptance criteria defined.</p>
+          )}
+          {acItems.length > 0 && acSource && (
+            <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginTop: 6 }}>{acSource}</p>
+          )}
+          {acItems.length === 0 && isJiraItem(item.source) && (
+            <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginTop: 4, lineHeight: 1.5 }}>{JIRA_CRITERIA_HINT}</p>
           )}
 
           {hr}

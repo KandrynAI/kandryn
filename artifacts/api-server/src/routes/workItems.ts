@@ -91,6 +91,8 @@ router.patch("/work-items/:id", async (req, res): Promise<void> => {
   // Keep the legacy `type` column aligned with itemType when it changes.
   const updates = { ...patch } as Record<string, unknown>;
   if (patch.itemType) updates.type = patch.itemType;
+  // Typed criteria are recorded as entered in Kandryn (0057).
+  if (patch.acceptanceCriteria !== undefined) updates.acceptanceCriteriaSource = patch.acceptanceCriteria.trim() ? "kandryn" : null;
 
   const [updated] = await db
     .update(tasksTable)

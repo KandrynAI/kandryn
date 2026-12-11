@@ -1,4 +1,5 @@
-import { pgTable, serial, text, integer, numeric, boolean, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, numeric, boolean, timestamp, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { repositoriesTable } from "./repositories";
@@ -53,6 +54,12 @@ export const projectsTable = pgTable(
     // Union inlined, like repositories.setup_choice; shared/types/repoSetup.ts
     // is the source of truth.
     setupChoice: text("setup_choice").$type<"none" | "index" | "index_scan" | "index_scan_review" | null>().default(null),
+    // The Jira custom field a project's acceptance criteria are read from
+    // (0057). Optional: unset, sync reads a section of the description. The
+    // name is kept beside the id so settings can show the choice while Jira is
+    // unreachable. The CHECK keeps the id safe to put in a Jira request.
+    jiraAcFieldId: text("jira_ac_field_id"),
+    jiraAcFieldName: text("jira_ac_field_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -60,6 +67,10 @@ export const projectsTable = pgTable(
     // One binding per PLM project per user (nulls are distinct in Postgres, so
     // legacy rows with a null key do not collide).
     uniqueIndex("projects_user_plm_key_idx").on(t.userId, t.plmProvider, t.plmProjectKey),
+    check(
+      "projects_jira_ac_field_chk",
+      sql`${t.jiraAcFieldId} IS NULL OR ${t.jiraAcFieldId} ~ '^customfield_[0-9]{1,10}$'`,
+    ),
   ],
 );
 

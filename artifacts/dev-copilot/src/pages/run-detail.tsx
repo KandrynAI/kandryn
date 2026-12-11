@@ -19,6 +19,7 @@ import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageL
 import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
 import { anyBehaviorPreparing } from "@/lib/behaviorTable";
+import { isJiraItem, veriaCoverageNote } from "@/lib/acceptanceCriteria";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { useAuth } from "@clerk/react";
 import { useTeam } from "@/context/TeamContext";
@@ -878,6 +879,7 @@ export default function RunDetailPage() {
               onChanged: () => load(true),
               setupHref: isAdmin ? profileSetupHref(run.projectId) : null,
               hasAcceptanceCriteria: data.workItem?.hasAcceptanceCriteria ?? null,
+              jiraItem: isJiraItem(data.workItem?.source),
               profileLoaded,
               committed: isCommitted,
             }}
@@ -905,7 +907,7 @@ export default function RunDetailPage() {
 
       {isCommitted && run.reviewStatus && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <VeriaReview run={run} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
+          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
         </div>
       )}
 
@@ -1599,7 +1601,7 @@ function OverrideRecord({ o }: { o: AegisOverrideRow }) {
   );
 }
 
-function VeriaReview({ run, onReview, reviewing, onRemediate, drafting, failure }: { run: Run; onReview: () => void; reviewing: boolean; onRemediate: () => void; drafting: boolean; failure: ServerFailure | null }) {
+function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, drafting, failure }: { run: Run; hasCriteria: boolean | null; onReview: () => void; reviewing: boolean; onRemediate: () => void; drafting: boolean; failure: ServerFailure | null }) {
   if (run.reviewStatus === "running") {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0" }}>
@@ -1626,7 +1628,8 @@ function VeriaReview({ run, onReview, reviewing, onRemediate, drafting, failure 
   if (run.reviewStatus !== "done" || !review) return null;
 
   const { covered, missed, partial } = review.acCoverage;
-  const noCoverage = covered.length === 0 && missed.length === 0 && partial.length === 0;
+  // Green only when there were criteria and every reported one is covered (0057).
+  const coverageNote = veriaCoverageNote({ hasCriteria, covered: covered.length, partial: partial.length, missed: missed.length });
 
   return (
     <div style={{ animation: "bmrise 0.3s ease-out both" }}>
@@ -1647,9 +1650,10 @@ function VeriaReview({ run, onReview, reviewing, onRemediate, drafting, failure 
 
       {/* AC coverage */}
       <div style={{ fontSize: "var(--fs-xs)", textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)", fontWeight: 600, marginBottom: 8 }}>Acceptance criteria</div>
-      {noCoverage ? (
-        <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-green)" }}>All acceptance criteria addressed.</div>
-      ) : (
+      {coverageNote && (
+        <div style={{ fontSize: "var(--fs-xs)", color: coverageNote.tone === "green" ? "var(--c-green)" : "var(--c-ink-4)", marginBottom: 6 }}>{coverageNote.text}</div>
+      )}
+      {hasCriteria !== false && (
         <>
           {covered.map((c, i) => <CoverageRow key={`c${i}`} icon={Check} color="var(--c-green)" text={c} />)}
           {partial.map((c, i) => <CoverageRow key={`p${i}`} icon={AlertCircle} color="var(--c-amber)" text={c} />)}

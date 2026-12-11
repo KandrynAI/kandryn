@@ -12,6 +12,7 @@ import {
   type JiraIssueLink,
   type AdoRelation,
 } from "./plmLinks.js";
+import { isCustomFieldId, mergeCriteria, resolveJiraCriteria, type CriteriaSource } from "./acceptanceCriteria.js";
 
 /**
  * Phase 2 hierarchy sync: pulls a project's full PLM work-item tree
@@ -38,6 +39,8 @@ interface SyncedItem {
   title: string;
   description: string | null;
   acceptanceCriteria: string | null;
+  /** Where the tracker's criteria came from; null for Azure DevOps (0057). */
+  acceptanceCriteriaSource: CriteriaSource | null;
   priority: BmPriority;
   status: BmStatus;
   plmStatus: string;
@@ -118,6 +121,7 @@ type JiraIssue = { key: string; fields: Record<string, unknown> };
 async function fetchJiraItems(
   creds: { domain: string; email: string; token: string },
   projectKey: string,
+  acFieldId: string | null,
 ): Promise<FetchResult> {
   const domain = normalizeJiraDomain(creds.domain);
   const auth = `Basic ${Buffer.from(`${creds.email}:${creds.token}`).toString("base64")}`;
@@ -126,7 +130,11 @@ async function fetchJiraItems(
   // pushed test case syncs back as a Jira Task, which maps to story below.
   // issuelinks rides along in the search response, so dependency edges cost no
   // extra request on the Jira side.
-  const fields = "summary,description,issuetype,priority,parent,status,updated,labels,issuelinks";
+  // The project's chosen acceptance criteria field rides along too (0057). The
+  // id is checked against Jira's custom field pattern here as well as by the
+  // column's CHECK, because it goes into the request URL.
+  const criteriaField = isCustomFieldId(acFieldId) ? acFieldId : null;
+  const fields = `summary,description,issuetype,priority,parent,status,updated,labels,issuelinks${criteriaField ? `,${criteriaField}` : ""}`;
 
   const issues: JiraIssue[] = [];
   let nextPageToken: string | undefined;
@@ -155,12 +163,20 @@ async function fetchJiraItems(
     const status = f.status as { name?: string; statusCategory?: { key?: string } } | undefined;
     const updated = f.updated as string | undefined;
     links.push(...jiraIssueLinks(issue.key, f.issuelinks as JiraIssueLink[] | undefined));
+    // Criteria from the chosen field, else from a section of the description
+    // (read from the ADF, so headings and list numbering survive). The
+    // description stored below is unchanged: the criteria are a copy.
+    const criteria = resolveJiraCriteria({
+      fieldValue: criteriaField ? f[criteriaField] : undefined,
+      description: f.description,
+    });
     return {
       externalId: issue.key,
       itemType: jiraItemType(typeName, f.labels as string[] | undefined),
       title: (f.summary as string) ?? "",
       description: clean(adfToText(f.description as AdfNode)),
-      acceptanceCriteria: null,
+      acceptanceCriteria: criteria.text,
+      acceptanceCriteriaSource: criteria.source,
       priority: jiraPriority((f.priority as { name?: string })?.name),
       status: jiraStatus(status?.statusCategory?.key),
       plmStatus: status?.name ?? "",
@@ -268,6 +284,9 @@ async function fetchAdoItems(
     "System.ChangedDate",
     "Microsoft.VSTS.Common.Priority",
     "Microsoft.VSTS.Common.StackRank",
+    // Read below but never requested before 0057, so it was always null: the
+    // batch API returns only the fields it is asked for.
+    "Microsoft.VSTS.Common.AcceptanceCriteria",
   ];
 
   const items: AdoItem[] = [];
@@ -304,6 +323,7 @@ async function fetchAdoItems(
       title: (f["System.Title"] as string) ?? "",
       description: clean(stripHtml(f["System.Description"] as string)),
       acceptanceCriteria: clean(stripHtml(f["Microsoft.VSTS.Common.AcceptanceCriteria"] as string)),
+      acceptanceCriteriaSource: null,
       priority: adoPriority(f["Microsoft.VSTS.Common.Priority"] as number | undefined),
       status: adoStatus(f["System.State"] as string),
       plmStatus: (f["System.State"] as string) ?? "",
@@ -337,7 +357,7 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
     if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
       throw new PlmError("Jira is not connected. Add your Jira credentials in Integrations.", "not_connected");
     }
-    fetched = await fetchJiraItems({ domain: c.JIRA_DOMAIN, email: c.JIRA_EMAIL, token: c.JIRA_API_TOKEN }, project.plmProjectKey);
+    fetched = await fetchJiraItems({ domain: c.JIRA_DOMAIN, email: c.JIRA_EMAIL, token: c.JIRA_API_TOKEN }, project.plmProjectKey, project.jiraAcFieldId);
   } else {
     const c = await getConfigs(userId, ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"], project.teamId);
     if (!c.AZURE_DEVOPS_ORG || !c.AZURE_DEVOPS_PAT) {
@@ -360,6 +380,15 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
   // Pass 1: upsert every item.
   for (const item of items) {
     const prior = byExternal.get(item.externalId);
+    // What the item should hold after this sync (0057): Jira's criteria win,
+    // a null from Jira clears only criteria that came from Jira.
+    const criteria = mergeCriteria(
+      project.plmProvider,
+      prior
+        ? { text: prior.acceptanceCriteria, source: prior.acceptanceCriteriaSource ?? null }
+        : { text: null, source: null },
+      { text: item.acceptanceCriteria, source: item.acceptanceCriteriaSource },
+    );
     if (!prior) {
       const [inserted] = await db
         .insert(tasksTable)
@@ -372,7 +401,8 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
           itemType: item.itemType,
           title: item.title,
           description: item.description,
-          acceptanceCriteria: item.acceptanceCriteria,
+          acceptanceCriteria: criteria.text,
+          acceptanceCriteriaSource: criteria.source,
           priority: item.priority,
           status: item.status,
           plmStatus: item.plmStatus,
@@ -394,13 +424,17 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
     // and keep the wrong type permanently. prior.plmRank is compared for the
     // same reason: every item synced before 0038 has a null rank, and nothing
     // about it has changed in the tracker, so without this the backfill would
-    // never reach them.
+    // never reach them. The criteria are compared for the same reason (0057):
+    // every Jira item synced before then holds none, so the first sync after
+    // it fills them without anyone editing the issue.
     if (
       nextPlm !== 0 &&
       nextPlm === priorPlm &&
       prior.status === item.status &&
       prior.itemType === item.itemType &&
-      prior.plmRank === item.rank
+      prior.plmRank === item.rank &&
+      prior.acceptanceCriteria === criteria.text &&
+      (prior.acceptanceCriteriaSource ?? null) === criteria.source
     ) {
       summary.unchanged++;
       continue;
@@ -412,7 +446,8 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
       .set({
         title: item.title,
         description: item.description,
-        acceptanceCriteria: item.acceptanceCriteria ?? prior.acceptanceCriteria,
+        acceptanceCriteria: criteria.text,
+        acceptanceCriteriaSource: criteria.source,
         priority: item.priority,
         status: item.status,
         itemType: item.itemType,

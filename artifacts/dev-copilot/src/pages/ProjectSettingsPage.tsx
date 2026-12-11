@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, useLocation, useSearch, Link } from "wouter";
 import KnowledgePanel from "@/components/knowledge/KnowledgePanel";
 import UiStylePanel from "@/components/uistyle/UiStylePanel";
+import { JiraCriteriaFieldSection } from "@/components/settings/JiraCriteriaFieldSection";
 import {
   fetchProject,
   updateProject,
@@ -222,6 +223,8 @@ export default function ProjectSettingsPage() {
           </div>
         </div>
       </section>
+
+      {project.plmProvider === "jira" && <JiraCriteriaFieldSection project={project} onSaved={setProject} />}
 
       {/* Confidence gate */}
       <section className="mb-8">

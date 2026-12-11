@@ -25,6 +25,8 @@ export interface ScreensContext {
   setupHref?: string | null;
   /** Whether the run's work item has acceptance criteria; null when not known. */
   hasAcceptanceCriteria?: boolean | null;
+  /** Whether the run's work item came from Jira (0057). */
+  jiraItem?: boolean;
   /** B2: false while the UI style profile request is in flight. */
   profileLoaded?: boolean;
   /** A4: whether the run has been committed. */
@@ -202,6 +204,7 @@ export function ChangePreviewCard({
                       onChanged={screens.onChanged}
                       applied={suggestionApplied(suggestion)}
                       hasAcceptanceCriteria={screens.hasAcceptanceCriteria ?? null}
+                      jiraItem={screens.jiraItem ?? false}
                       committed={screens.committed ?? false}
                     />
                   )}

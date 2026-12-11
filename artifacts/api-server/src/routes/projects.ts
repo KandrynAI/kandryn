@@ -2,7 +2,9 @@ import { Router, type IRouter } from "express";
 import { and, eq, isNull, inArray, or, sql } from "drizzle-orm";
 import { db, projectsTable, repositoriesTable, tasksTable, runsTable } from "@workspace/db";
 import { z } from "zod/v4";
-import { listPlmProjects, validatePlmProject, PlmError } from "../services/plmProjects.js";
+import { listPlmProjects, validatePlmProject, PlmError, normalizeJiraDomain } from "../services/plmProjects.js";
+import { getConfigs } from "../services/configService.js";
+import { isCustomFieldId, pickCriteriaFields } from "../services/acceptanceCriteria.js";
 import { syncProject } from "../services/syncService.js";
 import { getProjectRepository } from "../services/repoResolver.js";
 import { createPlmWorkItem } from "../services/plmWrite.js";
@@ -45,6 +47,15 @@ const UpdateProjectBody = z.object({
   pinnedOpenaiModel: z.string().max(100).nullable().optional(),
   // Segregation of duties (governance item 6).
   requireSecondApprover: z.boolean().optional(),
+  // The Jira custom field acceptance criteria are read from (0057); null clears
+  // it, and sync falls back to a section of the description.
+  jiraAcField: z
+    .object({
+      id: z.string().refine(isCustomFieldId, "Choose a field from the list."),
+      name: z.string().trim().min(1).max(120),
+    })
+    .nullable()
+    .optional(),
 });
 
 const IdParam = z.object({ id: z.coerce.number().int().positive() });
@@ -433,9 +444,17 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
   // Changing the repository: it must be one the caller owns. The binding is
   // adopted via repositories.project_id (0020); projects.repository_id is
   // deprecated and never written.
-  const { repositoryId: newRepositoryId, confidenceThreshold, ...projectUpdates } = parsed.data;
+  const { repositoryId: newRepositoryId, confidenceThreshold, jiraAcField, ...projectUpdates } = parsed.data;
+  if (jiraAcField !== undefined && project.plmProvider !== "jira") {
+    res.status(400).json({ error: "Only a Jira project reads acceptance criteria from a custom field." });
+    return;
+  }
   // numeric column takes a string.
   const setValues: Partial<typeof projectsTable.$inferInsert> = { ...projectUpdates };
+  if (jiraAcField !== undefined) {
+    setValues.jiraAcFieldId = jiraAcField?.id ?? null;
+    setValues.jiraAcFieldName = jiraAcField?.name ?? null;
+  }
   if (confidenceThreshold != null) setValues.confidenceThreshold = String(confidenceThreshold);
   // Normalize an empty pin to null (unpin) so we never store "" as a model.
   if (setValues.pinnedClaudeModel === "") setValues.pinnedClaudeModel = null;
@@ -553,6 +572,61 @@ router.delete("/projects/:id", async (req, res): Promise<void> => {
 });
 
 // --- Hierarchy sync (Phase 2) -----------------------------------------------
+// ---------------------------------------------------------------------------
+// GET /projects/:id/jira-fields — the custom fields a Jira project's acceptance
+// criteria could be read from (0057), for the picker in project settings.
+// Jira's GET /rest/api/3/field needs only a signed-in user, unlike
+// /field/search, which needs Jira admin. The list is site-wide: Jira has no
+// per-project field list short of one create-screen request per issue type.
+// Same rule as PATCH /projects/:id, since its only use is to make that change.
+// ---------------------------------------------------------------------------
+router.get("/projects/:id/jira-fields", async (req, res): Promise<void> => {
+  const params = IdParam.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: "Invalid project id" });
+    return;
+  }
+  const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, params.data.id));
+  if (
+    !project ||
+    (project.userId !== req.userId &&
+      !canAdminister(
+        { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
+        { ownerUserId: project.userId, teamId: project.teamId },
+      ))
+  ) {
+    res.status(404).json({ error: "Project not found" });
+    return;
+  }
+  if (project.plmProvider !== "jira") {
+    res.status(400).json({ error: "Only a Jira project reads acceptance criteria from a custom field." });
+    return;
+  }
+  const current = project.jiraAcFieldId ? { id: project.jiraAcFieldId, name: project.jiraAcFieldName ?? project.jiraAcFieldId } : null;
+  const c = await getConfigs(req.userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], project.teamId);
+  if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
+    res.status(424).json({ error: "Jira is not connected. Add your Jira credentials in Settings.", current });
+    return;
+  }
+  const unreadable = "Kandryn could not read the field list from Jira. Check the Jira connection in Settings and try again.";
+  try {
+    const auth = `Basic ${Buffer.from(`${c.JIRA_EMAIL}:${c.JIRA_API_TOKEN}`).toString("base64")}`;
+    const r = await fetch(`${normalizeJiraDomain(c.JIRA_DOMAIN)}/rest/api/3/field`, {
+      headers: { Authorization: auth, Accept: "application/json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) {
+      req.log.warn({ projectId: project.id, status: r.status }, "Jira field list request failed");
+      res.status(502).json({ error: unreadable, current });
+      return;
+    }
+    res.json({ fields: pickCriteriaFields(await r.json()), current });
+  } catch (err) {
+    req.log.warn({ projectId: project.id, err }, "Jira field list request threw");
+    res.status(502).json({ error: unreadable, current });
+  }
+});
+
 router.post("/projects/:id/sync", async (req, res): Promise<void> => {
   const params = IdParam.safeParse(req.params);
   if (!params.success) {
@@ -710,6 +784,7 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
       title,
       description: description ?? null,
       acceptanceCriteria: acceptanceCriteria ?? null,
+      acceptanceCriteriaSource: acceptanceCriteria?.trim() ? "kandryn" : null,
       priority,
       status: "open",
       parentId: parent?.id ?? null,
