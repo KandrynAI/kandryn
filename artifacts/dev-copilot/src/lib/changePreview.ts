@@ -40,7 +40,7 @@ export interface PreviewRow {
   files: Array<{ path: string; op: ChangePreviewOp; opLabel: string; rule: string; weak: boolean }>;
   /** "3 files" / "1 file". */
   countLabel: string;
-  /** The kind's detail as served, untouched. Only the Screens area reads it today. */
+  /** The kind's detail as served, untouched. The Screens and Business behavior areas read it. */
   detail: unknown;
 }
 

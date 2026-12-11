@@ -679,6 +679,8 @@ export interface RunSuggestion {
 export interface RunWorkItemSummary {
   externalId: string | null;
   source: string | null;
+  /** Whether the item has acceptance criteria, as the behavior table numbers them. Never the text. */
+  hasAcceptanceCriteria?: boolean;
 }
 
 export interface RunPlanFile {
@@ -962,6 +964,19 @@ export function drawScreenMockup(runId: number, suggestionId: number, redraw: bo
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ redraw }),
+  });
+}
+
+/**
+ * Ask for a suggestion's behavior table (change preview step 3). 200 with the
+ * table, 202 while another request prepares it, 409 when the suggestion did
+ * not apply or changes no business behavior, 424 with no agent key.
+ */
+export function prepareBehaviorTable(runId: number, suggestionId: number, redo: boolean): Promise<{ table: unknown }> {
+  return request<{ table: unknown }>(`/api/runs/${runId}/suggestions/${suggestionId}/behavior-table`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redo }),
   });
 }
 

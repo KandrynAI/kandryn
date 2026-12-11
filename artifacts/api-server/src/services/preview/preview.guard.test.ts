@@ -17,13 +17,14 @@ import { fileURLToPath } from "node:url";
  *     and you get the real values — and running it would execute the
  *     customer's code inside our serverless function. The UI style extractor
  *     (0042) made the same call and parses statically instead.
- *  2. Nothing here may call a model, with ONE exception: `mockupService.ts`,
- *     the screen mockup, which makes one agent call when a reviewer asks for
- *     a drawing. A classification that asks a model is a different feature
- *     with a different cost and a different failure mode, and PV-1 is
- *     specified as rules only. The exception is named here so a second file
- *     cannot join it unnoticed, and the mockup's pure half (`mockupCore.ts`)
- *     is held to the rule like everything else.
+ *  2. Nothing here may call a model, with TWO exceptions: `mockupService.ts`,
+ *     the screen mockup, and `behaviorTableService.ts`, the behavior table.
+ *     Each makes one agent call when a reviewer asks for it. A classification
+ *     that asks a model is a different feature with a different cost and a
+ *     different failure mode, and PV-1 is specified as rules only. The
+ *     exceptions are named here so a third file cannot join them unnoticed,
+ *     and their pure halves (`mockupCore.ts`, `behaviorTableCore.ts`) are held
+ *     to the rule like everything else.
  *  3. Nothing here may use `EXCLUDED_PATH` from `baselineScanCore.ts`. It is
  *     the right exclusion list for a SECURITY scan and the wrong one here: it
  *     excludes `migrations/`, and a migration is the single most important
@@ -97,10 +98,10 @@ test("nothing under services/preview/ can reach a process or an evaluator", () =
   );
 });
 
-/** The one file allowed a model client and the network it needs (the screen mockup's single call). */
-const MODEL_ALLOWED = new Set(["mockupService.ts"]);
+/** The files allowed a model client and the network it needs: each makes one call a reviewer asked for. */
+const MODEL_ALLOWED = new Set(["mockupService.ts", "behaviorTableService.ts"]);
 
-test("nothing under services/preview/ calls a model, except the screen mockup service", () => {
+test("nothing under services/preview/ calls a model, except the screen mockup and behavior table services", () => {
   const banned = [
     "@anthropic-ai/sdk",
     "Anthropic(",
@@ -154,6 +155,29 @@ test("the screen mockup service is the one file with a model client, and it exis
   assert.ok(core, "mockupCore.ts was not scanned");
   for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "messages.create", "fetch(", "@workspace/db"]) {
     assert.ok(!core.code.includes(token), `mockupCore.ts must stay pure (found ${token})`);
+  }
+});
+
+test("the behavior table service has a model client built from the resolved key, and its pure half stays pure", () => {
+  const svc = files.find((f) => f.rel === "behaviorTableService.ts");
+  assert.ok(svc, "behaviorTableService.ts was not scanned");
+  assert.match(svc.code, /new Anthropic\(\{ apiKey \}\)/, "the client is built from the resolved key, never the environment");
+  assert.match(svc.code, /resolveModelKey\(/);
+  assert.match(svc.code, /getModel\("behavior_table"\)/, "the model id comes from the settings, never a literal");
+  const core = files.find((f) => f.rel === "behaviorTableCore.ts");
+  assert.ok(core, "behaviorTableCore.ts was not scanned");
+  for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "messages.create", "fetch(", "@workspace/db"]) {
+    assert.ok(!core.code.includes(token), `behaviorTableCore.ts must stay pure (found ${token})`);
+  }
+});
+
+test("the behavior table never writes the reserved \"observed\" basis", () => {
+  // "observed" belongs to a later step that runs the change in a sandbox.
+  // Nothing here runs anything, so the word may not appear as a value.
+  for (const rel of ["behaviorTableCore.ts", "behaviorTableService.ts"]) {
+    const f = files.find((x) => x.rel === rel);
+    assert.ok(f, `${rel} was not scanned`);
+    assert.ok(!/["'`]observed["'`]/.test(f.code), `${rel} writes the "observed" basis`);
   }
 });
 

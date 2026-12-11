@@ -102,6 +102,20 @@ function prepareFile(input: ClassifyFileInput, stack: StackProfile | null): Rule
   };
 }
 
+const PATH_EXCLUSIONS = new Set(["ignore.test", "ignore.docs", "ignore.lockfile"]);
+
+/**
+ * The ignore reason a path alone earns when it is a test, a document or a
+ * lockfile ("test file", "documentation", "lockfile"), else null. The same
+ * rules the classifier ignores those files by, for a later step that must
+ * never send one (the behavior table).
+ */
+export function excludedByPath(path: string): string | null {
+  const f = prepareFile({ filePath: path, op: "edit", content: "" }, null);
+  if (!f) return null;
+  return IGNORE_RULES.find((r) => PATH_EXCLUSIONS.has(r.id) && safeMatch(r.match, f))?.reason ?? null;
+}
+
 /**
  * Classify a suggestion's change set.
  *

@@ -16,7 +16,7 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, type SQL } from "drizzle-orm";
 import { db, runsTable, suggestionsTable } from "@workspace/db";
 import { logger } from "../../lib/logger.js";
 import type {
@@ -35,6 +35,7 @@ import { loadSuggestionFiles } from "../suggestionFiles.js";
 import { buildStyleGuideBlock } from "../uiStyle/styleGuide.js";
 import { loadProfileForRun } from "../uiStyleService.js";
 import { canDrawScreenMockup } from "./entitlement.js";
+import { claimDetailSql, completeDetailSql, rowCount, withKindDetail } from "./detailClaim.js";
 import {
   DRAWING_STALE_MS,
   MOCKUP_CALL_TIMEOUT_MS,
@@ -60,63 +61,35 @@ import {
 
 // ---------------------------------------------------------------------------
 // The claim. One conditional UPDATE inside the preview jsonb, no new column.
-//
-// The ui kind sits at a different index in `kinds` from one suggestion to the
-// next, so the array is rebuilt with the ui entry's `detail.mockup` replaced.
-// The WHERE clause is what makes it a claim: Postgres re-checks it against
-// the committed row when two requests race on the same suggestion (READ
-// COMMITTED re-evaluation), so exactly one of them updates a row.
+// The SQL is shared with the behavior table (`detailClaim.ts`); these keep the
+// signatures the data-layer race check (scripts/preview-verify) calls.
 // ---------------------------------------------------------------------------
 
 /** The preview with the ui kind's `detail.mockup` replaced. Exported for the data-layer race check. */
 export function withMockup(mockup: ScreenMockup): SQL {
-  return sql`jsonb_set(s.preview, '{kinds}', (
-    SELECT jsonb_agg(
-      CASE WHEN e.k->>'kind' = 'ui'
-        THEN jsonb_set(e.k, '{detail}',
-          COALESCE(NULLIF(e.k->'detail', 'null'::jsonb), '{}'::jsonb)
-            || jsonb_build_object('mockup', ${JSON.stringify(mockup)}::jsonb))
-        ELSE e.k END
-      ORDER BY e.ord)
-    FROM jsonb_array_elements(s.preview->'kinds') WITH ORDINALITY AS e(k, ord)))`;
+  return withKindDetail("ui", "mockup", mockup);
 }
 
 /**
  * Claim the drawing. Succeeds only when the suggestion has a Screens area and
  * no fresh drawing is in progress; without `redraw`, a ready drawing also
- * refuses. Timestamps are ISO strings written only by this file, so comparing
- * them as text orders them correctly and a hand-edited value cannot make the
- * cast fail.
+ * refuses.
  */
 export function claimMockupSql(suggestionId: number, requestedAt: string, redraw: boolean, staleBefore: string): SQL {
-  const drawing = emptyMockup("drawing", requestedAt);
-  return sql`UPDATE suggestions s SET preview = ${withMockup(drawing)}
-    WHERE s.id = ${suggestionId}
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.preview->'kinds') u WHERE u->>'kind' = 'ui')
-      AND NOT EXISTS (
-        SELECT 1 FROM jsonb_array_elements(s.preview->'kinds') u
-        WHERE u->>'kind' = 'ui' AND (
-          (u#>>'{detail,mockup,status}' = 'drawing'
-             AND COALESCE(u#>>'{detail,mockup,requestedAt}', '') >= ${staleBefore})
-          OR (${redraw}::boolean IS FALSE AND u#>>'{detail,mockup,status}' = 'ready')))
-    RETURNING s.id`;
+  return claimDetailSql({
+    suggestionId,
+    kind: "ui",
+    key: "mockup",
+    busy: "drawing",
+    record: emptyMockup("drawing", requestedAt),
+    redo: redraw,
+    staleBefore,
+  });
 }
 
 /** Store the finished drawing, but only over OUR claim: a stale claim someone else took is left alone. */
 export function completeMockupSql(suggestionId: number, requestedAt: string, record: ScreenMockup): SQL {
-  return sql`UPDATE suggestions s SET preview = ${withMockup(record)}
-    WHERE s.id = ${suggestionId}
-      AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements(s.preview->'kinds') u
-        WHERE u->>'kind' = 'ui'
-          AND u#>>'{detail,mockup,status}' = 'drawing'
-          AND u#>>'{detail,mockup,requestedAt}' = ${requestedAt})
-    RETURNING s.id`;
-}
-
-function rowCount(res: unknown): number {
-  const rows = Array.isArray(res) ? res : ((res as { rows?: unknown[] })?.rows ?? []);
-  return rows.length;
+  return completeDetailSql({ suggestionId, kind: "ui", key: "mockup", busy: "drawing", requestedAt, record });
 }
 
 // ---------------------------------------------------------------------------

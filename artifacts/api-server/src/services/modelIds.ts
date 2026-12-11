@@ -39,6 +39,8 @@ export const DOMAIN_EXTRACTION_MODEL = SONNET;
 export const SEQUENCE_IMPACT_MODEL = SONNET;
 /** The screen mockup (PV-1 step 2). */
 export const SCREEN_MOCKUP_MODEL = SONNET;
+/** The behavior table (change preview step 3). */
+export const BEHAVIOR_TABLE_MODEL = SONNET;
 
 /** The model Aegis scans with by default. */
 export const AEGIS_MODEL = "claude-fable-5";
@@ -116,6 +118,7 @@ export const MODEL_PURPOSES = [
   "domain_extraction",
   "sequence_impact",
   "screen_mockup",
+  "behavior_table",
   "aegis",
   "aegis_zdr",
 ] as const;
@@ -167,6 +170,7 @@ export const MODEL_DEFAULTS: Readonly<Record<ModelPurpose, ModelDefault>> = {
   domain_extraction: anthropic(DOMAIN_EXTRACTION_MODEL),
   sequence_impact: anthropic(SEQUENCE_IMPACT_MODEL),
   screen_mockup: anthropic(SCREEN_MOCKUP_MODEL),
+  behavior_table: anthropic(BEHAVIOR_TABLE_MODEL),
   aegis: anthropic(AEGIS_MODEL, false),
   aegis_zdr: anthropic(AEGIS_ZDR_MODEL, false),
 };
@@ -188,6 +192,7 @@ export function modelIdsInUse(): Record<string, string> {
     domainExtraction: DOMAIN_EXTRACTION_MODEL,
     sequenceImpact: SEQUENCE_IMPACT_MODEL,
     screenMockup: SCREEN_MOCKUP_MODEL,
+    behaviorTable: BEHAVIOR_TABLE_MODEL,
     aegis: AEGIS_MODEL,
     aegisZdr: AEGIS_ZDR_MODEL,
   };

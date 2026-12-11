@@ -18,6 +18,7 @@ import { failureFromBody, failureLine as serverFailureLine, failureOrMessage, fa
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
+import { anyBehaviorPreparing } from "@/lib/behaviorTable";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { useAuth } from "@clerk/react";
 import { useTeam } from "@/context/TeamContext";
@@ -239,7 +240,8 @@ export default function RunDetailPage() {
       data.run.reviewStatus === "running" ||
       data.run.securityScanStatus === "running" ||
       data.run.runbookStatus === "running" ||
-      anyMockupDrawing(data.suggestions);
+      anyMockupDrawing(data.suggestions) ||
+      anyBehaviorPreparing(data.suggestions);
     if (!active) return;
     // Interval, not a one-shot timeout: a single failed poll leaves `data`
     // unchanged, so this effect does not re-run — a timeout would never be
@@ -865,6 +867,7 @@ export default function RunDetailPage() {
               profile: screensProfile,
               onChanged: () => load(true),
               setupHref: isAdmin ? profileSetupHref(run.projectId) : null,
+              hasAcceptanceCriteria: data.workItem?.hasAcceptanceCriteria ?? null,
             }}
           />
         </div>

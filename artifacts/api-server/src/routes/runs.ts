@@ -35,6 +35,8 @@ import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
 import { classifyAgentFailure, describeFailure, forKeySource, publicRun } from "../services/failureCopy.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
+import { publicBehaviorPreview, requestBehaviorTable } from "../services/preview/behaviorTableService.js";
+import { splitCriteria } from "../services/preview/behaviorTableCore.js";
 
 const router: IRouter = Router();
 
@@ -394,10 +396,15 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
 
   // Minimal work-item summary so the client can gate PLM actions (e.g. pushing
   // test cases) on the item's real PLM-link state instead of assuming it.
-  const [workItem] = await db
-    .select({ externalId: tasksTable.externalId, source: tasksTable.source })
+  const [item] = await db
+    .select({ externalId: tasksTable.externalId, source: tasksTable.source, acceptanceCriteria: tasksTable.acceptanceCriteria })
     .from(tasksTable)
     .where(eq(tasksTable.id, run.workItemId));
+  // Whether the item has acceptance criteria, as the behavior table numbers
+  // them, so the card can say so before a table is prepared. Never the text.
+  const workItem = item
+    ? { externalId: item.externalId, source: item.source, hasAcceptanceCriteria: splitCriteria(item.acceptanceCriteria).criteria.length > 0 }
+    : undefined;
 
   const detailFiles = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   const plan = await loadRunPlanDTO(run.id);
@@ -413,8 +420,9 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       // way out as well as on the way in: a row written by another version, or
       // edited by hand, must not be able to break the run page.
       // A screen mockup's failure is served as the fixed sentence and action,
-      // and a drawing claim that went stale reads as timed out.
-      preview: publicPreviewDetail(safePreview(s.preview)),
+      // and a drawing claim that went stale reads as timed out. The behavior
+      // table is served the same way.
+      preview: publicBehaviorPreview(publicPreviewDetail(safePreview(s.preview))),
       previewStatus: safePreviewStatus(s.previewStatus),
     })),
     workItem: workItem ?? null,
@@ -1004,6 +1012,35 @@ router.post("/runs/:runId/suggestions/:suggestionId/screen-mockup", async (req, 
     userId: req.userId,
     isAdmin: req.teamRole === "admin",
     redraw: body.data.redraw === true,
+  });
+  res.status(result.status).json(result.body);
+});
+
+// ---------------------------------------------------------------------------
+// POST /runs/:runId/suggestions/:suggestionId/behavior-table
+//
+// One agent call, on request: a table of scenarios with the result before and
+// after the change, read from the code against the acceptance criteria.
+// Nothing is run. Never inside a run, never a commit gate, no effect on
+// ranking. Owner-only to prepare; read back through GET /runs/:id under that
+// route's rule. 200 with a stored table (or the one this request prepared),
+// 202 while another request is preparing one. `{ redo: true }` replaces it.
+// ---------------------------------------------------------------------------
+const BehaviorBody = z.object({ redo: z.boolean().optional() });
+
+router.post("/runs/:runId/suggestions/:suggestionId/behavior-table", async (req, res): Promise<void> => {
+  const params = MockupParams.safeParse(req.params);
+  const body = BehaviorBody.safeParse(req.body ?? {});
+  if (!params.success || !body.success) {
+    res.status(400).json({ error: "Invalid request." });
+    return;
+  }
+  const result = await requestBehaviorTable({
+    runId: params.data.runId,
+    suggestionId: params.data.suggestionId,
+    userId: req.userId,
+    isAdmin: req.teamRole === "admin",
+    redo: body.data.redo === true,
   });
   res.status(result.status).json(result.body);
 });

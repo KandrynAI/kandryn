@@ -25,6 +25,7 @@ import { parseExtraction } from "./domainExtractCore.js";
 import { ImpactAnalysisSchema } from "./sequenceImpact.js";
 import { ReplySchema as MockupReplySchema } from "./preview/mockupCore.js";
 import { parseFileScan } from "./aegisService.js";
+import { checkBehaviorRows, parseBehaviorReply } from "./preview/behaviorTableCore.js";
 
 /** Per call. Several may run inside one dispatcher tick, which has 300 s in all. */
 export const SMOKE_TIMEOUT_MS = 20_000;
@@ -126,6 +127,26 @@ export const SMOKE_SPECS: Readonly<Record<ModelPurpose, SmokeSpec>> = {
   screen_mockup: {
     fixture: { screens: [{ path: "smoke.html", before: null, after: { bodyHtml: "<p>ok</p>" } }] },
     parse: (raw) => MockupReplySchema.safeParse(json(raw)).success,
+    thinkingOff: true,
+    maxTokens: 512,
+  },
+  behavior_table: {
+    fixture: {
+      rows: [
+        {
+          scenario: "ok",
+          before: { value: "ok", basis: "expected" },
+          after: { value: "ok", basis: "expected" },
+          criterion: 1,
+          files: ["smoke.ts"],
+        },
+      ],
+      assumptions: [],
+    },
+    // The real parser and the real row checks: the row survives only if the
+    // shape, the criterion and the cited path all came back intact.
+    parse: (raw) =>
+      checkBehaviorRows(parseBehaviorReply(raw), [{ n: 1, text: "ok" }], ["smoke.ts"]).rows[0]?.criterion === 1,
     thinkingOff: true,
     maxTokens: 512,
   },

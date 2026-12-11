@@ -18,6 +18,13 @@ It needs `DATABASE_URL`, truncates `suggestions`, `runs`, `tasks` and
 `../sequence-verify/README.md`. No trigger or hand-applied migration is
 needed: `drizzle-kit push` is enough.
 
+`behaviorClaim.ts` covers the behavior table's "preparing" claim the same way.
+The claim SQL is shared (`src/services/preview/detailClaim.ts`, keyed on the
+kind and the detail key), so it also checks that a drawing in progress and a
+table in progress on one suggestion do not disturb each other. Check 7b plants
+the same regression.
+
 ```sh
 CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/mockupClaim.ts
+CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/behaviorClaim.ts
 ```

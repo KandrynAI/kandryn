@@ -48,6 +48,15 @@ export type FailureCode =
   | "mockup_failed"
   | "mockup_not_applicable"
   | "mockup_no_source"
+  // Behavior table (a table a reviewer asked for, never part of a run).
+  | "behavior_not_applicable"
+  | "behavior_no_kind"
+  | "behavior_no_source"
+  | "behavior_no_rows"
+  | "behavior_unreadable"
+  | "behavior_too_large"
+  | "behavior_timed_out"
+  | "behavior_failed"
   | "unknown";
 
 export interface FailureCopy {
@@ -182,6 +191,38 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   mockup_no_source: {
     sentence: "None of the screens in this suggestion had source that could be drawn.",
     action: "Review these screens in the code changes instead.",
+  },
+  behavior_not_applicable: {
+    sentence: "This suggestion did not apply, so there is no behavior to describe.",
+    action: "Select a suggestion that applied, or re-run this item.",
+  },
+  behavior_no_kind: {
+    sentence: "This suggestion does not change business behavior, so there is no table to prepare.",
+    action: "No action is needed.",
+  },
+  behavior_no_source: {
+    sentence: "None of the behavior files in this suggestion had content that could be read.",
+    action: "Review these files in the code changes instead.",
+  },
+  behavior_no_rows: {
+    sentence: "No scenario could be stated from this change and its acceptance criteria.",
+    action: "Try again, or review the change in the code.",
+  },
+  behavior_unreadable: {
+    sentence: "The table came back in a form Kandryn could not read.",
+    action: "Try again.",
+  },
+  behavior_too_large: {
+    sentence: "The table for this change was larger than Kandryn keeps, so none of it was stored.",
+    action: "Review the change in the code instead.",
+  },
+  behavior_timed_out: {
+    sentence: "Preparing the table took too long and was stopped.",
+    action: "Try again.",
+  },
+  behavior_failed: {
+    sentence: "The behavior table could not be prepared.",
+    action: "Try again.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

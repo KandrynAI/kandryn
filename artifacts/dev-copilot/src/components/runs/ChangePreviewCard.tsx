@@ -12,6 +12,7 @@ import {
   suggestionApplied,
 } from "@/lib/changePreview";
 import { ScreensDetail, type ScreensProfile } from "./ScreensDetail";
+import { BehaviorDetail } from "./BehaviorDetail";
 
 /** What the Screens area needs beyond the suggestion: whose run it is, and the style profile. */
 export interface ScreensContext {
@@ -21,6 +22,8 @@ export interface ScreensContext {
   onChanged: () => void;
   /** Where a workspace admin sets up the UI style profile; null for everyone else. */
   setupHref?: string | null;
+  /** Whether the run's work item has acceptance criteria; null when not known. */
+  hasAcceptanceCriteria?: boolean | null;
 }
 
 /**
@@ -179,6 +182,19 @@ export function ChangePreviewCard({
                       onChanged={screens.onChanged}
                       applied={suggestionApplied(suggestion)}
                       setupHref={screens.setupHref ?? null}
+                    />
+                  )}
+
+                  {isOpen && row.kind === "behavior" && screens && suggestion && (
+                    <BehaviorDetail
+                      runId={screens.runId}
+                      suggestionId={suggestion.id}
+                      behaviorFiles={row.files.map((f) => ({ path: f.path, op: f.op, rule: f.rule }))}
+                      detail={row.detail}
+                      isOwner={screens.isOwner}
+                      onChanged={screens.onChanged}
+                      applied={suggestionApplied(suggestion)}
+                      hasAcceptanceCriteria={screens.hasAcceptanceCriteria ?? null}
                     />
                   )}
                 </div>

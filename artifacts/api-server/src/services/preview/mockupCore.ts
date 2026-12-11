@@ -486,6 +486,21 @@ export const SAMPLE_DATA_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 const SAMPLE_EMAIL_DOMAINS = new Set(["example.com", "example.org"]);
 
+/**
+ * The name of the first sample-data rule a text breaks, or null: a long digit
+ * run, a grouped card number, a US SSN shape, or an email outside the example
+ * domains. Shared with the behavior table, which applies it per row.
+ */
+export function sampleDataProblem(text: string): string | null {
+  for (const [name, re] of SAMPLE_DATA_PATTERNS) {
+    if (re.test(text)) return name;
+  }
+  for (const m of text.matchAll(EMAIL)) {
+    if (!SAMPLE_EMAIL_DOMAINS.has(m[1].toLowerCase())) return "email";
+  }
+  return null;
+}
+
 export type GateResult =
   | { ok: true; screens: MockupScreen[]; droppedVars: number }
   | { ok: false; gate: "marker" | "sample_data"; pattern: string };
@@ -521,12 +536,8 @@ export function gateMockup(screens: MockupScreen[], tokenNames: Iterable<string>
       for (const [name, re] of MARKER_PATTERNS) {
         if (re.test(text)) return { ok: false, gate: "marker", pattern: name };
       }
-      for (const [name, re] of SAMPLE_DATA_PATTERNS) {
-        if (re.test(text)) return { ok: false, gate: "sample_data", pattern: name };
-      }
-      for (const m of text.matchAll(EMAIL)) {
-        if (!SAMPLE_EMAIL_DOMAINS.has(m[1].toLowerCase())) return { ok: false, gate: "sample_data", pattern: "email" };
-      }
+      const sample = sampleDataProblem(text);
+      if (sample) return { ok: false, gate: "sample_data", pattern: sample };
     }
   }
   const known = new Set(tokenNames);

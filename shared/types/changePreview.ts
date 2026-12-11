@@ -14,7 +14,10 @@
  *    stylesheet declarations that changed (selector, property, value) and,
  *    only when a reviewer asks for one, a model-drawn illustration of the
  *    screen. That illustration is untrusted model output and is rendered only
- *    inside the sandboxed frame, never in our own page.
+ *    inside the sandboxed frame, never in our own page. The Business behavior
+ *    area's `detail` (`BehaviorPreviewDetail`, step 3) stores no file content
+ *    either: only short scenario and value text an agent wrote on request,
+ *    shown as plain text, never as markup.
  *  - `failure.message` is a fixed sentence chosen by code. Never a raw error,
  *    never anything a customer or a model wrote.
  */
@@ -61,9 +64,12 @@ export interface ChangePreviewKind {
   files: ChangePreviewFile[];
   /**
    * Filled by later steps. Null for every kind except `ui`, which carries the
-   * style changes (always, once computed) and the screen mockup (on request).
+   * style changes (always, once computed) and the screen mockup (on request),
+   * and `behavior`, which carries the behavior table (on request). One merged
+   * type rather than a union so a reader of either kind needs no narrowing;
+   * every field is optional and each kind only ever writes its own.
    */
-  detail: UiPreviewDetail | null;
+  detail: (UiPreviewDetail & BehaviorPreviewDetail) | null;
 }
 
 /** One stylesheet declaration that was added, removed or changed. */
@@ -149,6 +155,69 @@ export interface ScreenMockup {
 export interface UiPreviewDetail {
   styleChanges?: StyleChanges;
   mockup?: ScreenMockup;
+}
+
+/**
+ * Where a behavior table value came from. "observed" is reserved for a later
+ * step that runs the change in a sandbox; nothing writes it today, and the
+ * behavior table step must never write it.
+ */
+export type BehaviorBasis = "expected" | "unknown" | "observed";
+
+export interface BehaviorValue {
+  /** A short value a business reader understands. Null exactly when the basis is "unknown". */
+  value: string | null;
+  basis: BehaviorBasis;
+  /** Why a value is unknown, or a short qualifier. */
+  note?: string;
+}
+
+export interface BehaviorRow {
+  scenario: string;
+  before: BehaviorValue;
+  after: BehaviorValue;
+  /** The acceptance criterion this row demonstrates (`BehaviorCriterion.n`), or null. */
+  criterion: number | null;
+  /** Paths of the changed files the scenario relies on. Every one was sent to the agent. */
+  files: string[];
+}
+
+/** One acceptance criterion, numbered by Kandryn's splitter (no model). */
+export interface BehaviorCriterion {
+  n: number;
+  text: string;
+  /** The text was cut at the per-criterion limit. */
+  truncated?: boolean;
+}
+
+/** Why a behavior file was not sent to the agent. */
+export type BehaviorNotReadReason = "limit" | "too_large" | "deleted" | "unreadable" | "excluded";
+
+export type BehaviorTableStatus = "none" | "preparing" | "ready" | "failed" | "too_large";
+
+export interface BehaviorTable {
+  status: BehaviorTableStatus;
+  /** ISO 8601. When the current table was claimed. */
+  requestedAt?: string;
+  completedAt?: string;
+  criteria: BehaviorCriterion[];
+  /** The work item had more criteria than are kept. */
+  criteriaCapped?: boolean;
+  rows: BehaviorRow[];
+  /** Criteria numbers no row cites. Computed by Kandryn, never taken from the reply. */
+  uncovered: number[];
+  assumptions: string[];
+  /** A list or a text was cut at its limit. */
+  trimmed?: boolean;
+  /** Paths sent to the agent. */
+  filesRead: string[];
+  notRead: Array<{ path: string; reason: BehaviorNotReadReason }>;
+  /** A `services/failureCopy.ts` code. Never a raw error. */
+  failure?: { code: string };
+}
+
+export interface BehaviorPreviewDetail {
+  table?: BehaviorTable;
 }
 
 /** A file deliberately left out, with why. */
