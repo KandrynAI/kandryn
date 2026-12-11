@@ -9,6 +9,7 @@ process.env.DATABASE_URL ??= "postgres://test:test@localhost:5432/test";
 const { requestBehaviorTable, publicTable, publicBehaviorPreview } = await import("./behaviorTableService.js");
 type Deps = import("./behaviorTableService.js").BehaviorDeps;
 const { computeFileDiff } = await import("../diffService.js");
+const { throwIfDeclined } = await import("../failureCopy.js");
 const { PREPARING_STALE_MS, BEHAVIOR_CALL_BUDGET_MS } = await import("./behaviorTableCore.js");
 
 /**
@@ -371,4 +372,20 @@ test("route: concerns reach the stored table, likely first, apart from the rows"
     ["check", "The link points to a page that is not in this change."],
   ]);
   assert.match(w.calls[0], /Developer observations a reviewer should check before committing go in "concerns"/);
+});
+
+test("B5: a declined reply is behavior_declined, with an action that fits a table, and no retry", async () => {
+  let calls = 0;
+  const w = world({
+    callModel: async () => {
+      calls += 1;
+      throwIfDeclined({ type: "message", role: "assistant", content: [], stop_reason: "refusal", stop_sequence: null });
+      return { text: "", stopReason: "refusal" };
+    },
+  });
+  const t = tableBody((await requestBehaviorTable(req(), w.deps)).body);
+  assert.equal(calls, 1);
+  assert.equal(t.failure?.code, "behavior_declined");
+  assert.equal(t.failure?.sentence, "The agent declined this request.");
+  assert.equal(t.failure?.action, "Review the change in the code instead.");
 });

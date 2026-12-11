@@ -339,20 +339,29 @@ function FailureNotice({ failure }: { failure: FailureCopy }) {
 
 /* ------------------------------------------------------------- invalid panel */
 
+/** B7: the control that hides the agent's own failed edit, closed by default. */
+const SHOW_ATTEMPTED_EDIT = "Show the attempted edit";
+
 function InvalidFile({ file }: { file: SuggestionFile }) {
   const [label, ...rest] = (file.applyError ?? "This change could not be applied.").split("\n\n");
   const search = rest.join("\n\n");
+  // Amber, not red: a change that did not apply is a caution about this
+  // candidate, never a failure of the run. The agent's own edit text is
+  // behind a control, closed, so it does not read as Kandryn's explanation.
   return (
-    <div style={{ border: "1px solid var(--c-red)", background: "var(--c-red-bg)", borderRadius: 6, padding: "12px 14px" }}>
+    <div style={{ border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "12px 14px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <AlertTriangle size={14} style={{ color: "var(--c-red)" }} />
-        <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-red)" }}>This change could not be applied.</span>
+        <AlertTriangle size={14} style={{ color: "var(--c-amber)" }} />
+        <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>This change could not be applied.</span>
       </div>
       <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5, margin: "0 0 8px" }}>{label}</p>
       {search && (
-        <pre style={{ margin: 0, padding: "10px 12px", background: "var(--c-diff-surface)", color: "var(--c-diff-fg)", border: "1px solid var(--c-diff-border)", borderRadius: 4, fontFamily: "var(--mono)", fontSize: 12, lineHeight: 1.5, overflowX: "auto" }}>
-          <code>{search}</code>
-        </pre>
+        <details>
+          <summary style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", cursor: "pointer" }}>{SHOW_ATTEMPTED_EDIT}</summary>
+          <pre style={{ margin: "6px 0 0", padding: "10px 12px", background: "var(--c-diff-surface)", color: "var(--c-diff-fg)", border: "1px solid var(--c-diff-border)", borderRadius: 4, fontFamily: "var(--mono)", fontSize: 12, lineHeight: 1.5, overflowX: "auto" }}>
+            <code>{search}</code>
+          </pre>
+        </details>
       )}
     </div>
   );

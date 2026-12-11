@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
+import { throwIfDeclined } from "./failureCopy.js";
 import type {
   NarratiaResult,
   RunbookTarget,
@@ -162,6 +163,7 @@ export async function runNarratia(
       messages: [{ role: "user", content: NARRATIA_PROMPT(input) }],
     })
     .catch(onModelError(model));
+  throwIfDeclined(response);
 
   const markdown = response.content
     .filter((b) => b.type === "text")

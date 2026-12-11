@@ -28,6 +28,7 @@ export type FailureCode =
   | "model_unavailable"
   | "model_no_access"
   | "database_error"
+  | "declined"
   // Run-level (the whole run stopped).
   | "no_agent_output"
   | "work_item_missing"
@@ -48,6 +49,7 @@ export type FailureCode =
   | "mockup_failed"
   | "mockup_not_applicable"
   | "mockup_no_source"
+  | "mockup_declined"
   // Behavior table (a table a reviewer asked for, never part of a run).
   | "behavior_not_applicable"
   | "behavior_no_kind"
@@ -57,6 +59,7 @@ export type FailureCode =
   | "behavior_too_large"
   | "behavior_timed_out"
   | "behavior_failed"
+  | "behavior_declined"
   | "unknown";
 
 export interface FailureCopy {
@@ -115,6 +118,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   model_no_access: {
     sentence: "The agent key for this workspace cannot use the model this step needs.",
     action: "Ask a workspace admin to check the agent key in Settings, Workspace, Agents.",
+  },
+  declined: {
+    sentence: "The agent declined this request.",
+    action: "Review the wording of the work item, then re-run.",
   },
   database_error: {
     sentence: "Kandryn could not reach its database.",
@@ -192,6 +199,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "None of the screens in this suggestion had source that could be drawn.",
     action: "Review these screens in the code changes instead.",
   },
+  mockup_declined: {
+    sentence: "The agent declined this request.",
+    action: "Review these screens in the code changes instead.",
+  },
   behavior_not_applicable: {
     sentence: "This suggestion did not apply, so there is no behavior to describe.",
     action: "Select a suggestion that applied, or re-run this item.",
@@ -224,6 +235,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "The behavior table could not be prepared.",
     action: "Try again.",
   },
+  behavior_declined: {
+    sentence: "The agent declined this request.",
+    action: "Review the change in the code instead.",
+  },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",
     action: RERUN,
@@ -252,6 +267,37 @@ function messageOf(err: unknown): string {
   return "";
 }
 
+const DECLINED_ERROR_NAME = "DeclinedError";
+
+/**
+ * A provider answered normally (HTTP 200) with a stop reason that says it
+ * declined to do the work: Anthropic's `stop_reason: "refusal"`, OpenAI's
+ * `finish_reason: "content_filter"`. Reading `content` from such a reply gives
+ * an empty or partial string, which then surfaces as a parse error, so the
+ * reader is told "could not be read" when the truth is "would not". Thrown by
+ * `throwIfDeclined`, classified as `declined`.
+ */
+export class DeclinedError extends Error {
+  constructor(public readonly stopReason: string) {
+    super(`The provider declined the request (stop reason ${stopReason}).`);
+    this.name = DECLINED_ERROR_NAME;
+  }
+}
+
+/**
+ * THE one place a declined reply is recognised (B5). Takes either SDK's reply
+ * as it arrives: an Anthropic message (`stop_reason`) or an OpenAI chat
+ * completion (`choices[0].finish_reason`). Every call site that reads a
+ * reply's text calls this first.
+ */
+export function throwIfDeclined(reply: unknown): void {
+  const stop = field(reply, "stop_reason");
+  if (stop === "refusal") throw new DeclinedError(stop);
+  const choices = field(reply, "choices");
+  const finish = Array.isArray(choices) ? field(choices[0], "finish_reason") : undefined;
+  if (finish === "content_filter") throw new DeclinedError(finish);
+}
+
 const PG_SQLSTATE = /^[0-9A-Z]{5}$/;
 
 /**
@@ -263,6 +309,10 @@ export function classifyAgentFailure(err: unknown): FailureCode {
   const name = String(field(err, "name") ?? "");
   const status = Number(field(err, "status"));
   const causeCode = field(field(err, "cause"), "code");
+
+  // A normal reply whose stop reason says the provider declined (B5). Before
+  // the parse-error shapes below, which an empty declined reply would match.
+  if (name === DECLINED_ERROR_NAME) return "declined";
 
   // Ours: aiService says so when a reply hit the token ceiling.
   if (/token ceiling and was cut off/i.test(msg)) return "output_too_large";

@@ -33,7 +33,16 @@ import { sequenceOverridesTable } from "@workspace/db";
 import { OVERRIDE_REASON_CATEGORIES } from "../../../../shared/types/sequence.js";
 import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
-import { classifyAgentFailure, describeFailure, forKeySource, publicRun } from "../services/failureCopy.js";
+import { classifyAgentFailure, describeFailure, forKeySource, publicRun, type FailureCode } from "../services/failureCopy.js";
+import {
+  claimReviewSql,
+  claimRunbookSql,
+  NARRATIA_AGENT,
+  REVIEW_CLAIM_STALE_MS,
+  VERIA_AGENT,
+  withAgentFailure,
+} from "../services/postCommitClaim.js";
+import { rowCount } from "../services/preview/detailClaim.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 import { publicBehaviorPreview, requestBehaviorTable } from "../services/preview/behaviorTableService.js";
 import { splitCriteria } from "../services/preview/behaviorTableCore.js";
@@ -1075,15 +1084,29 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
     return;
   }
 
-  // Mark running before the AI call (prevents double-dispatch).
-  await db.update(runsTable).set({ reviewStatus: "running" }).where(eq(runsTable.id, runId));
+  // Claim before the AI call (B4): one conditional UPDATE, so of two requests
+  // racing here only one calls the model. A claim over five minutes old (or a
+  // "running" row with no claim time) may be taken again.
+  const claimedAt = new Date();
+  const staleBefore = new Date(claimedAt.getTime() - REVIEW_CLAIM_STALE_MS);
+  if (rowCount(await db.execute(claimReviewSql(runId, req.userId, claimedAt.toISOString(), staleBefore.toISOString()))) !== 1) {
+    res.status(202).json({ message: "Veria is already running on this run." });
+    return;
+  }
+  // The review failed: the claim's time is cleared and the code is kept, so
+  // the sentence and action beside Retry survive a reload (B3).
+  const reviewFailed = (code: FailureCode | null) =>
+    db
+      .update(runsTable)
+      .set({ reviewStatus: "failed", review: null, agentFailures: withAgentFailure(VERIA_AGENT, code) })
+      .where(eq(runsTable.id, runId));
 
   const [suggestion] = await db
     .select()
     .from(suggestionsTable)
     .where(eq(suggestionsTable.id, run.committedSuggestionId));
   if (!suggestion) {
-    await db.update(runsTable).set({ reviewStatus: "failed" }).where(eq(runsTable.id, runId));
+    await reviewFailed(null);
     res.status(404).json({ error: "Committed suggestion record not found." });
     return;
   }
@@ -1102,7 +1125,7 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
   // committed change funds that call. Only the SOURCE of the key is new.
   const agentKey = await resolveModelKey(req.userId, "anthropic");
   if (!agentKey.key) {
-    await db.update(runsTable).set({ reviewStatus: "failed" }).where(eq(runsTable.id, runId));
+    await reviewFailed("no_credentials");
     res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
     return;
   }
@@ -1130,7 +1153,10 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
       { anthropicApiKey: agentKey.key },
     );
 
-    await db.update(runsTable).set({ review, reviewStatus: "done" }).where(eq(runsTable.id, runId));
+    await db
+      .update(runsTable)
+      .set({ review, reviewStatus: "done", agentFailures: withAgentFailure(VERIA_AGENT, null) })
+      .where(eq(runsTable.id, runId));
     // One event per finding: its TYPE, its severity and its file path — the
     // path already validated against the real change set by
     // `validateFindingPaths`. Never `title` or `detail`, both model prose.
@@ -1153,7 +1179,9 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
     res.status(200).json({ review });
   } catch (err) {
     req.log.error({ err, runId }, "Veria review failed");
-    await db.update(runsTable).set({ reviewStatus: "failed" }).where(eq(runsTable.id, runId));
+    // The only VeriaError the review throws is the output-ceiling one.
+    const code = err instanceof VeriaError ? "output_too_large" : forKeySource(classifyAgentFailure(err), agentKey.source);
+    await reviewFailed(code);
     emitter.emit({
       agent: "veria",
       type: "stage.failed",
@@ -1168,7 +1196,7 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
       res.status(err.status).json({ error: err.message });
       return;
     }
-    const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
+    const failure = describeFailure(code);
     res.status(502).json({ error: failure.sentence, failure });
   }
 });
@@ -1531,14 +1559,24 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     return;
   }
 
-  await db.update(runsTable).set({ runbookStatus: "running", runbookTarget: target }).where(eq(runsTable.id, runId));
+  // The same conditional claim as Veria's (B4). There is no column to hold
+  // the claim's time, so a stale "running" runbook is not reclaimed here.
+  if (rowCount(await db.execute(claimRunbookSql(runId, req.userId, target))) !== 1) {
+    res.status(202).json({ message: "Narratia is already generating." });
+    return;
+  }
+  const runbookFailed = (code: FailureCode | null) =>
+    db
+      .update(runsTable)
+      .set({ runbookStatus: "failed", agentFailures: withAgentFailure(NARRATIA_AGENT, code) })
+      .where(eq(runsTable.id, runId));
 
   const [suggestion] = await db
     .select()
     .from(suggestionsTable)
     .where(eq(suggestionsTable.id, run.committedSuggestionId));
   if (!suggestion) {
-    await db.update(runsTable).set({ runbookStatus: "failed" }).where(eq(runsTable.id, runId));
+    await runbookFailed(null);
     res.status(404).json({ error: "Committed suggestion record not found." });
     return;
   }
@@ -1562,7 +1600,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
   const creds = await resolveGitCreds(req.userId);
   const agentKey = await resolveModelKey(req.userId, "anthropic");
   if (!agentKey.key) {
-    await db.update(runsTable).set({ runbookStatus: "failed" }).where(eq(runsTable.id, runId));
+    await runbookFailed("no_credentials");
     res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
     return;
   }
@@ -1636,7 +1674,13 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
 
     await db
       .update(runsTable)
-      .set({ runbook: result.markdown, runbookStatus: "done", runbookTarget: target, runbookUrl: pushedUrl })
+      .set({
+        runbook: result.markdown,
+        runbookStatus: "done",
+        runbookTarget: target,
+        runbookUrl: pushedUrl,
+        agentFailures: withAgentFailure(NARRATIA_AGENT, null),
+      })
       .where(eq(runsTable.id, runId));
 
     // A section "name" is the model's own `## ` heading, so it is MATCHED
@@ -1671,7 +1715,8 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     res.status(200).json({ runbook: result.markdown, url: pushedUrl, target, sections: result.sections.map((s) => s.title) });
   } catch (err) {
     req.log.error({ err, runId }, "Narratia generation failed");
-    await db.update(runsTable).set({ runbookStatus: "failed" }).where(eq(runsTable.id, runId));
+    const code = forKeySource(classifyAgentFailure(err), agentKey.source);
+    await runbookFailed(code);
     narratiaEmitter.emit({
       agent: "narratia",
       type: "stage.failed",
@@ -1679,7 +1724,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
       durationMs: Date.now() - narratiaStart,
     });
     await narratiaEmitter.close();
-    const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
+    const failure = describeFailure(code);
     res.status(502).json({ error: failure.sentence, failure });
   }
 });

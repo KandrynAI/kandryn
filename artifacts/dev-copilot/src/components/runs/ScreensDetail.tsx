@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApiError, drawScreenMockup } from "@/services/api";
 import type { FrameTokens } from "@/lib/screenFrame";
+import { SCROLLING_DIALOG_BODY, SCROLLING_DIALOG_CONTENT } from "@/lib/dialogLayout";
 import {
   AFTER_LABEL,
   ASSUMPTIONS_LABEL,
@@ -31,7 +32,9 @@ import {
   TRY_AGAIN_BUTTON,
   UNREADABLE_LABEL,
   ADDED_VALUE,
+  behaviorConflictNote,
   drawnAtLabel,
+  frameTokens,
   mockupBlockState,
   neutralStylingNote,
   noKeyMessageFrom,
@@ -57,6 +60,8 @@ import { ScreenFrame } from "./ScreenFrame";
 export interface ScreensProfile {
   status: string;
   stale: boolean;
+  /** B6: a profile an admin turned off draws with neutral styling. */
+  enabled: boolean;
   tokens: FrameTokens | null;
 }
 
@@ -289,6 +294,8 @@ export function ScreensDetail({
   onChanged,
   applied = true,
   setupHref = null,
+  profileLoaded = true,
+  behaviorLikely = false,
 }: {
   runId: number;
   suggestionId: number;
@@ -302,6 +309,10 @@ export function ScreensDetail({
   applied?: boolean;
   /** Where the UI style profile is set up, for a workspace admin. Null for everyone else. */
   setupHref?: string | null;
+  /** B2: false while the profile request is in flight. */
+  profileLoaded?: boolean;
+  /** A9: the same suggestion's behavior table is ready with at least one likely concern. */
+  behaviorLikely?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [noKeyMessage, setNoKeyMessage] = useState<string | null>(null);
@@ -310,9 +321,10 @@ export function ScreensDetail({
 
   const mockup = (detail as { mockup?: unknown } | null)?.mockup ?? null;
   const state = mockupBlockState({ uiFiles, mockup, isOwner, noKeyMessage, requestPending: pending, requestFailed, applied });
-  const tokens = profile?.tokens ?? null;
+  const tokens = frameTokens(profile);
   const stale = staleProfileLabel(profile);
-  const neutral = neutralStylingNote(profile);
+  const neutral = neutralStylingNote(profile, profileLoaded);
+  const conflict = behaviorConflictNote(behaviorLikely);
 
   const draw = async (redraw: boolean) => {
     setPending(true);
@@ -399,6 +411,7 @@ export function ScreensDetail({
 
           {state.kind === "ready" && (
             <>
+              {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
               <Labels />
               {state.screens.map((s) => (
                 <figure key={s.path} style={{ margin: "0 0 10px" }}>
@@ -421,22 +434,25 @@ export function ScreensDetail({
               {footer(DRAW_AGAIN_BUTTON, true)}
 
               <Dialog open={larger} onOpenChange={setLarger}>
-                <DialogContent style={{ maxWidth: "min(1200px, 94vw)", maxHeight: "90vh", overflowY: "auto" }}>
+                <DialogContent style={{ maxWidth: "min(1200px, 94vw)", ...SCROLLING_DIALOG_CONTENT }}>
                   <DialogHeader>
                     <DialogTitle>{MOCKUP_TITLE}</DialogTitle>
                     <DialogDescription>{ILLUSTRATION_NOTE}</DialogDescription>
                   </DialogHeader>
-                  <Labels note={false} />
-                  {state.screens.map((s) => (
-                    <figure key={s.path} style={{ margin: "0 0 16px" }}>
-                      <ScreenPair screen={s} tokens={tokens} sideBySide compact={false} />
-                      <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4 }}>
-                        {s.caption}
-                      </figcaption>
-                      <ScreenLists screen={s} guessed={state.guessed} />
-                    </figure>
-                  ))}
-                  <NeutralStylingLine note={neutral} setupHref={setupHref} />
+                  <div style={SCROLLING_DIALOG_BODY}>
+                    {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
+                    <Labels note={false} />
+                    {state.screens.map((s) => (
+                      <figure key={s.path} style={{ margin: "0 0 16px" }}>
+                        <ScreenPair screen={s} tokens={tokens} sideBySide compact={false} />
+                        <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4 }}>
+                          {s.caption}
+                        </figcaption>
+                        <ScreenLists screen={s} guessed={state.guessed} />
+                      </figure>
+                    ))}
+                    <NeutralStylingLine note={neutral} setupHref={setupHref} />
+                  </div>
                 </DialogContent>
               </Dialog>
             </>

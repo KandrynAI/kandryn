@@ -9,12 +9,15 @@ import {
   CRITERION_CHAR_CAP,
   NO_CRITERIA_NOTE,
   ROW_CAP,
+  ROW_TARGET,
   VALUE_CHARS,
   buildBehaviorPrompt,
   checkBehaviorRows,
   chooseBehaviorFiles,
   parseBehaviorReply,
   splitCriteria,
+  rowLimit,
+  trimRows,
 } from "./behaviorTableCore.js";
 import type { ChangedFile } from "./mockupCore.js";
 import { computeFileDiff } from "../diffService.js";
@@ -317,9 +320,10 @@ test("reply: identical before and after are kept (the page marks them as no chan
 });
 
 test("reply: limits are applied and recorded", () => {
-  const many = Array.from({ length: ROW_CAP + 3 }, () => row());
+  const many = Array.from({ length: 9 }, () => row());
   const r = check(many, Array.from({ length: 14 }, (_, i) => `Assumption ${i}`));
-  assert.equal(r.rows.length, ROW_CAP);
+  // Three criteria: the six rows the instruction asks for, never more (A5).
+  assert.equal(r.rows.length, ROW_TARGET);
   assert.equal(r.dropped.overCap, 3);
   assert.equal(r.assumptions.length, 10);
   assert.equal(r.trimmed, true);
@@ -449,4 +453,81 @@ test("instruction: the new rules are in, and the do-not-guess rules are unchange
     assert.ok(BEHAVIOR_INSTRUCTIONS.includes(rule), rule);
   }
   assert.doesNotMatch(BEHAVIOR_INSTRUCTIONS, /at most 12 scenarios/);
+});
+
+// ---------------------------------------------------------------------------
+// A5: the server keeps the number of rows the instruction asks for
+// ---------------------------------------------------------------------------
+
+test("row limit: six, or one per criterion when there are more than six", () => {
+  assert.equal(rowLimit(0), 6);
+  assert.equal(rowLimit(3), 6);
+  assert.equal(rowLimit(6), 6);
+  assert.equal(rowLimit(7), 7);
+  assert.equal(rowLimit(15), 15);
+  assert.equal(rowLimit(CRITERIA_CAP), CRITERIA_CAP);
+  // The storage cap is never below one row per criterion at the criteria cap.
+  assert.ok(ROW_CAP >= CRITERIA_CAP);
+});
+
+test("trim: one row per criterion is kept first, then the rest in order, in the reply's order", () => {
+  const rows = [
+    { id: "a", criterion: 1 },
+    { id: "b", criterion: 1 },
+    { id: "c", criterion: null },
+    { id: "d", criterion: 1 },
+    { id: "e", criterion: 2 },
+    { id: "f", criterion: null },
+    { id: "g", criterion: 3 },
+  ];
+  // Limit 4: criteria 1, 2 and 3 first (a, e, g), then the first other row (b).
+  assert.deepEqual(trimRows(rows, 4).map((r) => r.id), ["a", "b", "e", "g"]);
+  // Limit 3: only the one-per-criterion rows survive.
+  assert.deepEqual(trimRows(rows, 3).map((r) => r.id), ["a", "e", "g"]);
+  // At or under the limit nothing changes.
+  assert.equal(trimRows(rows, 7), rows);
+});
+
+test("trim: a reply with more than six criteria keeps one row per criterion, and records the cut", () => {
+  const ac = Array.from({ length: 8 }, (_, i) => `${i + 1}. Criterion number ${i + 1} holds.`).join("\n");
+  const eight = splitCriteria(ac).criteria;
+  assert.equal(eight.length, 8);
+  // Two rows on criterion 1 first, then one per criterion 1..8, then edge cases.
+  const reply = [
+    row({ scenario: "Extra one on criterion 1", criterion: 1 }),
+    row({ scenario: "Another on criterion 1", criterion: 1 }),
+    ...eight.map((c) => row({ scenario: `Scenario for ${c.n}`, criterion: c.n })),
+    row({ scenario: "Edge case with no criterion", criterion: null }),
+  ];
+  const r = checkBehaviorRows({ rows: reply, assumptions: [] }, eight, SENT);
+  assert.equal(r.rows.length, 8);
+  assert.deepEqual(
+    [...new Set(r.rows.map((x) => x.criterion))].sort((a, b) => (a ?? 0) - (b ?? 0)),
+    [1, 2, 3, 4, 5, 6, 7, 8],
+  );
+  assert.deepEqual(r.uncovered, []);
+  assert.equal(r.dropped.overCap, 3);
+  assert.equal(r.trimmed, true);
+});
+
+test("trim: within the limit nothing is cut and nothing is recorded", () => {
+  const r = check(Array.from({ length: ROW_TARGET }, () => row()));
+  assert.equal(r.rows.length, ROW_TARGET);
+  assert.equal(r.dropped.overCap, 0);
+  assert.equal(r.trimmed, false);
+});
+
+// ---------------------------------------------------------------------------
+// A1: what "likely" means
+// ---------------------------------------------------------------------------
+
+test("instruction: likely is only for a change that will not build or breaks a behavior users rely on", () => {
+  for (const line of [
+    'Set "severity" to "likely" only when the code you were given clearly shows the change will not build, or will break a behavior a user relies on.',
+    'Anything else is "check": a warning, a missing key, a naming point or an accessibility point is "check", and so is a problem the code only might have.',
+  ]) {
+    assert.ok(BEHAVIOR_INSTRUCTIONS.includes(line), line);
+  }
+  // The old, looser rule is gone.
+  assert.ok(!BEHAVIOR_INSTRUCTIONS.includes('"likely" when the code you were given shows the problem'));
 });

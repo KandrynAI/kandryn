@@ -219,7 +219,7 @@ function EstimateDialog({
                 number is a spend approval and an inaccurate one should at least
                 be inaccurate in the customer's favour. */}
             <p className="text-muted-foreground text-xs leading-relaxed">
-              Priced on the default security model. If your Anthropic organisation uses zero data retention, the scan
+              Priced on the default security model. If your agent key's organisation uses zero data retention, the scan
               falls back to a model costing half as much and the real charge will be below this figure.
             </p>
           </>

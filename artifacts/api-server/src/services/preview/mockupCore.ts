@@ -36,8 +36,14 @@ export const MOCKUP_RECORD_CHAR_CAP = 300_000;
 export const MOCKUP_MAX_TOKENS = 16384;
 /** A "drawing" claim older than this may be taken by someone else. */
 export const DRAWING_STALE_MS = 3 * 60_000;
-/** The model call is abandoned before its claim can go stale, so one request never overlaps the next. */
+/**
+ * ONE budget shared by the call and its retry (B8), under the claim's stale
+ * window so one request never overlaps the next. It used to be the timeout of
+ * EACH attempt, so a slow first reply plus a retry could run to 340 s.
+ */
 export const MOCKUP_CALL_TIMEOUT_MS = 170_000;
+/** A retry is not started with less than this left of the budget. */
+export const MOCKUP_MIN_RETRY_MS = 20_000;
 const MAX_LIST_ITEMS = 20;
 const MAX_LIST_ITEM_CHARS = 300;
 
@@ -337,6 +343,20 @@ export function fitContext(
   return kept;
 }
 
+/**
+ * The one attribute the drawing may use to mark what the change altered
+ * (A7). The viewer's own head styles it; the model never writes that style.
+ * No gate bans a data attribute, so it passes the checks unchanged; it is
+ * removed from BEFORE (`stripChangedMarks`), which never carries a mark.
+ */
+export const CHANGED_ATTR = "data-changed";
+const CHANGED_ATTR_IN_TAG = /\sdata-changed(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*))?(?=[\s/>])/gi;
+
+/** BEFORE with every change mark removed. Nothing else in it changes. */
+export function stripChangedMarks(html: string): string {
+  return html.replace(CHANGED_ATTR_IN_TAG, "");
+}
+
 /** The fixed sample values the drawing must use. */
 export const SAMPLE_NAMES = ["Alex Sample", "Jordan Example", "Sam Placeholder", "Riley Demo", "Casey Test"];
 
@@ -348,6 +368,7 @@ Rules for the drawing:
 - Never write a <style> element, a <script> element, an <img> with a src, a <link>, an @import, a <form> with an action, an <iframe>, an event handler attribute, or any absolute URL (no http:// or https:// anywhere). Show an image as an empty <div> sized like the image.
 - Use the design tokens listed below by name, through var(--name). Never invent a token name and never replace a token with its literal value.
 - Draw BEFORE and AFTER with the same layout and the same sample values, so the only differences are the ones the change makes. A screen that is new in this change has no BEFORE; give null.
+- In AFTER, add the attribute ${CHANGED_ATTR} to each element that differs from BEFORE, and to nothing else. Never put it in BEFORE, and leave it out of a screen that has no BEFORE. Do not style it: the viewer highlights it.
 - Fill every field with obvious sample values: names from this list only: ${SAMPLE_NAMES.join(", ")}; emails sample@example.com; phone numbers 555-0100 to 555-0199; ids like SAMPLE-0001; round amounts like 100.00 or 2,500.00. Never write a real-looking card number, account number or national id.
 - Where content is conditional or data-driven, draw ONE representative state and say which in "assumptions".
 - Anything you could not read or work out (a component whose source you were not given, a value computed at runtime) goes in "unreadable". Do not invent it; draw a plain placeholder box in its place.
@@ -544,7 +565,7 @@ export function gateMockup(screens: MockupScreen[], tokenNames: Iterable<string>
   let droppedVars = 0;
   const cleaned = screens.map((s) => {
     const after = dropUnknownVars(s.after.bodyHtml, known);
-    const before = s.before ? dropUnknownVars(s.before.bodyHtml, known) : null;
+    const before = s.before ? dropUnknownVars(stripChangedMarks(s.before.bodyHtml), known) : null;
     droppedVars += after.dropped + (before?.dropped ?? 0);
     return { ...s, before: before ? { bodyHtml: before.html } : null, after: { bodyHtml: after.html } };
   });

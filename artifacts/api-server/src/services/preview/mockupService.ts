@@ -24,7 +24,7 @@ import type {
   MockupStatus,
   ScreenMockup,
 } from "../../../../../shared/types/changePreview.js";
-import { classifyAgentFailure, describeFailure, forKeySource, type FailureCode, type FailureCopy } from "../failureCopy.js";
+import { classifyAgentFailure, describeFailure, forKeySource, throwIfDeclined, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { GitService } from "../gitService.js";
 import { resolveGitCreds } from "../gitToken.js";
 import { thinkingOffFor } from "../modelIds.js";
@@ -39,6 +39,7 @@ import { claimDetailSql, completeDetailSql, rowCount, withKindDetail } from "./d
 import {
   DRAWING_STALE_MS,
   MOCKUP_CALL_TIMEOUT_MS,
+  MOCKUP_MIN_RETRY_MS,
   MOCKUP_CHAR_BUDGET,
   MOCKUP_MAX_TOKENS,
   angularSiblings,
@@ -168,10 +169,10 @@ export interface MockupDeps {
   resolveKey: (ownerUserId: string) => Promise<string | undefined>;
   loadProfile: (projectId: number, ownerUserId: string) => Promise<Awaited<ReturnType<typeof loadProfileForRun>>>;
   openRepo: (run: RunRow) => Promise<RepoReader | null>;
-  callModel: (apiKey: string, prompt: string) => Promise<{ text: string; stopReason: string | null }>;
+  callModel: (apiKey: string, prompt: string, timeoutMs: number) => Promise<{ text: string; stopReason: string | null }>;
 }
 
-async function callModelDefault(apiKey: string, prompt: string): Promise<{ text: string; stopReason: string | null }> {
+async function callModelDefault(apiKey: string, prompt: string, timeoutMs: number): Promise<{ text: string; stopReason: string | null }> {
   const client = new Anthropic({ apiKey });
   const model = await getModel("screen_mockup");
   const message = await client.messages
@@ -182,9 +183,10 @@ async function callModelDefault(apiKey: string, prompt: string): Promise<{ text:
         max_tokens: MOCKUP_MAX_TOKENS,
         messages: [{ role: "user", content: prompt }],
       },
-      { timeout: MOCKUP_CALL_TIMEOUT_MS, maxRetries: 0 },
+      { timeout: timeoutMs, maxRetries: 0 },
     )
     .catch(onModelError(model));
+  throwIfDeclined(message);
   const block = message.content.find((b) => b.type === "text");
   return { text: block?.type === "text" ? block.text : "", stopReason: message.stop_reason ?? null };
 }
@@ -231,6 +233,7 @@ function failureFor(err: unknown, keySource: string | null): FailureCode {
   if (name === "APIConnectionTimeoutError" || name === "AbortError") return "mockup_timed_out";
   const code = forKeySource(classifyAgentFailure(err), keySource);
   if (code === "timed_out") return "mockup_timed_out";
+  if (code === "declined") return "mockup_declined";
   if (
     code === "invalid_credentials" ||
     code === "out_of_credit" ||
@@ -241,6 +244,18 @@ function failureFor(err: unknown, keySource: string | null): FailureCode {
     return code;
   }
   return "mockup_failed";
+}
+
+/**
+ * The profile a drawing may use (B6): only one that is ready and turned on.
+ * A disabled profile is one an admin chose to keep out of generation, and a
+ * profile still extracting (or failed) has no settled tokens, so both draw
+ * with neutral styling exactly as if there were none. The same rule as
+ * `resolveStyleGuide` uses for a run.
+ */
+export function usableProfile<P extends { status?: unknown; enabled?: unknown }>(profile: P | null | undefined): P | null {
+  if (!profile || profile.status !== "ready" || profile.enabled === false) return null;
+  return profile;
 }
 
 function tokenNamesOf(profile: Awaited<ReturnType<typeof loadProfileForRun>>): string[] {
@@ -277,7 +292,7 @@ export async function drawMockup(
   try {
     const repo = await deps.openRepo(run).catch(() => null);
     const tree = repo ? await repo.fetchFilePaths().catch(() => null) : null;
-    const profile = await deps.loadProfile(run.projectId, run.userId).catch(() => null);
+    const profile = usableProfile(await deps.loadProfile(run.projectId, run.userId).catch(() => null));
 
     // Each screen's files. An Angular sibling that cannot be read is simply absent.
     const sources: ScreenSource[] = [];
@@ -338,9 +353,12 @@ export async function drawMockup(
       : null;
 
     let screens = null;
+    const started = deps.now().getTime();
     for (let attempt = 0; attempt < 2 && !screens; attempt++) {
+      const left = MOCKUP_CALL_TIMEOUT_MS - (deps.now().getTime() - started);
+      if (attempt > 0 && left < MOCKUP_MIN_RETRY_MS) break;
       const prompt = buildMockupPrompt({ screens: kept, context, styleGuide, tokenNames, retry: attempt > 0 });
-      const reply = await deps.callModel(apiKey, prompt);
+      const reply = await deps.callModel(apiKey, prompt, left);
       // A reply cut off at the ceiling is unparseable, and a retry reproduces
       // the same truncation: the same guard generateTests carries.
       if (reply.stopReason === "max_tokens") {

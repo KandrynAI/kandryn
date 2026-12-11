@@ -13,7 +13,7 @@ import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
 import { timelineAgent, type EmitInput } from "./runEventCore.js";
-import { classifyAgentFailure, type FailureCode } from "./failureCopy.js";
+import { classifyAgentFailure, throwIfDeclined, type FailureCode } from "./failureCopy.js";
 import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError, resolvePinnedModel } from "./modelSettings.js";
 
@@ -548,6 +548,7 @@ export class AIOrchestrator {
         messages: [{ role: "user", content: prompt }],
       })
       .catch(onModelError(this.claudeModel));
+    throwIfDeclined(message);
 
     // A truncated reply is unparseable JSON, and "invalid JSON" is a useless
     // thing to read in a log when the real cause is a change too large for the
@@ -640,6 +641,7 @@ export class AIOrchestrator {
         { role: "user", content: prompt },
       ],
     }).catch(onModelError(this.openaiModel));
+    throwIfDeclined(response);
 
     const text = response.choices[0]?.message?.content ?? "{}";
     return ModelOutputSchema.parse(extractJson<unknown>(text));
@@ -1199,6 +1201,7 @@ export async function generateTests(
         messages: [{ role: "user", content: buildTestPrompt(input, stack, attempt > 0) }],
       })
       .catch(onModelError(model));
+    throwIfDeclined(message);
 
     // A reply cut off at the ceiling is unparseable JSON, and the retry below
     // reproduces the identical truncation, so the caller waits for a second

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FRAME_DOC_HEIGHT, FRAME_DOC_HEIGHT_COMPACT, buildFrameDoc, frameBox, type FrameTokens } from "@/lib/screenFrame";
+import { buildFrameDoc, frameBox, frameDocSize, type FrameTokens } from "@/lib/screenFrame";
 import { FRAME_TITLE_AFTER, FRAME_TITLE_BEFORE } from "@/lib/screenMockup";
 
 /**
@@ -29,7 +29,7 @@ export function ScreenFrame({
   side: "before" | "after";
   /** What the image is, e.g. "Illustration of src/pages/Orders.tsx, after the change". */
   label: string;
-  /** The shorter window used in the right-hand column. The dialog uses the full height. */
+  /** The narrower, shorter layout used in the right-hand column. The dialog uses the full size. */
   compact?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -46,8 +46,11 @@ export function ScreenFrame({
     return () => ro.disconnect();
   }, []);
 
-  const doc = useMemo(() => buildFrameDoc(bodyHtml, tokens), [bodyHtml, tokens]);
-  const box = frameBox(width, compact ? FRAME_DOC_HEIGHT_COMPACT : FRAME_DOC_HEIGHT);
+  // Only AFTER shows the change marks (A7); BEFORE never carries one.
+  const doc = useMemo(() => buildFrameDoc(bodyHtml, tokens, { marks: side === "after" }), [bodyHtml, tokens, side]);
+  // A8: laid out narrower in the right-hand column, at full size in the dialog.
+  const size = frameDocSize(compact);
+  const box = frameBox(width, size.height, size.width);
 
   return (
     <div ref={ref} style={{ width: "100%" }}>

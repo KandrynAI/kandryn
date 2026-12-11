@@ -13,6 +13,7 @@ import {
 } from "@/lib/changePreview";
 import { ScreensDetail, type ScreensProfile } from "./ScreensDetail";
 import { BehaviorDetail } from "./BehaviorDetail";
+import { hasLikelyConcern } from "@/lib/behaviorTable";
 
 /** What the Screens area needs beyond the suggestion: whose run it is, and the style profile. */
 export interface ScreensContext {
@@ -24,6 +25,10 @@ export interface ScreensContext {
   setupHref?: string | null;
   /** Whether the run's work item has acceptance criteria; null when not known. */
   hasAcceptanceCriteria?: boolean | null;
+  /** B2: false while the UI style profile request is in flight. */
+  profileLoaded?: boolean;
+  /** A4: whether the run has been committed. */
+  committed?: boolean;
 }
 
 /**
@@ -182,6 +187,8 @@ export function ChangePreviewCard({
                       onChanged={screens.onChanged}
                       applied={suggestionApplied(suggestion)}
                       setupHref={screens.setupHref ?? null}
+                      profileLoaded={screens.profileLoaded ?? true}
+                      behaviorLikely={hasLikelyConcern(suggestion.preview)}
                     />
                   )}
 
@@ -195,6 +202,7 @@ export function ChangePreviewCard({
                       onChanged={screens.onChanged}
                       applied={suggestionApplied(suggestion)}
                       hasAcceptanceCriteria={screens.hasAcceptanceCriteria ?? null}
+                      committed={screens.committed ?? false}
                     />
                   )}
                 </div>

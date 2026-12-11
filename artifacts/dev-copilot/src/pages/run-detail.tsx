@@ -14,7 +14,7 @@ import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
 import { agentDisplay } from "@/lib/agents";
-import { failureFromBody, failureLine as serverFailureLine, failureOrMessage, failureSummaryLine, scoreReasonsOpenByDefault, splitFailures, type ServerFailure } from "@/lib/runFailures";
+import { failureFromBody, failureLine as serverFailureLine, failureOrMessage, failureSummaryLine, postCommitFailure, scoreReasonsOpenByDefault, splitFailures, type ServerFailure } from "@/lib/runFailures";
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
@@ -170,18 +170,28 @@ export default function RunDetailPage() {
   // The project's UI style profile, read only once a suggestion with a ui kind
   // is shown: the mockup frame takes its tokens from it.
   const [screensProfile, setScreensProfile] = useState<ScreensProfile | null>(null);
+  // B2: whether the profile request has finished, so "no UI style profile"
+  // is never said while the answer is still on its way.
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const needsProfile = hasUiKind(previewSug);
   const profileProjectId = data?.run.projectId ?? null;
   useEffect(() => {
     if (!needsProfile || profileProjectId == null) return;
     let live = true;
+    setProfileLoaded(false);
     fetchUiStyle(profileProjectId)
       .then((p) => {
-        if (live) setScreensProfile({ status: p.status, stale: p.stale === true, tokens: p.tokens ?? null });
+        if (live) {
+          setScreensProfile({ status: p.status, stale: p.stale === true, enabled: p.enabled !== false, tokens: p.tokens ?? null });
+          setProfileLoaded(true);
+        }
       })
       .catch(() => {
         // No profile is a normal state: the frame falls back to system colours.
-        if (live) setScreensProfile(null);
+        if (live) {
+          setScreensProfile(null);
+          setProfileLoaded(true);
+        }
       });
     return () => {
       live = false;
@@ -868,6 +878,8 @@ export default function RunDetailPage() {
               onChanged: () => load(true),
               setupHref: isAdmin ? profileSetupHref(run.projectId) : null,
               hasAcceptanceCriteria: data.workItem?.hasAcceptanceCriteria ?? null,
+              profileLoaded,
+              committed: isCommitted,
             }}
           />
         </div>
@@ -893,7 +905,7 @@ export default function RunDetailPage() {
 
       {isCommitted && run.reviewStatus && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <VeriaReview run={run} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} failure={reviewFailure} />
+          <VeriaReview run={run} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
         </div>
       )}
 
@@ -905,7 +917,7 @@ export default function RunDetailPage() {
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} failure={runbookFailure} />
+          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} />
         </div>
       )}
 
@@ -1046,7 +1058,7 @@ function NarratiaSection({
   if (status === "failed") {
     return card(
       <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-        <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Narratia could not generate the runbook.</span>
+        <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>Narratia could not generate the runbook.</span>
         {failure && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
         <button className="bm-ghost" onClick={() => onGenerate(target)} disabled={loading}>
           {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
@@ -1600,8 +1612,8 @@ function VeriaReview({ run, onReview, reviewing, onRemediate, drafting, failure 
   if (run.reviewStatus === "failed") {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0" }}>
-        <AlertCircle size={13} style={{ color: "var(--c-red)" }} />
-        <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-red)" }}>Veria could not complete the review.</span>
+        <AlertCircle size={13} style={{ color: "var(--c-amber)" }} />
+        <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)" }}>Veria could not complete the review.</span>
         {failure && <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
         <button className="bm-ghost" style={{ marginLeft: "auto" }} onClick={onReview} disabled={reviewing}>
           {reviewing ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry

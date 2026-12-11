@@ -52,6 +52,10 @@ export const AFTER_LABEL = 'After';
 export const COLUMN_HEADERS = ['Scenario', 'Before', 'After', 'Basis'] as const;
 export const OTHER_BEHAVIOR_GROUP = 'Other behavior';
 export const CONCERNS_TITLE = 'Worth checking before commit';
+/** A4: once the run is committed there is no "before commit" left. */
+export const CONCERNS_TITLE_COMMITTED = 'Worth checking';
+/** A3: added to the first line when any concern is likely. Our words, never the agent's. */
+export const CONCERNS_LIKELY_SENTENCE = 'The most serious may stop this change from working.';
 /** Concerns carry the same basis as the rows: a reading, not a result. */
 export const CONCERNS_NOTE = "Expected: Kandryn's reading of the change. Nothing has been run.";
 export const SEVERITY_LABELS: Record<BehaviorConcern['severity'], string> = { likely: 'Likely', check: 'Check' };
@@ -234,6 +238,33 @@ export function groupRows(rows: RowView[], criteria: BehaviorCriterion[]): RowGr
   const other = rows.filter((r) => r.criterion === null);
   if (other.length > 0) groups.push({ criterion: null, heading: OTHER_BEHAVIOR_GROUP, rows: other });
   return groups;
+}
+
+/** A4: the block's title, by whether the run has been committed. */
+export function concernsTitle(committed: boolean): string {
+  return committed ? CONCERNS_TITLE_COMMITTED : CONCERNS_TITLE;
+}
+
+/**
+ * A3: the plain first line above the concerns, from our own code: a count,
+ * and one fixed sentence when any of them is likely. Null with no concerns.
+ */
+export function concernsLead(concerns: ReadonlyArray<{ likely: boolean }>): string | null {
+  const n = concerns.length;
+  if (n === 0) return null;
+  const count = n === 1 ? '1 thing to check.' : `${n} things to check.`;
+  return concerns.some((c) => c.likely) ? `${count} ${CONCERNS_LIKELY_SENTENCE}` : count;
+}
+
+/**
+ * A9: whether a suggestion's stored behavior table is ready and holds at
+ * least one likely concern. No table, or one not ready yet, is false.
+ */
+export function hasLikelyConcern(preview: unknown): boolean {
+  const detail = behaviorKindOf(preview)?.detail as { table?: { status?: unknown; concerns?: unknown } } | null | undefined;
+  const t = detail?.table;
+  if (t?.status !== 'ready') return false;
+  return concernViews(t.concerns).some((c) => c.likely);
 }
 
 /** Stored concerns as shown, likely first. Anything malformed is skipped; an old table has none. */

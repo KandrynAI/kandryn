@@ -20,8 +20,16 @@
 /** No network, no scripts, no fonts; inline styles and data: images only. */
 export const FRAME_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'";
 
-/** The size the drawing is laid out at, before it is scaled to fit. */
+/** The size the drawing is laid out at in the dialog, before it is scaled to fit. */
 export const FRAME_DOC_WIDTH = 1024;
+/**
+ * A8: the width the drawing is laid out at in the right-hand column. At the
+ * column's minimum (380px, about 330px of frame after the card's padding and
+ * indent) 1024 scaled a page to 0.32, so an 18px heading read at 6px. At 540
+ * the scale there is 0.61 and the same heading reads at 11px; at the
+ * column's maximum (560px) the frame is shown at about 0.95 of full size.
+ */
+export const FRAME_DOC_WIDTH_COMPACT = 540;
 /** The full height, used in the larger dialog. */
 export const FRAME_DOC_HEIGHT = 720;
 /**
@@ -102,8 +110,21 @@ export function profileFontFamily(tokens: FrameTokens | null | undefined): strin
   return null;
 }
 
+/** A7: the attribute the drawing marks a changed element with. */
+export const CHANGED_ATTR = 'data-changed';
+/**
+ * A7: how a marked element is shown in AFTER: a dashed outline and a small
+ * "Changed" caption, both in the platform's highlight colours (a neutral
+ * accent, never the project's palette and never ours). Written here, never by
+ * the drawing. Never added to BEFORE, which carries no marks.
+ */
+export const CHANGED_MARK_STYLE =
+  `[${CHANGED_ATTR}]{outline:2px dashed Highlight;outline-offset:2px}` +
+  `[${CHANGED_ATTR}]::before{content:"Changed";display:block;width:max-content;margin:0 0 2px;padding:0 4px;` +
+  'font:600 11px/1.5 system-ui,sans-serif;color:HighlightText;background:Highlight;border-radius:2px}';
+
 /** The one style block we write. System colours only, so no colour literal and no `--c-*`. */
-export function frameStyle(tokens: FrameTokens | null | undefined): string {
+export function frameStyle(tokens: FrameTokens | null | undefined, opts: { marks?: boolean } = {}): string {
   const family = profileFontFamily(tokens);
   const stack = family ? `"${family}", ${SYSTEM_FONT_STACK}` : SYSTEM_FONT_STACK;
   return [
@@ -112,23 +133,24 @@ export function frameStyle(tokens: FrameTokens | null | undefined): string {
     `html,body{margin:0;padding:0}`,
     `body{font-family:${stack};font-size:14px;line-height:1.45;background:Canvas;color:CanvasText;padding:16px;box-sizing:border-box}`,
     'img,svg,picture,video,canvas{display:inline-block;min-width:16px;min-height:16px;background:transparent;outline:1px dashed GrayText}',
+    opts.marks ? CHANGED_MARK_STYLE : '',
   ]
     .filter(Boolean)
     .join('');
 }
 
 /** The head, exactly: charset, policy, one style block. */
-export function buildFrameHead(tokens: FrameTokens | null | undefined): string {
+export function buildFrameHead(tokens: FrameTokens | null | undefined, opts: { marks?: boolean } = {}): string {
   return (
     '<meta charset="utf-8">' +
     `<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">` +
-    `<style>${frameStyle(tokens)}</style>`
+    `<style>${frameStyle(tokens, opts)}</style>`
   );
 }
 
 /** The whole document. The model's markup is the body and nothing else. */
-export function buildFrameDoc(bodyHtml: string, tokens: FrameTokens | null | undefined): string {
-  return `<!doctype html><html><head>${buildFrameHead(tokens)}</head><body>${bodyHtml}</body></html>`;
+export function buildFrameDoc(bodyHtml: string, tokens: FrameTokens | null | undefined, opts: { marks?: boolean } = {}): string {
+  return `<!doctype html><html><head>${buildFrameHead(tokens, opts)}</head><body>${bodyHtml}</body></html>`;
 }
 
 export interface FrameBox {
@@ -146,14 +168,25 @@ export interface FrameBox {
  * report its own height (it runs no script), so the frame has a fixed height
  * and is scaled with a transform on a wrapper.
  */
-export function frameBox(containerWidth: number | null | undefined, docHeight: number = FRAME_DOC_HEIGHT): FrameBox {
-  const width = Number.isFinite(containerWidth) && (containerWidth as number) > 0 ? (containerWidth as number) : FRAME_DOC_WIDTH;
-  const scale = Math.min(1, Math.max(0.1, width / FRAME_DOC_WIDTH));
+export function frameBox(
+  containerWidth: number | null | undefined,
+  docHeight: number = FRAME_DOC_HEIGHT,
+  docWidth: number = FRAME_DOC_WIDTH,
+): FrameBox {
+  const width = Number.isFinite(containerWidth) && (containerWidth as number) > 0 ? (containerWidth as number) : docWidth;
+  const scale = Math.min(1, Math.max(0.1, width / docWidth));
   return {
     scale,
-    outerWidth: Math.round(FRAME_DOC_WIDTH * scale),
+    outerWidth: Math.round(docWidth * scale),
     outerHeight: Math.round(docHeight * scale),
-    innerWidth: FRAME_DOC_WIDTH,
+    innerWidth: docWidth,
     innerHeight: docHeight,
   };
+}
+
+/** A8: the layout size of one frame: narrower and shorter in the column, full size in the dialog. */
+export function frameDocSize(compact: boolean): { width: number; height: number } {
+  return compact
+    ? { width: FRAME_DOC_WIDTH_COMPACT, height: FRAME_DOC_HEIGHT_COMPACT }
+    : { width: FRAME_DOC_WIDTH, height: FRAME_DOC_HEIGHT };
 }

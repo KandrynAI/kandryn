@@ -6,7 +6,8 @@ import type { ChangePreview, ScreenMockup } from "../../../../../shared/types/ch
 // DATABASE_URL. Every test injects its own store, so the pool never connects.
 process.env.DATABASE_URL ??= "postgres://test:test@localhost:5432/test";
 
-const { requestScreenMockup, publicMockup, publicPreviewDetail } = await import("./mockupService.js");
+const { requestScreenMockup, publicMockup, publicPreviewDetail, usableProfile } = await import("./mockupService.js");
+const { throwIfDeclined } = await import("../failureCopy.js");
 type Deps = import("./mockupService.js").MockupDeps;
 const { computeFileDiff } = await import("../diffService.js");
 
@@ -85,6 +86,8 @@ function world(over: Partial<Deps> & { stored?: ScreenMockup; replies?: Array<{ 
     resolveKey: async () => "sk-test",
     loadProfile: async () =>
       ({
+        status: "ready",
+        enabled: true,
         tokens: { colors: [{ name: "--card", value: "#fff", scope: ":root", source: { file: "src/index.css", line: 1 } }], typography: [], radius: [], spacing: [], shadows: [], other: [] },
         components: [],
         conventions: null,
@@ -187,9 +190,9 @@ test("two requests at once draw once: the second sees the claim and answers 202"
   const gate = new Promise<void>((r) => (release = r));
   const w = world();
   const call = w.deps.callModel;
-  w.deps.callModel = async (k, p) => {
+  w.deps.callModel = async (k, p, t) => {
     await gate;
-    return call(k, p);
+    return call(k, p, t);
   };
   const first = requestScreenMockup(req(), w.deps);
   await new Promise((r) => setImmediate(r));
@@ -361,4 +364,114 @@ test("an edit with a rebuildable before is stored as not new", async () => {
   await requestScreenMockup(req(), w.deps);
   assert.equal(w.mockup()?.screens[0].isNew, false);
   assert.notEqual(w.mockup()?.screens[0].before, null);
+});
+
+// ---------------------------------------------------------------------------
+// NEXT 3
+// ---------------------------------------------------------------------------
+
+/** A declined reply exactly as the Anthropic SDK returns it: HTTP 200, a normal message, stop_reason "refusal". */
+const DECLINED_MESSAGE = {
+  id: "msg_01",
+  type: "message",
+  role: "assistant",
+  model: "a-model",
+  content: [],
+  stop_reason: "refusal",
+  stop_sequence: null,
+  stop_details: { type: "refusal", category: "cyber", explanation: null },
+  usage: { input_tokens: 1200, output_tokens: 0 },
+};
+
+test("B5: a declined reply is stored as mockup_declined, with no retry and no reply text", async () => {
+  let calls = 0;
+  const w = world({
+    callModel: async () => {
+      calls += 1;
+      // What callModelDefault does with the SDK's reply.
+      throwIfDeclined(DECLINED_MESSAGE);
+      return { text: "", stopReason: "refusal" };
+    },
+  });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(calls, 1);
+  assert.deepEqual(w.mockup()?.failure, { code: "mockup_declined" });
+  const body = r.body as { mockup: { failure?: { sentence: string; action: string } } };
+  assert.equal(body.mockup.failure?.sentence, "The agent declined this request.");
+  assert.equal(body.mockup.failure?.action, "Review these screens in the code changes instead.");
+});
+
+test("B6: a disabled or unfinished profile is no profile: no tokens are offered and none survive", async () => {
+  for (const profile of [
+    { status: "ready", enabled: false },
+    { status: "extracting", enabled: true },
+    { status: "failed", enabled: true },
+  ]) {
+    const w = world({
+      loadProfile: async () =>
+        ({
+          ...profile,
+          tokens: { colors: [{ name: "--card", value: "#fff", scope: ":root", source: { file: "src/index.css", line: 1 } }], typography: [], radius: [], spacing: [], shadows: [], other: [] },
+          components: [],
+          conventions: null,
+          exemplars: [],
+          framework: null,
+        }) as never,
+    });
+    await requestScreenMockup(req(), w.deps);
+    assert.match(w.calls[0], /No design tokens are available\. Use plain neutral values\./, JSON.stringify(profile));
+    // The reply's var(--card) is unknown without a profile, so it is dropped.
+    assert.ok(!w.mockup()?.screens[0].after.bodyHtml.includes("var(--card)"), JSON.stringify(profile));
+  }
+  assert.equal(usableProfile({ status: "ready", enabled: true })?.status, "ready");
+  assert.equal(usableProfile({ status: "ready", enabled: false }), null);
+  assert.equal(usableProfile({ status: "pending", enabled: true }), null);
+  assert.equal(usableProfile(null), null);
+});
+
+test("B8: the call and its retry share one 170-second budget", async () => {
+  const timeouts: number[] = [];
+  const w = world();
+  w.deps.callModel = async (_k, _p, timeoutMs) => {
+    timeouts.push(timeoutMs);
+    w.advance(100_000); // the first reply is slow and unreadable
+    return { text: "not json", stopReason: "end_turn" };
+  };
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(timeouts[0], 170_000);
+  assert.equal(timeouts[1], 70_000, "the retry gets what is left, not a fresh 170 s");
+  assert.deepEqual(w.mockup()?.failure, { code: "mockup_unreadable" });
+
+  // With less than 20 s left, no retry is started.
+  const slow = world();
+  let n = 0;
+  slow.deps.callModel = async () => {
+    n += 1;
+    slow.advance(160_000);
+    return { text: "not json", stopReason: "end_turn" };
+  };
+  await requestScreenMockup(req(), slow.deps);
+  assert.equal(n, 1);
+  assert.deepEqual(slow.mockup()?.failure, { code: "mockup_unreadable" });
+});
+
+test("A7: AFTER keeps its change marks, BEFORE never carries one", async () => {
+  const reply = JSON.stringify({
+    screens: [
+      {
+        path: "src/Card.tsx",
+        before: { bodyHtml: '<div style="background: var(--card)"><span data-changed="">Alex Sample</span></div>' },
+        after: { bodyHtml: '<div style="background: var(--card)"><b data-changed>Alex Sample</b></div>' },
+        assumptions: [],
+        unreadable: [],
+      },
+    ],
+  });
+  const w = world({ replies: [{ text: reply }] });
+  await requestScreenMockup(req(), w.deps);
+  const m = w.mockup();
+  assert.equal(m?.status, "ready");
+  assert.equal(m?.screens[0].after.bodyHtml, '<div style="background: var(--card)"><b data-changed>Alex Sample</b></div>');
+  assert.equal(m?.screens[0].before?.bodyHtml, '<div style="background: var(--card)"><span>Alex Sample</span></div>');
+  assert.match(w.calls[0], /add the attribute data-changed to each element that differs from BEFORE/);
 });

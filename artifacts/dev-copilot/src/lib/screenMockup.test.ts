@@ -6,6 +6,10 @@ import {
   MEETS_AA,
   NEUTRAL_STYLING_NOTE,
   NEUTRAL_STYLING_NO_TOKENS_NOTE,
+  NEUTRAL_STYLING_OFF_NOTE,
+  BEHAVIOR_CONFLICT_NOTE,
+  behaviorConflictNote,
+  frameTokens,
   NEW_SCREEN_NOTE,
   NOT_APPLICABLE,
   NO_BEFORE_NOTE,
@@ -315,5 +319,33 @@ test("the not-drawn line names the two new reasons", () => {
   assert.equal(
     notDrawnLine([{ path: "a.tsx", reason: "no_source" }, { path: "b.tsx", reason: "no_before" }]),
     "2 screens were not drawn: no source was available for this file; the earlier version of this file could not be read.",
+  );
+});
+
+// --- NEXT 3 ---------------------------------------------------------------------
+
+test("B2: no neutral-styling line until the profile request has finished", () => {
+  assert.equal(neutralStylingNote(null, false), null);
+  assert.equal(neutralStylingNote({ status: "ready", enabled: false }, false), null);
+  assert.equal(neutralStylingNote(null, true), NEUTRAL_STYLING_NOTE);
+});
+
+test("B6: a disabled or not-ready profile gives neutral styling", () => {
+  const tokens = { colors: [{ name: "--card", value: "#fff", scheme: "light" }] } as never;
+  assert.equal(frameTokens({ status: "ready", enabled: false, tokens }), null);
+  assert.equal(frameTokens({ status: "extracting", enabled: true, tokens }), null);
+  assert.equal(frameTokens({ status: "failed", enabled: true, tokens }), null);
+  assert.equal(frameTokens(null), null);
+  assert.equal(frameTokens({ status: "ready", enabled: true, tokens }), tokens);
+  assert.equal(neutralStylingNote({ status: "ready", enabled: false, tokens }), NEUTRAL_STYLING_OFF_NOTE);
+  assert.equal(neutralStylingNote({ status: "extracting", enabled: true, tokens }), NEUTRAL_STYLING_NOTE);
+});
+
+test("A9: the conflict line shows only with a likely behavior concern", () => {
+  assert.equal(behaviorConflictNote(true), BEHAVIOR_CONFLICT_NOTE);
+  assert.equal(behaviorConflictNote(false), null);
+  assert.equal(
+    BEHAVIOR_CONFLICT_NOTE,
+    "This drawing shows what the code intends. Business behavior lists problems that may stop it working.",
   );
 });

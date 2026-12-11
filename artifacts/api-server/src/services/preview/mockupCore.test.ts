@@ -17,6 +17,9 @@ import {
   emptyMockup,
   fitContext,
   gateMockup,
+  stripChangedMarks,
+  CHANGED_ATTR,
+  MOCKUP_INSTRUCTIONS,
   overLimits,
   parseMockupReply,
   screenProblem,
@@ -341,4 +344,61 @@ test("suggestionApplied: every file applied, and at least one", () => {
   assert.equal(suggestionApplied([{ path: "a", op: "edit", content: "", diff: null, applyStatus: "failed" }]), false);
   assert.equal(suggestionApplied([{ path: "a", op: "edit", content: "x", diff: null }]), false, "an unknown status is not applied");
   assert.equal(suggestionApplied([]), false);
+});
+
+// ---------------------------------------------------------------------------
+// A7: the change mark
+// ---------------------------------------------------------------------------
+
+test("A7: data-changed passes every check, in any of its spellings", () => {
+  assert.equal(CHANGED_ATTR, "data-changed");
+  for (const html of [
+    "<div data-changed>Alex Sample</div>",
+    '<div data-changed="">Alex Sample</div>',
+    "<b data-changed='true' style=\"color: var(--ink)\">Alex Sample</b>",
+    "<input data-changed/>",
+  ]) {
+    const r = gateMockup([screen(html)], ["--ink"]);
+    assert.equal(r.ok, true, html);
+    if (r.ok) assert.equal(r.screens[0].after.bodyHtml, html, "the mark is kept in AFTER as written");
+  }
+});
+
+test("A7: allowing the mark lets nothing else through", () => {
+  for (const html of [
+    '<div data-changed onclick="x()">a</div>',
+    '<div data-changed onmouseover=x>a</div>',
+    '<div data-changed srcdoc="x">a</div>',
+    '<a data-changed href="javascript:x">a</a>',
+    '<div data-changed style="background: url(/x.png)">a</div>',
+    '<div data-changed><script>x</script></div>',
+    '<div data-changed><style>p{}</style></div>',
+    '<img data-changed src="https://example.com/x.png">',
+  ]) {
+    assert.equal(gateMockup([screen(html)], []).ok, false, html);
+  }
+});
+
+test("A7: BEFORE never carries a mark; nothing else in it changes", () => {
+  assert.equal(stripChangedMarks('<div data-changed class="a">x</div>'), '<div class="a">x</div>');
+  assert.equal(stripChangedMarks("<b data-changed='1'>x</b><i data-changed>y</i>"), "<b>x</b><i>y</i>");
+  assert.equal(stripChangedMarks("<input data-changed/>"), "<input/>");
+  // A longer attribute that only starts with the name is not the mark.
+  assert.equal(stripChangedMarks('<p data-changed-at="1">x</p>'), '<p data-changed-at="1">x</p>');
+  // Text that merely mentions it is left alone.
+  assert.equal(stripChangedMarks("<p>data-changed</p>"), "<p>data-changed</p>");
+  const r = gateMockup([screen("<b data-changed>new</b>", { before: { bodyHtml: "<b data-changed>old</b>" } })], []);
+  assert.equal(r.ok, true);
+  if (r.ok) {
+    assert.equal(r.screens[0].before?.bodyHtml, "<b>old</b>");
+    assert.equal(r.screens[0].after.bodyHtml, "<b data-changed>new</b>");
+  }
+});
+
+test("A7: the instruction asks for the mark in AFTER only, and never for its style", () => {
+  for (const line of [
+    "- In AFTER, add the attribute data-changed to each element that differs from BEFORE, and to nothing else. Never put it in BEFORE, and leave it out of a screen that has no BEFORE. Do not style it: the viewer highlights it.",
+  ]) {
+    assert.ok(MOCKUP_INSTRUCTIONS.includes(line), line);
+  }
 });

@@ -20,7 +20,7 @@ import { and, eq } from "drizzle-orm";
 import { db, runsTable, suggestionsTable, tasksTable } from "@workspace/db";
 import { logger } from "../../lib/logger.js";
 import type { BehaviorTable, BehaviorTableStatus, ChangePreviewKind } from "../../../../../shared/types/changePreview.js";
-import { classifyAgentFailure, describeFailure, forKeySource, type FailureCode, type FailureCopy } from "../failureCopy.js";
+import { classifyAgentFailure, describeFailure, forKeySource, throwIfDeclined, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { thinkingOffFor } from "../modelIds.js";
 import { getModel, onModelError } from "../modelSettings.js";
 import { noModelKeyMessage, resolveModelKey } from "../modelKey.js";
@@ -160,6 +160,7 @@ async function callModelDefault(
       { timeout: timeoutMs, maxRetries: 0 },
     )
     .catch(onModelError(model));
+  throwIfDeclined(message);
   const block = message.content.find((b) => b.type === "text");
   return { text: block?.type === "text" ? block.text : "", stopReason: message.stop_reason ?? null };
 }
@@ -208,6 +209,7 @@ function failureFor(err: unknown, keySource: string | null): FailureCode {
   if (name === "APIConnectionTimeoutError" || name === "AbortError") return "behavior_timed_out";
   const code = forKeySource(classifyAgentFailure(err), keySource);
   if (code === "timed_out") return "behavior_timed_out";
+  if (code === "declined") return "behavior_declined";
   if (
     code === "invalid_credentials" ||
     code === "out_of_credit" ||

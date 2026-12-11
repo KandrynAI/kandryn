@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import {
   FAILURE_CODES,
   FAILURE_COPY,
+  DeclinedError,
   classifyAgentFailure,
   classifyRunError,
   describeFailure,
   publicAgentFailures,
   publicRun,
+  throwIfDeclined,
 } from "./failureCopy.js";
 
 /** An SDK-shaped error: a status and a class name, like the provider clients throw. */
@@ -202,4 +204,65 @@ test("a model the provider would not serve: support for Kandryn's key, the admin
   assert.equal(agents?.[0].code, "model_no_access");
   const run = publicRun({ error: null, agentFailures: [{ agent: "claude", code: "model_unavailable" }], agentKeySource: "kandryn" });
   assert.equal(run.agentFailures?.[0].code, "model_unavailable");
+});
+
+// ---------------------------------------------------------------------------
+// B5: a declined reply, in each SDK's real shape
+// ---------------------------------------------------------------------------
+
+/** An Anthropic Messages API reply that declined: HTTP 200, empty content. */
+const ANTHROPIC_DECLINED = {
+  id: "msg_013Zva2CMHLNnXjNJJKqJ2EF",
+  type: "message",
+  role: "assistant",
+  model: "a-model",
+  content: [],
+  stop_reason: "refusal",
+  stop_sequence: null,
+  stop_details: { type: "refusal", category: "cyber", explanation: null },
+  usage: { input_tokens: 2095, output_tokens: 0 },
+};
+
+/** An OpenAI chat completion stopped by its content filter. */
+const OPENAI_FILTERED = {
+  id: "chatcmpl-1",
+  object: "chat.completion",
+  created: 1765400000,
+  model: "a-model",
+  choices: [{ index: 0, message: { role: "assistant", content: null, refusal: null }, logprobs: null, finish_reason: "content_filter" }],
+  usage: { prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 },
+};
+
+test("declined: both SDKs' declined replies throw, and classify as declined with its own copy", () => {
+  for (const reply of [ANTHROPIC_DECLINED, OPENAI_FILTERED]) {
+    let thrown: unknown;
+    try {
+      throwIfDeclined(reply);
+    } catch (err) {
+      thrown = err;
+    }
+    assert.ok(thrown instanceof DeclinedError);
+    assert.equal(classifyAgentFailure(thrown), "declined");
+  }
+  assert.deepEqual(describeFailure("declined"), {
+    code: "declined",
+    sentence: "The agent declined this request.",
+    action: "Review the wording of the work item, then re-run.",
+  });
+});
+
+test("declined: a normal reply, or one cut off at the ceiling, is not a decline", () => {
+  throwIfDeclined({ ...ANTHROPIC_DECLINED, stop_reason: "end_turn", content: [{ type: "text", text: "{}" }] });
+  throwIfDeclined({ ...ANTHROPIC_DECLINED, stop_reason: "max_tokens" });
+  throwIfDeclined({ ...OPENAI_FILTERED, choices: [{ ...OPENAI_FILTERED.choices[0], finish_reason: "stop" }] });
+  throwIfDeclined(null);
+  throwIfDeclined(undefined);
+});
+
+test("declined: the thrown message names the stop reason only, never reply text", () => {
+  try {
+    throwIfDeclined(ANTHROPIC_DECLINED);
+  } catch (err) {
+    assert.equal((err as Error).message, "The provider declined the request (stop reason refusal).");
+  }
 });

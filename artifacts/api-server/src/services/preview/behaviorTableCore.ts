@@ -39,7 +39,8 @@ export const CRITERION_CHAR_CAP = 600;
 export const BEHAVIOR_FILE_CAP = 6;
 /** Characters of source sent per request: each file's before and after. */
 export const BEHAVIOR_CHAR_BUDGET = 120_000;
-export const ROW_CAP = 12;
+/** The most rows a table ever stores: one per criterion at the criteria cap. */
+export const ROW_CAP = 20;
 export const SCENARIO_CHARS = 240;
 export const VALUE_CHARS = 80;
 export const NOTE_CHARS = 200;
@@ -47,12 +48,43 @@ export const ASSUMPTION_CAP = 10;
 /** Developer observations kept apart from the rows. */
 export const CONCERN_CAP = 5;
 export const CONCERN_CHARS = 240;
-/** What the instruction asks for. ROW_CAP stays the storage limit. */
+/** What the instruction asks for, and what the server keeps (`rowLimit`). */
 export const ROW_TARGET = 6;
+
+/**
+ * How many rows a table keeps (A5): the number the instruction asks for, so a
+ * reply that ignores the instruction cannot store more than a reader was
+ * promised. Six, or one per criterion when there are more than six.
+ */
+export function rowLimit(criteriaCount: number): number {
+  return Math.min(ROW_CAP, Math.max(ROW_TARGET, criteriaCount));
+}
+
+/**
+ * The rows kept when a reply has more than `limit` (A5). One row per
+ * criterion first (the first row citing it, in the reply's order), then the
+ * rest in the reply's order until the limit. The kept rows keep the reply's
+ * order, so the table reads as the agent wrote it.
+ */
+export function trimRows<R extends { criterion: number | null }>(rows: R[], limit: number): R[] {
+  if (rows.length <= limit) return rows;
+  const keep = new Set<number>();
+  const seen = new Set<number>();
+  rows.forEach((r, i) => {
+    if (keep.size < limit && r.criterion !== null && !seen.has(r.criterion)) {
+      seen.add(r.criterion);
+      keep.add(i);
+    }
+  });
+  rows.forEach((_, i) => {
+    if (keep.size < limit) keep.add(i);
+  });
+  return rows.filter((_, i) => keep.has(i));
+}
 const ASSUMPTION_CHARS = 300;
 /** Existing test cases passed in as extra input. */
 export const TEST_CASE_CAP = 10;
-/** Fits twelve full rows with room to spare: about 300 tokens a row. */
+/** Fits twenty full rows (one per criterion at the cap): about 300 tokens a row. */
 export const BEHAVIOR_MAX_TOKENS = 8192;
 /** A "preparing" claim older than this may be taken by someone else. */
 export const PREPARING_STALE_MS = 3 * 60_000;
@@ -270,7 +302,7 @@ Rules:
 - "criterion" is the number of the acceptance criterion the scenario demonstrates, or null. Use only numbers from the list.
 - "files" lists the paths the scenario relies on, using only the paths given below.
 - Anything you had to assume goes in "assumptions", one short sentence each, at most 10.
-- Developer observations a reviewer should check before committing go in "concerns", at most ${CONCERN_CAP}, one short sentence each (at most ${CONCERN_CHARS} characters): for example that the change may not build, that a link points to a page that is not in this change, or that an existing behavior may break. Each concern lists the "files" it is about, using only the paths given below. Set "severity" to "likely" when the code you were given shows the problem, and to "check" when it only might be one. Do not repeat a concern as a row. Leave "concerns" empty when there are none.
+- Developer observations a reviewer should check before committing go in "concerns", at most ${CONCERN_CAP}, one short sentence each (at most ${CONCERN_CHARS} characters): for example that the change may not build, that a link points to a page that is not in this change, or that an existing behavior may break. Each concern lists the "files" it is about, using only the paths given below. Set "severity" to "likely" only when the code you were given clearly shows the change will not build, or will break a behavior a user relies on. Anything else is "check": a warning, a missing key, a naming point or an accessibility point is "check", and so is a problem the code only might have. Do not repeat a concern as a row. Leave "concerns" empty when there are none.
 
 Reply with JSON only, in exactly this shape:
 {"rows":[{"scenario":"...","before":{"value":"..." or null,"basis":"expected" or "unknown","note":"..."},"after":{"value":"..." or null,"basis":"expected" or "unknown","note":"..."},"criterion":1 or null,"files":["<path>"]}],"assumptions":["..."],"concerns":[{"text":"...","files":["<path>"],"severity":"likely" or "check"}]}`;
@@ -493,9 +525,10 @@ export function checkBehaviorRows(
     }
     rows.push(row);
   }
-  if (rows.length > ROW_CAP) {
-    dropped.overCap = rows.length - ROW_CAP;
-    rows.length = ROW_CAP;
+  const limit = rowLimit(criteria.length);
+  const keptRows = trimRows(rows, limit);
+  if (keptRows.length < rows.length) {
+    dropped.overCap = rows.length - keptRows.length;
     trimmed = true;
   }
 
@@ -538,10 +571,10 @@ export function checkBehaviorRows(
     trimmed = true;
   }
 
-  const cited = new Set(rows.map((r) => r.criterion).filter((n): n is number => n !== null));
+  const cited = new Set(keptRows.map((r) => r.criterion).filter((n): n is number => n !== null));
   const uncovered = criteria.map((c) => c.n).filter((n) => !cited.has(n));
   return {
-    rows,
+    rows: keptRows,
     assumptions: keptAssumptions,
     concerns: ordered,
     uncovered,

@@ -27,6 +27,14 @@ export const NOT_SCORED_NOTE =
  */
 export const RANK_FAILURE_AGENT = "synthesia";
 
+/**
+ * B3: the post-commit agents a person starts by hand. Their last failure is
+ * stored in `runs.agent_failures` too, so the sentence and action beside
+ * Retry survive a reload; they are never generation agents, so never a
+ * Failed tab.
+ */
+export const POST_COMMIT_AGENTS: readonly string[] = ["veria", "narratia"];
+
 interface Scored {
   id: number;
   score?: number | null;
@@ -38,9 +46,25 @@ interface Scored {
 export function splitFailures<F extends { agent: string }>(all: F[] | null | undefined): { agentFailures: F[]; rankFailure: F | null } {
   const list = all ?? [];
   return {
-    agentFailures: list.filter((f) => f.agent !== RANK_FAILURE_AGENT),
+    agentFailures: list.filter((f) => f.agent !== RANK_FAILURE_AGENT && !POST_COMMIT_AGENTS.includes(f.agent)),
     rankFailure: list.find((f) => f.agent === RANK_FAILURE_AGENT) ?? null,
   };
+}
+
+/**
+ * B3: the failure to show beside Retry for a post-commit agent. The answer to
+ * the request just made wins; after a reload it is the one the run stored.
+ * Only the server's sentence and action are read.
+ */
+export function postCommitFailure(
+  stored: ReadonlyArray<{ agent: string; sentence?: unknown; action?: unknown }> | null | undefined,
+  agent: string,
+  justNow: ServerFailure | null = null,
+): ServerFailure | null {
+  if (justNow) return justNow;
+  const f = (stored ?? []).find((x) => x.agent === agent);
+  if (!f || typeof f.sentence !== "string" || !f.sentence) return null;
+  return { sentence: f.sentence, action: typeof f.action === "string" ? f.action : "" };
 }
 
 /** A change that applied but has no score: ranking failed (or never ran on it). */

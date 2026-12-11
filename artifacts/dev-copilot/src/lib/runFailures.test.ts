@@ -13,6 +13,7 @@ import {
   isUnscored,
   scoreLabel,
   splitFailures,
+  postCommitFailure,
   failureFromBody,
   failureLine,
   failureOrMessage,
@@ -133,4 +134,28 @@ test("an error with no failure copy keeps the message it came with", () => {
     failureOrMessage({ error: "x", failure: { code: "provider_error", sentence: "The agent service returned an error.", action: "Re-run this item." } }, "x"),
     "The agent service returned an error. Re-run this item.",
   );
+});
+
+// --- NEXT 3: B3 ---------------------------------------------------------------
+
+test("B3: a stored post-commit failure renders after a reload, and a fresh answer wins", () => {
+  // The shape GET /runs/:id serves from runs.agent_failures (publicAgentFailures).
+  const stored = [
+    { agent: "veria", code: "provider_error", sentence: "The agent's provider returned an error.", action: "Try again in a few minutes." },
+    { agent: "narratia", code: "declined", sentence: "The agent declined this request.", action: "Review the wording of the work item, then re-run." },
+  ];
+  assert.deepEqual(postCommitFailure(stored, "veria"), { sentence: stored[0].sentence, action: stored[0].action });
+  assert.deepEqual(postCommitFailure(stored, "narratia"), { sentence: stored[1].sentence, action: stored[1].action });
+  const fresh = { sentence: "Fresh.", action: "Act." };
+  assert.deepEqual(postCommitFailure(stored, "veria", fresh), fresh);
+  assert.equal(postCommitFailure(null, "veria"), null);
+  assert.equal(postCommitFailure([{ agent: "veria", message: "raw SQL" }], "veria"), null, "no sentence, nothing shown");
+});
+
+test("B3: post-commit failures never appear as a generation Failed tab", () => {
+  const { agentFailures, rankFailure } = splitFailures([
+    { agent: "claude" }, { agent: "veria" }, { agent: "narratia" }, { agent: RANK_FAILURE_AGENT },
+  ]);
+  assert.deepEqual(agentFailures.map((f) => f.agent), ["claude"]);
+  assert.equal(rankFailure?.agent, RANK_FAILURE_AGENT);
 });

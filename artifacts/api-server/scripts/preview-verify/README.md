@@ -24,7 +24,17 @@ kind and the detail key), so it also checks that a drawing in progress and a
 table in progress on one suggestion do not disturb each other. Check 7b plants
 the same regression.
 
+`reviewClaim.ts` covers the two post-commit claims in `runs.ts`
+(`src/services/postCommitClaim.ts`). Veria's claim time lives in `runs.review`
+(jsonb) while it runs, so a claim over five minutes old is reclaimed; the
+runbook's claim has no stale reclaim because no column holds its time. It also
+checks that a Veria or runbook failure code is written into
+`runs.agent_failures` beside the generation failures, replaced on a retry and
+removed on success. Check 2b plants the regression. It truncates `runs`,
+`tasks` and `projects`.
+
 ```sh
 CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/mockupClaim.ts
 CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/behaviorClaim.ts
+CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/reviewClaim.ts
 ```

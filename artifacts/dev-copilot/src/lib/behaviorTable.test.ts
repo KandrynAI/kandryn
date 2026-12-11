@@ -9,12 +9,17 @@ import {
   PARTLY_ESTABLISHED,
   READING_NOTE,
   CONCERNS_TITLE,
+  CONCERNS_TITLE_COMMITTED,
+  CONCERNS_LIKELY_SENTENCE,
   COLUMN_HEADERS,
   OTHER_BEHAVIOR_GROUP,
   anyBehaviorPreparing,
   behaviorBlockState,
   concernViews,
+  concernsLead,
+  concernsTitle,
   coverage,
+  hasLikelyConcern,
   criterionText,
   groupRows,
   notReadLines,
@@ -359,4 +364,40 @@ test("old shape: a table stored before concerns (with uncovered, no concerns) st
   assert.deepEqual(s.concerns, []);
   assert.equal(s.groups.length, 2);
   assert.equal(s.coverage.length, 3);
+});
+
+// --- NEXT 3: preview polish ----------------------------------------------------
+
+test("A3: the first line counts the concerns, and adds the fixed sentence only when one is likely", () => {
+  assert.equal(concernsLead([]), null);
+  assert.equal(concernsLead([{ likely: false }]), "1 thing to check.");
+  assert.equal(concernsLead([{ likely: false }, { likely: false }, { likely: false }]), "3 things to check.");
+  assert.equal(concernsLead([{ likely: false }, { likely: true }]), `2 things to check. ${CONCERNS_LIKELY_SENTENCE}`);
+  assert.equal(CONCERNS_LIKELY_SENTENCE, "The most serious may stop this change from working.");
+});
+
+test("A3: the lead is built from our own copy, never from the agent's concern text", () => {
+  const views = concernViews([{ text: "The build fails: Foo is not exported.", files: [], severity: "likely" }]);
+  const lead = concernsLead(views)!;
+  assert.doesNotMatch(lead, /Foo|exported/);
+});
+
+test("A4: the title says before commit only before commit", () => {
+  assert.equal(concernsTitle(false), "Worth checking before commit");
+  assert.equal(concernsTitle(true), "Worth checking");
+  assert.equal(CONCERNS_TITLE_COMMITTED, "Worth checking");
+  assert.equal(concernsTitle(false), CONCERNS_TITLE);
+});
+
+test("A9: a likely concern is found only on a ready table", () => {
+  const kinds = (table: unknown) => ({ kinds: [{ kind: "behavior", files: FILES, detail: { table } }] });
+  const likely = { ...READY, concerns: [{ text: "Will not build.", files: [], severity: "likely" }] };
+  const check = { ...READY, concerns: [{ text: "Missing key.", files: [], severity: "check" }] };
+  assert.equal(hasLikelyConcern(kinds(likely)), true);
+  assert.equal(hasLikelyConcern(kinds(check)), false);
+  assert.equal(hasLikelyConcern(kinds(READY)), false, "an older table has no concerns");
+  assert.equal(hasLikelyConcern(kinds({ ...likely, status: "preparing" })), false);
+  assert.equal(hasLikelyConcern(kinds(null)), false);
+  assert.equal(hasLikelyConcern(null), false);
+  assert.equal(hasLikelyConcern({ kinds: [{ kind: "ui", files: [], detail: {} }] }), false);
 });

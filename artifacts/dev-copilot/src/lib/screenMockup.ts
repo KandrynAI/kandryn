@@ -60,7 +60,11 @@ export const NOT_APPLICABLE = {
 export const NEUTRAL_STYLING_NOTE = 'This project has no UI style profile, so the drawing uses neutral styling.';
 export const NEUTRAL_STYLING_NO_TOKENS_NOTE =
   "This project's UI style profile has no design tokens the drawing can use, so it uses neutral styling.";
+export const NEUTRAL_STYLING_OFF_NOTE = "This project's UI style profile is turned off, so the drawing uses neutral styling.";
 export const PROFILE_SETUP_LINK = 'Set up the UI style profile';
+/** A9: above the frames when the same suggestion's behavior table has a likely concern. */
+export const BEHAVIOR_CONFLICT_NOTE =
+  'This drawing shows what the code intends. Business behavior lists problems that may stop it working.';
 export const FRAME_TITLE_BEFORE = 'Screen illustration, before the change';
 export const FRAME_TITLE_AFTER = 'Screen illustration, after the change';
 /** Used only when a failed record arrives with no sentence of its own. Matches the server's `mockup_failed`. */
@@ -368,9 +372,32 @@ export function screenLayout(screen: Pick<ScreenView, 'beforeHtml' | 'isNew'>): 
  * frame resolves var(--name) only from the profile's tokens, so "usable" is
  * exactly "the frame has at least one token".
  */
-export function neutralStylingNote(profile: { status?: unknown; tokens?: FrameTokens | null } | null | undefined): string | null {
+export function neutralStylingNote(
+  profile: { status?: unknown; enabled?: unknown; tokens?: FrameTokens | null } | null | undefined,
+  /** B2: false while the profile request is in flight, so the line never flashes on load. */
+  loaded = true,
+): string | null {
+  if (!loaded) return null;
   if (!profile || profile.status !== 'ready') return NEUTRAL_STYLING_NOTE;
+  if (profile.enabled === false) return NEUTRAL_STYLING_OFF_NOTE;
   return rootTokenBlock(profile.tokens ?? null) === '' ? NEUTRAL_STYLING_NO_TOKENS_NOTE : null;
+}
+
+/**
+ * B6: the tokens the frame may use. Only a profile that is ready and turned
+ * on, the same rule the server applies to the drawing itself; anything else
+ * draws with neutral styling.
+ */
+export function frameTokens(
+  profile: { status?: unknown; enabled?: unknown; tokens?: FrameTokens | null } | null | undefined,
+): FrameTokens | null {
+  if (!profile || profile.status !== 'ready' || profile.enabled === false) return null;
+  return profile.tokens ?? null;
+}
+
+/** A9: the line above the frames, or null. Nothing is said before a table exists. */
+export function behaviorConflictNote(tableHasLikelyConcern: boolean): string | null {
+  return tableHasLikelyConcern ? BEHAVIOR_CONFLICT_NOTE : null;
 }
 
 /** Where a workspace admin sets the profile up: the project's UI style tab. */

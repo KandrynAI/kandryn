@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ApiError, prepareBehaviorTable } from "@/services/api";
 import { noKeyMessageFrom } from "@/lib/screenMockup";
+import { SCROLLING_DIALOG_BODY, SCROLLING_DIALOG_CONTENT } from "@/lib/dialogLayout";
 import {
   AFTER_LABEL,
   ASSUMPTIONS_LABEL,
@@ -12,8 +13,8 @@ import {
   BEHAVIOR_TITLE,
   COLUMN_HEADERS,
   CONCERNS_NOTE,
-  CONCERNS_TITLE,
-  EXPECTED_LABEL,
+  concernsLead,
+  concernsTitle,
   COST_NOTE,
   CRITERIA_CAPPED_NOTE,
   CRITERIA_LABEL,
@@ -156,22 +157,24 @@ function CriteriaList({ criteria }: { criteria: BehaviorCriterion[] }) {
 }
 
 /** Developer observations, above the rows. Amber, likely first, each with its file. */
-function Concerns({ concerns }: { concerns: ConcernView[] }) {
+function Concerns({ concerns, committed }: { concerns: ConcernView[]; committed: boolean }) {
   if (concerns.length === 0) return null;
+  const title = concernsTitle(committed);
+  const lead = concernsLead(concerns);
   return (
     <div
       role="group"
-      aria-label={CONCERNS_TITLE}
+      aria-label={title}
       style={{ border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 4, padding: "6px 8px", margin: "4px 0 8px" }}
     >
-      <div style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-amber)" }}>{CONCERNS_TITLE}</div>
+      <div style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-amber)" }}>{title}</div>
       <div style={{ ...small, color: "var(--c-ink-3)", marginBottom: 2 }}>{CONCERNS_NOTE}</div>
+      {lead && <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink)", lineHeight: 1.5, margin: "2px 0" }}>{lead}</div>}
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {concerns.map((c, i) => (
           <li key={i} style={{ padding: "3px 0" }}>
             <div style={{ display: "flex", gap: 6, alignItems: "baseline", flexWrap: "wrap" }}>
               <span style={{ ...chip, color: "var(--c-amber)", fontWeight: c.likely ? 600 : 400 }}>{c.severityLabel}</span>
-              <span style={chip}>{EXPECTED_LABEL}</span>
               <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink)", lineHeight: 1.5 }}>{c.text}</span>
             </div>
             <div style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", wordBreak: "break-all" }}>
@@ -281,6 +284,7 @@ export function BehaviorDetail({
   onChanged,
   applied = true,
   hasAcceptanceCriteria = null,
+  committed = false,
 }: {
   runId: number;
   suggestionId: number;
@@ -293,6 +297,8 @@ export function BehaviorDetail({
   applied?: boolean;
   /** From the run's work item, so the card can say so before a table exists. */
   hasAcceptanceCriteria?: boolean | null;
+  /** A4: whether the run is committed, which drops "before commit" from the concerns title. */
+  committed?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [noKeyMessage, setNoKeyMessage] = useState<string | null>(null);
@@ -389,7 +395,7 @@ export function BehaviorDetail({
         <TooltipProvider delayDuration={200}>
           <div style={{ ...small, color: "var(--c-ink-3)", marginBottom: 4 }}>{READING_NOTE}</div>
           {state.noCriteria && <div style={{ ...muted, marginBottom: 4 }}>{NO_CRITERIA_NOTE}</div>}
-          <Concerns concerns={state.concerns} />
+          <Concerns concerns={state.concerns} committed={committed} />
           <div>
             {state.rows.map((r, i) => (
               <RowBlock key={i} row={r} index={i} />
@@ -410,17 +416,19 @@ export function BehaviorDetail({
           {footer(PREPARE_AGAIN_BUTTON, true)}
 
           <Dialog open={larger} onOpenChange={setLarger}>
-            <DialogContent style={{ maxWidth: "min(1100px, 94vw)", maxHeight: "90vh", overflowY: "auto" }}>
+            <DialogContent style={{ maxWidth: "min(1100px, 94vw)", ...SCROLLING_DIALOG_CONTENT }}>
               <DialogHeader>
                 <DialogTitle>{BEHAVIOR_TITLE}</DialogTitle>
                 <DialogDescription>{READING_NOTE}</DialogDescription>
               </DialogHeader>
-              {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}</div>}
-              <Concerns concerns={state.concerns} />
-              <FullTable groups={state.groups} />
-              <CoverageLine coverage={state.coverage} />
-              <Lists assumptions={state.assumptions} notRead={state.notRead} />
-              <CriteriaList criteria={state.criteria} />
+              <div style={SCROLLING_DIALOG_BODY}>
+                {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}</div>}
+                <Concerns concerns={state.concerns} committed={committed} />
+                <FullTable groups={state.groups} />
+                <CoverageLine coverage={state.coverage} />
+                <Lists assumptions={state.assumptions} notRead={state.notRead} />
+                <CriteriaList criteria={state.criteria} />
+              </div>
             </DialogContent>
           </Dialog>
         </TooltipProvider>

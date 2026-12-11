@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
+import { throwIfDeclined } from "./failureCopy.js";
 import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import type { ReviewResult } from "../../../../shared/types/reviewResult.js";
@@ -170,6 +171,7 @@ export async function runVeriaReview(
     max_tokens: 16384,
     messages: [{ role: "user", content: buildVeriaPrompt(input) }],
   }).catch(onModelError(model));
+  throwIfDeclined(response);
 
   // Truncation guard: if the model ran out of output budget the JSON is cut off
   // mid-string, so fail with a clear, retryable message instead of an opaque
