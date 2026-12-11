@@ -352,3 +352,23 @@ test("public: only the behavior kind's table is touched", () => {
   assert.equal(out.kinds[1], p.kinds[1]);
   assert.equal(publicBehaviorPreview(null), null);
 });
+
+test("route: concerns reach the stored table, likely first, apart from the rows", async () => {
+  const reply = JSON.stringify({
+    ...JSON.parse(GOOD_REPLY),
+    concerns: [
+      { text: "The link points to a page that is not in this change.", files: ["src/days.ts"], severity: "check" },
+      { text: "The change may not build.", files: ["src/days.ts"], severity: "likely" },
+      { text: "Cites nothing we sent.", files: ["src/elsewhere.ts"], severity: "likely" },
+    ],
+  });
+  const w = world({ replies: [{ text: reply }] });
+  const t = tableBody((await requestBehaviorTable(req(), w.deps)).body);
+  assert.equal(t.status, "ready");
+  assert.equal(t.rows.length, 2);
+  assert.deepEqual(t.concerns?.map((c) => [c.severity, c.text]), [
+    ["likely", "The change may not build."],
+    ["check", "The link points to a page that is not in this change."],
+  ]);
+  assert.match(w.calls[0], /Developer observations a reviewer should check before committing go in "concerns"/);
+});

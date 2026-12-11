@@ -195,6 +195,19 @@ export type BehaviorNotReadReason = "limit" | "too_large" | "deleted" | "unreada
 
 export type BehaviorTableStatus = "none" | "preparing" | "ready" | "failed" | "too_large";
 
+/**
+ * A developer observation kept apart from the rows (step 3 tuning): "this
+ * change may not build", "a link points to a page not in this change". Rows
+ * are what a user or a business process sees; concerns are what a reviewer
+ * should check before committing. Same reading, same basis: nothing was run.
+ */
+export interface BehaviorConcern {
+  text: string;
+  files: string[];
+  /** "likely": the code as given shows it. "check": worth a look. */
+  severity: "check" | "likely";
+}
+
 export interface BehaviorTable {
   status: BehaviorTableStatus;
   /** ISO 8601. When the current table was claimed. */
@@ -207,6 +220,8 @@ export interface BehaviorTable {
   /** Criteria numbers no row cites. Computed by Kandryn, never taken from the reply. */
   uncovered: number[];
   assumptions: string[];
+  /** Absent on tables prepared before concerns existed; they render as before. Likely first. */
+  concerns?: BehaviorConcern[];
   /** A list or a text was cut at its limit. */
   trimmed?: boolean;
   /** Paths sent to the agent. */

@@ -8,13 +8,18 @@ import {
   NOT_ESTABLISHED,
   PARTLY_ESTABLISHED,
   READING_NOTE,
+  CONCERNS_TITLE,
+  COLUMN_HEADERS,
+  OTHER_BEHAVIOR_GROUP,
   anyBehaviorPreparing,
   behaviorBlockState,
+  concernViews,
+  coverage,
   criterionText,
+  groupRows,
   notReadLines,
   preparedAtLabel,
   rowView,
-  uncoveredLine,
   valueView,
   type BehaviorStateInput,
 } from "./behaviorTable.ts";
@@ -94,7 +99,8 @@ test("ready: rows, criteria, uncovered, assumptions, not read, when", () => {
   assert.equal(s.rows[0].basisLabel, EXPECTED_LABEL);
   assert.equal(s.rows[0].criterionLabel, "AC 1");
   assert.equal(s.rows[0].criterionText, CRITERIA[0].text);
-  assert.equal(s.uncoveredLine, "No scenario for AC 3");
+  assert.deepEqual(s.coverage.map((c) => c.label), ["AC 1 shown", "AC 2 partly shown", "AC 3 no scenario"]);
+  assert.deepEqual(s.concerns, []);
   assert.deepEqual(s.assumptions, ["Business days exclude weekends."]);
   assert.deepEqual(s.notRead, ["src/claims/notify.ts: six files are read per table"]);
   assert.equal(s.noCriteria, false);
@@ -156,12 +162,6 @@ test("criterion lookup: a number not in the stored list shows no AC label", () =
   assert.equal(r?.criterion, null);
 });
 
-test("uncovered line: listed in order, nothing when all covered", () => {
-  assert.equal(uncoveredLine([3, 5]), "No scenario for AC 3, AC 5");
-  assert.equal(uncoveredLine([]), null);
-  assert.equal(uncoveredLine(null), null);
-  assert.equal(uncoveredLine(["3"]), null);
-});
 
 test("not read lines: one per file with its reason; unknown reasons are dropped", () => {
   assert.deepEqual(
@@ -193,7 +193,8 @@ test("ready with no AC: noCriteria and rows without labels", () => {
       },
     }),
   );
-  assert.ok(s.kind === "ready" && s.noCriteria && s.uncoveredLine === null && s.rows.every((r) => r.criterionLabel === null));
+  assert.ok(s.kind === "ready" && s.noCriteria && s.coverage.length === 0 && s.rows.every((r) => r.criterionLabel === null));
+  if (s.kind === "ready") assert.deepEqual(s.groups.map((g) => g.heading), [OTHER_BEHAVIOR_GROUP]);
 });
 
 test("failed: amber copy from the server, Try again for the owner", () => {
@@ -240,6 +241,8 @@ test("committed run: still available, and the wording never implies it was seen 
   for (const [name, v] of Object.entries(copy)) {
     const text = typeof v === "string" ? v : JSON.stringify(v ?? "");
     if (typeof v === "function") continue;
+    // The one allowed: the concerns title the spec fixes. It asks for a check; it does not say one happened.
+    if (v === CONCERNS_TITLE) continue;
     assert.doesNotMatch(text, /commit|review(ed)? before|approved/i, `${name} implies a commit order`);
   }
 });
@@ -262,4 +265,98 @@ test("anyBehaviorPreparing: only while a table is preparing", () => {
   assert.equal(anyBehaviorPreparing([done, ui]), false);
   assert.equal(anyBehaviorPreparing([{ preview: null }, {}]), false);
   assert.equal(anyBehaviorPreparing(null), false);
+});
+
+// --- tuning from run 50 ------------------------------------------------------
+
+const rv = (criterion: number | null, before: string | null, after: string | null) =>
+  rowView(
+    {
+      scenario: `row ${criterion}`,
+      before: before === null ? { value: null, basis: "unknown", note: "not read" } : { value: before, basis: "expected" },
+      after: after === null ? { value: null, basis: "unknown", note: "depends on files not provided" } : { value: after, basis: "expected" },
+      criterion,
+      files: ["a.ts"],
+    },
+    CRITERIA,
+  )!;
+
+test("coverage: shown, partly shown, no scenario", () => {
+  const items = coverage(CRITERIA, [rv(1, "9 days", "4 days"), rv(2, null, "2 days")]);
+  assert.deepEqual(items.map((i) => [i.label, i.caution]), [
+    ["AC 1 shown", false],
+    ["AC 2 partly shown", true],
+    ["AC 3 no scenario", true],
+  ]);
+});
+
+test("coverage: a criterion whose only row has an unknown after value is partly shown, never shown", () => {
+  assert.equal(coverage(CRITERIA, [rv(1, "Not linked", null)])[0].state, "partly");
+  // One established row among unknown ones is enough.
+  assert.equal(coverage(CRITERIA, [rv(1, null, null), rv(1, "a", "b")])[0].state, "shown");
+  // No criteria, no line.
+  assert.deepEqual(coverage([], [rv(null, "a", "b")]), []);
+});
+
+test("coverage: never says satisfied, met or passed", () => {
+  const words = coverage(CRITERIA, [rv(1, "a", "b"), rv(2, null, "c")]).map((c) => c.label).join(" ");
+  assert.doesNotMatch(words, /satisf|\bmet\b|pass/i);
+});
+
+test("grouping: in criterion order, criterion text once as the heading, other behavior last", () => {
+  const groups = groupRows([rv(null, "a", "b"), rv(2, "c", "d"), rv(1, "e", "f"), rv(2, "g", "h")], CRITERIA);
+  assert.deepEqual(groups.map((g) => [g.criterion, g.heading, g.rows.length]), [
+    [1, `AC 1: ${CRITERIA[0].text}`, 1],
+    [2, `AC 2: ${CRITERIA[1].text}`, 2],
+    [null, OTHER_BEHAVIOR_GROUP, 1],
+  ]);
+  // A criterion with no rows has no group; its state is on the coverage line instead.
+  assert.ok(!groups.some((g) => g.criterion === 3));
+  assert.deepEqual(groupRows([], CRITERIA), []);
+  assert.ok(!COLUMN_HEADERS.includes("Criterion" as never));
+});
+
+test("concerns: likely first, words not colour, malformed entries skipped", () => {
+  const out = concernViews([
+    { text: "A link points to a page not in this change.", files: ["src/Header.tsx"], severity: "check" },
+    { text: "The change may not build.", files: ["src/Header.tsx"], severity: "likely" },
+    { text: "  ", files: ["x"], severity: "likely" },
+    null,
+    { text: "No severity given.", files: "not a list" },
+  ]);
+  assert.deepEqual(out.map((c) => [c.severityLabel, c.text, c.files]), [
+    ["Likely", "The change may not build.", ["src/Header.tsx"]],
+    ["Check", "A link points to a page not in this change.", ["src/Header.tsx"]],
+    ["Check", "No severity given.", []],
+  ]);
+  assert.deepEqual(concernViews(undefined), []);
+});
+
+test("ready with concerns: they are on the state, likely first", () => {
+  const s = behaviorBlockState(
+    input({
+      table: {
+        ...READY,
+        concerns: [
+          { text: "Worth a look.", files: ["src/claims/days.ts"], severity: "check" },
+          { text: "May not build.", files: ["src/claims/days.ts"], severity: "likely" },
+        ],
+      },
+    }),
+  );
+  assert.ok(s.kind === "ready");
+  if (s.kind === "ready") assert.deepEqual(s.concerns.map((c) => c.text), ["May not build.", "Worth a look."]);
+});
+
+test("old shape: a table stored before concerns (with uncovered, no concerns) still renders", () => {
+  // Exactly the stored shape f930f9d wrote.
+  const old = { ...READY };
+  assert.equal("concerns" in old, false);
+  const s = behaviorBlockState(input({ table: old }));
+  assert.equal(s.kind, "ready");
+  if (s.kind !== "ready") return;
+  assert.equal(s.rows.length, 2);
+  assert.deepEqual(s.concerns, []);
+  assert.equal(s.groups.length, 2);
+  assert.equal(s.coverage.length, 3);
 });

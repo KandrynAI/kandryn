@@ -15,6 +15,7 @@
 
 import { EXPECTED_LABEL } from './screenMockup.ts';
 import type {
+  BehaviorConcern,
   BehaviorCriterion,
   BehaviorNotReadReason,
   BehaviorRow,
@@ -47,7 +48,20 @@ export const CRITERIA_CAPPED_NOTE = 'Only the first 20 acceptance criteria are n
 export const OPEN_LARGER = 'Open larger';
 export const BEFORE_LABEL = 'Before';
 export const AFTER_LABEL = 'After';
-export const COLUMN_HEADERS = ['Scenario', 'Before', 'After', 'Criterion', 'Basis'] as const;
+/** The dialog's columns. The criterion is each group's heading, so it is not repeated per row. */
+export const COLUMN_HEADERS = ['Scenario', 'Before', 'After', 'Basis'] as const;
+export const OTHER_BEHAVIOR_GROUP = 'Other behavior';
+export const CONCERNS_TITLE = 'Worth checking before commit';
+/** Concerns carry the same basis as the rows: a reading, not a result. */
+export const CONCERNS_NOTE = "Expected: Kandryn's reading of the change. Nothing has been run.";
+export const SEVERITY_LABELS: Record<BehaviorConcern['severity'], string> = { likely: 'Likely', check: 'Check' };
+export type CoverageState = 'shown' | 'partly' | 'none';
+/** Never "satisfied", "met" or "passed": a reading of the code shows, it does not prove. */
+export const COVERAGE_WORDS: Record<CoverageState, string> = {
+  shown: 'shown',
+  partly: 'partly shown',
+  none: 'no scenario',
+};
 /** Matches the server's `behavior_not_applicable`. */
 export const NOT_APPLICABLE = {
   sentence: 'This suggestion did not apply, so there is no behavior to describe.',
@@ -90,6 +104,31 @@ export interface RowView {
   files: string[];
 }
 
+export interface ConcernView {
+  text: string;
+  files: string[];
+  likely: boolean;
+  /** "Likely" or "Check": a word, never a colour alone. */
+  severityLabel: string;
+}
+
+export interface CoverageItem {
+  n: number;
+  state: CoverageState;
+  /** "AC 3 partly shown". */
+  label: string;
+  /** Amber for "partly shown" and "no scenario" only. */
+  caution: boolean;
+}
+
+export interface RowGroup {
+  /** Null for the last group, rows tied to no criterion. */
+  criterion: number | null;
+  /** "AC 2: Delays are recorded on the claim.", or "Other behavior". */
+  heading: string;
+  rows: RowView[];
+}
+
 export type BehaviorBlockState =
   | { kind: 'hidden' }
   | { kind: 'not_applicable'; sentence: string; action: string }
@@ -101,7 +140,12 @@ export type BehaviorBlockState =
       criteria: BehaviorCriterion[];
       noCriteria: boolean;
       criteriaCapped: boolean;
-      uncoveredLine: string | null;
+      /** One entry per criterion, in criterion order. Empty with no criteria. */
+      coverage: CoverageItem[];
+      /** The dialog's rows, grouped under their criterion. */
+      groups: RowGroup[];
+      /** Likely first. Empty for a table prepared before concerns existed. */
+      concerns: ConcernView[];
       assumptions: string[];
       notRead: string[];
       trimmed: boolean;
@@ -165,11 +209,45 @@ export function rowView(r: BehaviorRow, criteria: BehaviorCriterion[]): RowView 
   };
 }
 
-/** "No scenario for AC 3, AC 5", or null. */
-export function uncoveredLine(uncovered: unknown): string | null {
-  if (!Array.isArray(uncovered)) return null;
-  const nums = uncovered.filter((n): n is number => typeof n === 'number');
-  return nums.length > 0 ? `No scenario for ${nums.map((n) => `AC ${n}`).join(', ')}` : null;
+/**
+ * Each criterion's coverage, from its rows. "shown" needs at least one row
+ * whose before and after are both established; rows that each carry an
+ * unknown value only "partly show" it, so a criterion is never counted as
+ * covered by a row whose result depends on code that was not read.
+ */
+export function coverage(criteria: BehaviorCriterion[], rows: RowView[]): CoverageItem[] {
+  return criteria.map(({ n }) => {
+    const mine = rows.filter((r) => r.criterion === n);
+    const state: CoverageState =
+      mine.length === 0 ? 'none' : mine.some((r) => !r.before.unknown && !r.after.unknown) ? 'shown' : 'partly';
+    return { n, state, label: `AC ${n} ${COVERAGE_WORDS[state]}`, caution: state !== 'shown' };
+  });
+}
+
+/** Rows under their criterion, in criterion order; rows with none go last under "Other behavior". */
+export function groupRows(rows: RowView[], criteria: BehaviorCriterion[]): RowGroup[] {
+  const groups: RowGroup[] = [];
+  for (const c of criteria) {
+    const mine = rows.filter((r) => r.criterion === c.n);
+    if (mine.length > 0) groups.push({ criterion: c.n, heading: `AC ${c.n}: ${c.text}`, rows: mine });
+  }
+  const other = rows.filter((r) => r.criterion === null);
+  if (other.length > 0) groups.push({ criterion: null, heading: OTHER_BEHAVIOR_GROUP, rows: other });
+  return groups;
+}
+
+/** Stored concerns as shown, likely first. Anything malformed is skipped; an old table has none. */
+export function concernViews(list: unknown): ConcernView[] {
+  if (!Array.isArray(list)) return [];
+  const out: ConcernView[] = [];
+  for (const c of list as Array<Partial<BehaviorConcern> | null>) {
+    const text = str(c?.text);
+    if (!text) continue;
+    const likely = c?.severity === 'likely';
+    const files = Array.isArray(c?.files) ? c.files.filter((f): f is string => typeof f === 'string') : [];
+    out.push({ text, files, likely, severityLabel: likely ? SEVERITY_LABELS.likely : SEVERITY_LABELS.check });
+  }
+  return [...out.filter((c) => c.likely), ...out.filter((c) => !c.likely)];
 }
 
 /** "src/days.ts: six files are read per table". */
@@ -222,7 +300,7 @@ export function behaviorBlockState(input: BehaviorStateInput): BehaviorBlockStat
     rows?: unknown;
     criteria?: unknown;
     criteriaCapped?: unknown;
-    uncovered?: unknown;
+    concerns?: unknown;
     assumptions?: unknown;
     notRead?: unknown;
     trimmed?: unknown;
@@ -252,7 +330,9 @@ export function behaviorBlockState(input: BehaviorStateInput): BehaviorBlockStat
         criteria,
         noCriteria: criteria.length === 0,
         criteriaCapped: t.criteriaCapped === true,
-        uncoveredLine: uncoveredLine(t.uncovered),
+        coverage: coverage(criteria, rows),
+        groups: groupRows(rows, criteria),
+        concerns: concernViews(t.concerns),
         assumptions: strings(t.assumptions),
         notRead: notReadLines(t.notRead),
         trimmed: t.trimmed === true,

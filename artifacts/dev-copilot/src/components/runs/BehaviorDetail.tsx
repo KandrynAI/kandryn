@@ -11,6 +11,9 @@ import {
   BEFORE_LABEL,
   BEHAVIOR_TITLE,
   COLUMN_HEADERS,
+  CONCERNS_NOTE,
+  CONCERNS_TITLE,
+  EXPECTED_LABEL,
   COST_NOTE,
   CRITERIA_CAPPED_NOTE,
   CRITERIA_LABEL,
@@ -28,6 +31,9 @@ import {
   TRY_AGAIN_BUTTON,
   behaviorBlockState,
   preparedAtLabel,
+  type ConcernView,
+  type CoverageItem,
+  type RowGroup,
   type RowView,
   type ValueView,
 } from "@/lib/behaviorTable";
@@ -93,26 +99,19 @@ function Value({ v, strong, noteInline }: { v: ValueView; strong: boolean; noteI
   );
 }
 
-/** "AC 2", which expands to the criterion's own text. */
+/** "AC 2", with the criterion's own text on focus or hover. */
 function Criterion({ row }: { row: RowView }) {
-  const [open, setOpen] = useState(false);
   if (!row.criterionLabel) return null;
+  if (!row.criterionText) return <span style={chip}>{row.criterionLabel}</span>;
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        style={{ ...chip, cursor: "pointer", fontFamily: "inherit" }}
-      >
-        {row.criterionLabel}
-      </button>
-      {open && row.criterionText && (
-        <span style={{ ...small, color: "var(--c-ink-2)", display: "block", flexBasis: "100%", whiteSpace: "pre-line" }}>
-          {row.criterionText}
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} aria-label={`${row.criterionLabel}: ${row.criterionText}`} style={{ ...chip, cursor: "help" }}>
+          {row.criterionLabel}
         </span>
-      )}
-    </>
+      </TooltipTrigger>
+      <TooltipContent style={{ maxWidth: 320, whiteSpace: "pre-line" }}>{row.criterionText}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -156,10 +155,53 @@ function CriteriaList({ criteria }: { criteria: BehaviorCriterion[] }) {
   );
 }
 
-function Lists({ uncoveredLine, assumptions, notRead }: { uncoveredLine: string | null; assumptions: string[]; notRead: string[] }) {
+/** Developer observations, above the rows. Amber, likely first, each with its file. */
+function Concerns({ concerns }: { concerns: ConcernView[] }) {
+  if (concerns.length === 0) return null;
+  return (
+    <div
+      role="group"
+      aria-label={CONCERNS_TITLE}
+      style={{ border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 4, padding: "6px 8px", margin: "4px 0 8px" }}
+    >
+      <div style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-amber)" }}>{CONCERNS_TITLE}</div>
+      <div style={{ ...small, color: "var(--c-ink-3)", marginBottom: 2 }}>{CONCERNS_NOTE}</div>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {concerns.map((c, i) => (
+          <li key={i} style={{ padding: "3px 0" }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "baseline", flexWrap: "wrap" }}>
+              <span style={{ ...chip, color: "var(--c-amber)", fontWeight: c.likely ? 600 : 400 }}>{c.severityLabel}</span>
+              <span style={chip}>{EXPECTED_LABEL}</span>
+              <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink)", lineHeight: 1.5 }}>{c.text}</span>
+            </div>
+            <div style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", wordBreak: "break-all" }}>
+              {c.files.join(", ")}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** "AC 1 shown, AC 2 shown, AC 3 partly shown, AC 4 no scenario"; amber for the last two states only. */
+function CoverageLine({ coverage }: { coverage: CoverageItem[] }) {
+  if (coverage.length === 0) return null;
+  return (
+    <div style={{ ...small, marginTop: 6, color: "var(--c-ink-3)" }}>
+      {coverage.map((c, i) => (
+        <span key={c.n}>
+          <span style={c.caution ? { color: "var(--c-amber)", fontWeight: 600 } : undefined}>{c.label}</span>
+          {i < coverage.length - 1 ? ", " : ""}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Lists({ assumptions, notRead }: { assumptions: string[]; notRead: string[] }) {
   return (
     <>
-      {uncoveredLine && <div style={{ ...amber, marginTop: 6 }}>{uncoveredLine}</div>}
       {assumptions.length > 0 && (
         <div style={{ marginTop: 6 }}>
           <div style={{ ...small, color: "var(--c-ink-3)", fontWeight: 600 }}>{ASSUMPTIONS_LABEL}</div>
@@ -184,8 +226,8 @@ function Lists({ uncoveredLine, assumptions, notRead }: { uncoveredLine: string 
   );
 }
 
-/** The full table, in the dialog: a real table with header cells. */
-function FullTable({ rows }: { rows: RowView[] }) {
+/** The full table, in the dialog: a real table with header cells, rows grouped under their criterion. */
+function FullTable({ groups }: { groups: RowGroup[] }) {
   const cell = { padding: "6px 8px", verticalAlign: "top" as const, ...small };
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -198,33 +240,34 @@ function FullTable({ rows }: { rows: RowView[] }) {
           ))}
         </tr>
       </thead>
-      <tbody>
-        {rows.map((r, i) => (
-          <tr key={i} style={{ borderTop: "1px solid var(--c-border)" }}>
-            <td style={{ ...cell, color: "var(--c-ink)", fontSize: "var(--fs-sm)" }}>{r.scenario}</td>
-            <td style={cell}>
-              <Value v={r.before} strong={false} noteInline />
-            </td>
-            <td style={cell}>
-              <Value v={r.after} strong noteInline />
-            </td>
-            <td style={cell}>
-              {r.criterionLabel ? (
-                <>
-                  <span style={{ color: "var(--c-ink-2)" }}>{r.criterionLabel}</span>
-                  {r.criterionText && <span style={{ ...muted, display: "block", whiteSpace: "pre-line" }}>{r.criterionText}</span>}
-                </>
-              ) : (
-                <span style={{ color: "var(--c-ink-4)" }}>None</span>
-              )}
-            </td>
-            <td style={cell}>
-              <span style={{ color: "var(--c-ink-2)" }}>{r.basisLabel}</span>
-              {r.noChange && <span style={{ ...muted, display: "block" }}>{NO_CHANGE_LABEL}</span>}
-            </td>
+      {groups.map((g) => (
+        <tbody key={g.criterion ?? "other"}>
+          <tr style={{ borderTop: "1px solid var(--c-border)" }}>
+            <th
+              scope="rowgroup"
+              colSpan={COLUMN_HEADERS.length}
+              style={{ ...cell, textAlign: "left", fontWeight: 600, color: "var(--c-ink-2)", background: "var(--c-raised)", whiteSpace: "pre-line" }}
+            >
+              {g.heading}
+            </th>
           </tr>
-        ))}
-      </tbody>
+          {g.rows.map((r, i) => (
+            <tr key={i} style={{ borderTop: "1px solid var(--c-border)" }}>
+              <td style={{ ...cell, color: "var(--c-ink)", fontSize: "var(--fs-sm)" }}>{r.scenario}</td>
+              <td style={cell}>
+                <Value v={r.before} strong={false} noteInline />
+              </td>
+              <td style={cell}>
+                <Value v={r.after} strong noteInline />
+              </td>
+              <td style={cell}>
+                <span style={{ color: "var(--c-ink-2)" }}>{r.basisLabel}</span>
+                {r.noChange && <span style={{ ...muted, display: "block" }}>{NO_CHANGE_LABEL}</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
     </table>
   );
 }
@@ -346,12 +389,14 @@ export function BehaviorDetail({
         <TooltipProvider delayDuration={200}>
           <div style={{ ...small, color: "var(--c-ink-3)", marginBottom: 4 }}>{READING_NOTE}</div>
           {state.noCriteria && <div style={{ ...muted, marginBottom: 4 }}>{NO_CRITERIA_NOTE}</div>}
+          <Concerns concerns={state.concerns} />
           <div>
             {state.rows.map((r, i) => (
               <RowBlock key={i} row={r} index={i} />
             ))}
           </div>
-          <Lists uncoveredLine={state.uncoveredLine} assumptions={state.assumptions} notRead={state.notRead} />
+          <CoverageLine coverage={state.coverage} />
+          <Lists assumptions={state.assumptions} notRead={state.notRead} />
           <CriteriaList criteria={state.criteria} />
           {state.criteriaCapped && <div style={muted}>{CRITERIA_CAPPED_NOTE}</div>}
           {state.trimmed && <div style={muted}>{TRIMMED_NOTE}</div>}
@@ -371,8 +416,10 @@ export function BehaviorDetail({
                 <DialogDescription>{READING_NOTE}</DialogDescription>
               </DialogHeader>
               {state.noCriteria && <div style={muted}>{NO_CRITERIA_NOTE}</div>}
-              <FullTable rows={state.rows} />
-              <Lists uncoveredLine={state.uncoveredLine} assumptions={state.assumptions} notRead={state.notRead} />
+              <Concerns concerns={state.concerns} />
+              <FullTable groups={state.groups} />
+              <CoverageLine coverage={state.coverage} />
+              <Lists assumptions={state.assumptions} notRead={state.notRead} />
               <CriteriaList criteria={state.criteria} />
             </DialogContent>
           </Dialog>

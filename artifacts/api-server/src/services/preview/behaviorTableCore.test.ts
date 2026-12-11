@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   BEHAVIOR_CHAR_BUDGET,
   BEHAVIOR_INSTRUCTIONS,
+  CONCERN_CAP,
+  CONCERN_CHARS,
   CRITERIA_CAP,
   CRITERION_CHAR_CAP,
   NO_CRITERIA_NOTE,
@@ -340,4 +342,111 @@ test("reply: the format check throws on text that is not the agreed shape, and r
   assert.throws(() => parseBehaviorReply('{"table": []}'));
   const r = parseBehaviorReply('```json\n{"rows":[],"assumptions":["a"]}\n```');
   assert.deepEqual(r, { rows: [], assumptions: ["a"] });
+});
+
+// ---------------------------------------------------------------------------
+// Tuning from the first real table (run 50): concerns kept apart from rows
+// ---------------------------------------------------------------------------
+
+const concern = (over: Record<string, unknown> = {}) => ({
+  text: "The new header link is written inside the list in a way that may not build.",
+  files: ["src/days.ts"],
+  severity: "likely",
+  ...over,
+});
+const checkC = (concerns: unknown[]) => checkBehaviorRows({ rows: [row()], assumptions: [], concerns }, CRITERIA, SENT);
+
+test("concerns: kept apart from the rows, with their files and severity", () => {
+  const r = checkC([concern()]);
+  assert.equal(r.rows.length, 1);
+  assert.deepEqual(r.concerns, [
+    { text: "The new header link is written inside the list in a way that may not build.", files: ["src/days.ts"], severity: "likely" },
+  ]);
+});
+
+test("concerns: likely first, then check, each group in the reply's order", () => {
+  const r = checkC([
+    concern({ text: "c1", severity: "check" }),
+    concern({ text: "l1" }),
+    concern({ text: "c2", severity: "check" }),
+    concern({ text: "l2" }),
+  ]);
+  assert.deepEqual(r.concerns.map((c) => c.text), ["l1", "l2", "c1", "c2"]);
+});
+
+test("concerns: a missing severity reads as check, never as likely", () => {
+  assert.equal(checkC([concern({ severity: undefined })]).concerns[0].severity, "check");
+  // An unknown severity fails the shape and is dropped.
+  const r = checkC([concern({ severity: "certain" })]);
+  assert.equal(r.concerns.length, 0);
+  assert.equal(r.droppedConcerns.shape, 1);
+});
+
+test("concerns: a path that was not sent is removed; a concern left with none is dropped", () => {
+  const r = checkC([
+    concern({ files: ["src/days.ts", "src/pages/self-screening.tsx"] }),
+    concern({ files: ["src/pages/self-screening.tsx"] }),
+    concern({ files: [] }),
+    concern({ files: undefined }),
+  ]);
+  assert.equal(r.concerns.length, 1);
+  assert.deepEqual(r.concerns[0].files, ["src/days.ts"]);
+  assert.equal(r.droppedConcerns.noFiles, 3);
+  assert.equal(r.filesRemoved, 2);
+});
+
+test("concerns: the sample-data gate drops the concern, not the table", () => {
+  const r = checkC([concern(), concern({ text: "Email jane.doe@acme.com is hard-coded" }), concern({ text: "Card 4111 1111 1111 1111 in a fixture" })]);
+  assert.equal(r.concerns.length, 1);
+  assert.equal(r.droppedConcerns.sampleData, 2);
+  assert.equal(r.rows.length, 1);
+});
+
+test("concerns: at most five, 240 characters each, both cuts recorded; likely ones survive the cap", () => {
+  const many = [
+    ...Array.from({ length: 4 }, (_, i) => concern({ text: `check ${i}`, severity: "check" })),
+    ...Array.from({ length: 3 }, (_, i) => concern({ text: `likely ${i}` })),
+  ];
+  const r = checkC(many);
+  assert.equal(r.concerns.length, CONCERN_CAP);
+  assert.deepEqual(r.concerns.slice(0, 3).map((c) => c.severity), ["likely", "likely", "likely"]);
+  assert.equal(r.droppedConcerns.overCap, 2);
+  assert.equal(r.trimmed, true);
+  const long = checkC([concern({ text: "x".repeat(400) })]);
+  assert.equal(long.concerns[0].text.length, CONCERN_CHARS);
+  assert.equal(long.trimmed, true);
+});
+
+test("concerns: malformed entries are dropped one by one; a reply with no concerns gives an empty list", () => {
+  const r = checkC([null, "text only", { files: ["src/days.ts"] }, concern({ text: "   " }), concern()]);
+  assert.equal(r.concerns.length, 1);
+  assert.equal(r.droppedConcerns.shape, 4);
+  assert.deepEqual(check([row()]).concerns, []);
+  assert.equal(parseBehaviorReply(JSON.stringify({ rows: [] })).concerns, undefined);
+  assert.deepEqual(checkBehaviorRows(parseBehaviorReply(JSON.stringify({ rows: [row()] })), CRITERIA, SENT).concerns, []);
+  assert.equal(parseBehaviorReply(JSON.stringify({ rows: [], concerns: [concern()] })).concerns?.length, 1);
+});
+
+test("instruction: the new rules are in, and the do-not-guess rules are unchanged", () => {
+  for (const rule of [
+    "Rows are for a business reader",
+    "Write one scenario per acceptance criterion first.",
+    "Write at most 6 scenarios in total, unless there are more than 6 acceptance criteria",
+    "If two scenarios would show the same before and the same after, keep only one.",
+    "Never write a row about style class names, keys, markup structure, which element is highlighted, or whether the code builds.",
+    "never a question",
+    '"concerns"',
+    'Set "severity" to "likely"',
+    '"concerns":[{"text":"...","files":["<path>"],"severity":"likely" or "check"}]',
+  ]) {
+    assert.ok(BEHAVIOR_INSTRUCTIONS.includes(rule), rule);
+  }
+  // Byte for byte as shipped in f930f9d.
+  for (const rule of [
+    '- Work out each value only from the code you were given. If the result before or after cannot be determined from it, set "basis" to "unknown", set "value" to null, and say why in "note" (at most 200 characters). Do not guess. Where a file\'s earlier version is marked not available, a before value that depends on it is unknown.',
+    '- Otherwise set "basis" to "expected".',
+  ]) {
+    assert.ok(BEHAVIOR_INSTRUCTIONS.includes(rule), rule);
+  }
+  assert.doesNotMatch(BEHAVIOR_INSTRUCTIONS, /at most 12 scenarios/);
 });

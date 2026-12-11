@@ -287,6 +287,8 @@ export async function prepareTable(
         runId: run.id,
         rows: checked.rows.length,
         dropped: checked.dropped,
+        concerns: checked.concerns.length,
+        droppedConcerns: checked.droppedConcerns,
         criterionCleared: checked.criterionCleared,
         filesRemoved: checked.filesRemoved,
       },
@@ -302,6 +304,7 @@ export async function prepareTable(
       rows: checked.rows,
       uncovered: checked.uncovered,
       assumptions: checked.assumptions,
+      concerns: checked.concerns,
       ...(checked.trimmed ? { trimmed: true } : {}),
       ...read,
     };
