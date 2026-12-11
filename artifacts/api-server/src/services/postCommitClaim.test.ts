@@ -31,11 +31,16 @@ test("B4: the review claim is one conditional UPDATE, scoped to the owner, refus
   assert.equal(REVIEW_CLAIM_STALE_MS, 5 * 60_000);
 });
 
-test("B4: the runbook claim refuses while one is running", () => {
-  const q = render(claimRunbookSql(7, "u_1", "markdown"));
+test("B4: the runbook claim records its time and refuses only a fresh running claim", () => {
+  const q = render(claimRunbookSql(7, "u_1", "markdown", "2026-12-11T10:05:00.000Z", "2026-12-11T10:00:00.000Z"));
   const text = q.sql.replace(/\s+/g, " ");
-  assert.match(text, /^UPDATE runs SET runbook_status = 'running', runbook_target = \$\d+/);
-  assert.match(text, /AND runbook_status IS DISTINCT FROM 'running' RETURNING id$/);
+  assert.match(text, /^UPDATE runs SET runbook_status = 'running', runbook_target = \$\d+, runbook_started_at = \$\d+::timestamptz/);
+  assert.match(text, /WHERE id = \$\d+ AND user_id = \$\d+/);
+  assert.match(
+    text,
+    /NOT \(runbook_status IS NOT DISTINCT FROM 'running' AND runbook_started_at IS NOT NULL AND runbook_started_at >= \$\d+::timestamptz\) RETURNING id$/,
+  );
+  assert.deepEqual(q.params, ["markdown", "2026-12-11T10:05:00.000Z", 7, "u_1", "2026-12-11T10:00:00.000Z"]);
 });
 
 test("B3: a failure code replaces only that agent's entry, and null removes it", () => {

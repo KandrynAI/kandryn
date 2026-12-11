@@ -1559,9 +1559,18 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     return;
   }
 
-  // The same conditional claim as Veria's (B4). There is no column to hold
-  // the claim's time, so a stale "running" runbook is not reclaimed here.
-  if (rowCount(await db.execute(claimRunbookSql(runId, req.userId, target))) !== 1) {
+  // The same conditional claim as Veria's (B4), with its time in
+  // runs.runbook_started_at: a claim over five minutes old (or a "running"
+  // row with no time) may be taken again.
+  const runbookClaimedAt = new Date();
+  const runbookStaleBefore = new Date(runbookClaimedAt.getTime() - REVIEW_CLAIM_STALE_MS);
+  if (
+    rowCount(
+      await db.execute(
+        claimRunbookSql(runId, req.userId, target, runbookClaimedAt.toISOString(), runbookStaleBefore.toISOString()),
+      ),
+    ) !== 1
+  ) {
     res.status(202).json({ message: "Narratia is already generating." });
     return;
   }

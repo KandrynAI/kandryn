@@ -1,7 +1,7 @@
 /**
  * The two post-commit agents a person starts by hand, Veria (review) and
  * Narratia (runbook): who holds the work, and why the last attempt failed.
- * No new column.
+ * One new column, `runs.runbook_started_at` (0056).
  *
  * The claim (B4) is one conditional UPDATE, the move the screen mockup's
  * "drawing" claim makes: Postgres re-checks the WHERE clause against the
@@ -11,11 +11,11 @@
  *
  * Veria keeps the claim's time in `runs.review` while it runs (`{claimedAt}`):
  * that column is the review's own record and is null whenever the review is
- * not done, and every reader gates on `review_status = 'done'`. A claim older
- * than five minutes, or a "running" row with no time at all (stuck before this
- * shipped), may be taken again. Narratia has no jsonb of its own (`runbook` is
- * the markdown and keeps the last runbook while a new target is generated), so
- * its claim is conditional but a stale one cannot be told from a live one.
+ * not done, and every reader gates on `review_status = 'done'`. Narratia keeps
+ * it in `runs.runbook_started_at` (0056), because `runbook` is the markdown and
+ * keeps the last runbook while a new target is generated. For both, a claim
+ * older than five minutes, or a "running" row with no time at all (stuck
+ * before the time was kept), may be taken again.
  *
  * The failure code (B3) goes in `runs.agent_failures`, the column that already
  * holds `{agent, code}` per failed agent and is already served as a fixed
@@ -27,7 +27,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { FailureCode } from "./failureCopy.js";
 
-/** A Veria claim older than this may be taken by another request. */
+/** A Veria or runbook claim older than this may be taken by another request. */
 export const REVIEW_CLAIM_STALE_MS = 5 * 60_000;
 
 /** The names the two agents' failures are stored under in `runs.agent_failures`. */
@@ -46,10 +46,13 @@ export function claimReviewSql(runId: number, userId: string, claimedAt: string,
 }
 
 /** Claim the runbook. Returns a row only for the request that won. */
-export function claimRunbookSql(runId: number, userId: string, target: string): SQL {
-  return sql`UPDATE runs SET runbook_status = 'running', runbook_target = ${target}
+export function claimRunbookSql(runId: number, userId: string, target: string, claimedAt: string, staleBefore: string): SQL {
+  return sql`UPDATE runs SET runbook_status = 'running', runbook_target = ${target},
+      runbook_started_at = ${claimedAt}::timestamptz
     WHERE id = ${runId} AND user_id = ${userId}
-      AND runbook_status IS DISTINCT FROM 'running'
+      AND NOT (runbook_status IS NOT DISTINCT FROM 'running'
+               AND runbook_started_at IS NOT NULL
+               AND runbook_started_at >= ${staleBefore}::timestamptz)
     RETURNING id`;
 }
 

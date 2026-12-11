@@ -220,6 +220,9 @@ export const runsTable = pgTable(
       .default(null),
     runbookTarget: text("runbook_target"), // 'markdown' | 'confluence' | 'notion'
     runbookUrl: text("runbook_url"), // URL after push (confluence/notion/markdown)
+    // When the current "running" claim was taken (0056_runbook_claim.sql), so a
+    // claim left by a killed function can be taken again after five minutes.
+    runbookStartedAt: timestamp("runbook_started_at", { withTimezone: true }),
     // Aegis remediation (0016_aegis_remediation.sql). For a remediation run,
     // parentRunId points at the run whose Aegis scan produced the finding.
     parentRunId: integer("parent_run_id").references((): AnyPgColumn => runsTable.id, {

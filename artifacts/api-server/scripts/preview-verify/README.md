@@ -26,8 +26,8 @@ the same regression.
 
 `reviewClaim.ts` covers the two post-commit claims in `runs.ts`
 (`src/services/postCommitClaim.ts`). Veria's claim time lives in `runs.review`
-(jsonb) while it runs, so a claim over five minutes old is reclaimed; the
-runbook's claim has no stale reclaim because no column holds its time. It also
+(jsonb) while it runs and the runbook's in `runs.runbook_started_at` (0056),
+so for both a claim over five minutes old is reclaimed. It also
 checks that a Veria or runbook failure code is written into
 `runs.agent_failures` beside the generation failures, replaced on a retry and
 removed on success. Check 2b plants the regression. It truncates `runs`,

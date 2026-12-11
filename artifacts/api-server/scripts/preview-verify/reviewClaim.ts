@@ -110,16 +110,25 @@ async function main() {
     check("3c a running row with no claim time (from before) is reclaimable", await claim(stuck, 0));
   }
 
-  // 4. The runbook claim: refuses while running, allowed otherwise.
+  // 4. The runbook claim: the same rule as Veria's, with its time in runbook_started_at.
   {
+    const rb = (id: number, at: number, user = U) =>
+      claimRunbookSql(id, user, "markdown", iso(at), STALE_BEFORE(at));
+    const c = async (id: number, at: number, user = U) => rows(await db.execute(rb(id, at, user))) === 1;
     const id = await seed();
-    const c = async () => rows(await db.execute(claimRunbookSql(id, U, "markdown"))) === 1;
-    check("4a first runbook claim succeeds", await c());
-    check("4b a second refuses while running", !(await c()));
+    check("4a first runbook claim succeeds", await c(id, 0));
+    const [r] = await db.select().from(runsTable).where(eq(runsTable.id, id));
+    check("4b status running, claim time kept", r.runbookStatus === "running" && r.runbookStartedAt?.toISOString() === iso(0));
+    check("4c a fresh claim refuses a second", !(await c(id, 60_000)));
+    check("4d a stale claim (over 5 minutes) is taken", await c(id, 5 * 60_000 + 1));
     await db.update(runsTable).set({ runbookStatus: "done" }).where(eq(runsTable.id, id));
-    check("4c a done runbook may be generated for another target", await c());
-    const [ra, rb] = await race((rid) => claimRunbookSql(rid, U, "markdown"));
-    check("4d racing runbook claims: exactly one wins", ra === 1 && rb === 0, `got [${ra},${rb}]`);
+    check("4e a done runbook may be generated for another target", await c(id, 0));
+    const stuck = await seed({ runbookStatus: "running" });
+    check("4f a running row with no claim time (from before) is reclaimable", await c(stuck, 0));
+    const other = await seed();
+    check("4g another user cannot claim", !(await c(other, 0, "someone_else")));
+    const [ra, rbb] = await race((rid, at) => rb(rid, at));
+    check("4h racing runbook claims: exactly one wins", ra === 1 && rbb === 0, `got [${ra},${rbb}]`);
   }
 
   // 5. The failure code: one entry per agent, other agents' entries kept, null removes.
