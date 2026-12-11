@@ -1,18 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as frame from "./screenFrame.ts";
 import {
   FRAME_CSP,
   FRAME_DOC_HEIGHT,
-  FRAME_DOC_HEIGHT_COMPACT,
   FRAME_DOC_WIDTH,
-  FRAME_DOC_WIDTH_COMPACT,
   CHANGED_MARK_STYLE,
+  MARK_LABEL_ROOM,
+  SIDE_BY_SIDE_MIN_SCALE,
+  SIDE_BY_SIDE_MIN_WIDTH,
   SYSTEM_FONT_STACK,
+  THUMB_MAX_HEIGHT,
   buildFrameDoc,
   buildFrameHead,
+  canSideBySide,
+  changedMarkStyle,
   frameBox,
-  frameDocSize,
+  frameDocHeight,
   frameStyle,
+  markOutlinePx,
+  sideBySideScale,
+  thumbnailBox,
   profileFontFamily,
   rootTokenBlock,
 } from "./screenFrame.ts";
@@ -107,14 +115,6 @@ test("the frame scales down to fit and never up", () => {
   assert.equal(frameBox(-5).scale, 1);
 });
 
-test("the right-hand column uses the shorter window; the dialog keeps the full height", () => {
-  assert.equal(FRAME_DOC_HEIGHT, 720);
-  assert.equal(FRAME_DOC_HEIGHT_COMPACT, 480);
-  const column = frameBox(512, FRAME_DOC_HEIGHT_COMPACT);
-  assert.deepEqual(column, { scale: 0.5, outerWidth: 512, outerHeight: 240, innerWidth: 1024, innerHeight: 480 });
-  assert.equal(frameBox(512).outerHeight, 360, "the default is still the full height");
-});
-
 // ---------------------------------------------------------------------------
 // A7: the change mark is styled by us, in AFTER only
 // ---------------------------------------------------------------------------
@@ -122,7 +122,7 @@ test("the right-hand column uses the shorter window; the dialog keeps the full h
 test("A7: AFTER's head carries the highlight rule; BEFORE's never does", () => {
   const after = buildFrameHead(tokens, { marks: true });
   const before = buildFrameHead(tokens, { marks: false });
-  assert.ok(after.includes("[data-changed]{outline:2px dashed Highlight;outline-offset:2px}"));
+  assert.ok(after.includes("[data-changed]{outline:2px dashed Highlight;outline-offset:2px;position:relative}"));
   assert.ok(after.includes('[data-changed]::before{content:"Changed"'));
   assert.ok(!before.includes("data-changed"));
   assert.ok(!buildFrameHead(tokens).includes("data-changed"), "no marks unless asked");
@@ -136,30 +136,101 @@ test("A7: AFTER's head carries the highlight rule; BEFORE's never does", () => {
 });
 
 // ---------------------------------------------------------------------------
-// A8: the column lays the drawing out narrower; the dialog keeps 1024
+// Presentation rework: one 1024 layout, thumbnails, height hints, labels
 // ---------------------------------------------------------------------------
 
-test("A8: the column is laid out at 540 and the dialog at 1024", () => {
+test("one layout: every drawing is laid out 1024 wide; the narrower column layout is gone", () => {
   assert.equal(FRAME_DOC_WIDTH, 1024);
-  assert.equal(FRAME_DOC_WIDTH_COMPACT, 540);
-  assert.deepEqual(frameDocSize(true), { width: 540, height: 480 });
-  assert.deepEqual(frameDocSize(false), { width: 1024, height: 720 });
+  assert.equal(FRAME_DOC_HEIGHT, 720, "the default for a drawing with no height hint");
+  for (const gone of ["FRAME_DOC_WIDTH_COMPACT", "FRAME_DOC_HEIGHT_COMPACT", "frameDocSize"]) {
+    assert.equal(gone in frame, false, gone);
+  }
+  // A column and a dialog lay the same drawing out at the same size; only the scale differs.
+  assert.equal(thumbnailBox(330, 600).innerWidth, 1024);
+  assert.equal(frameBox(1400, 600).innerWidth, 1024);
 });
 
-test("A8: at the column's minimum an 18px heading reads at 11px or more", () => {
-  // 380px column, less the card's 14px padding each side, the 19px indent
-  // and the frame's 1px borders: about 329px of frame.
-  const minFrame = 380 - 28 - 19 - 2 - 2;
-  const column = frameDocSize(true);
-  const box = frameBox(minFrame, column.height, column.width);
-  assert.ok(18 * box.scale >= 10.9, `heading at ${(18 * box.scale).toFixed(1)}px`);
-  assert.equal(box.innerWidth, 540);
-  assert.equal(box.outerWidth, minFrame);
-  // The old layout width read the same heading at about 6px.
-  assert.ok(18 * frameBox(minFrame).scale < 6);
-  // At the column's maximum the drawing is shown almost full size.
-  assert.ok(frameBox(560 - 28 - 19 - 2, column.height, column.width).scale > 0.94);
-  // The dialog is unchanged.
-  const dialog = frameDocSize(false);
-  assert.deepEqual(frameBox(1024, dialog.height, dialog.width), { scale: 1, outerWidth: 1024, outerHeight: 720, innerWidth: 1024, innerHeight: 720 });
+test("thumbnail: scaled to the column, its height from the hint", () => {
+  const t = thumbnailBox(512, 400);
+  assert.deepEqual(t, { scale: 0.5, outerWidth: 512, outerHeight: 200, innerWidth: 1024, innerHeight: 400, cut: false });
+});
+
+test("thumbnail: never taller than 320px on screen, and says when it was cut", () => {
+  assert.equal(THUMB_MAX_HEIGHT, 320);
+  const tall = thumbnailBox(512, 2400);
+  assert.equal(tall.outerHeight, 320);
+  assert.equal(tall.innerHeight, 2400, "the frame keeps its full height; our box cuts it");
+  assert.equal(tall.cut, true);
+  const exact = thumbnailBox(512, 640);
+  assert.equal(exact.outerHeight, 320);
+  assert.equal(exact.cut, false, "exactly at the cap is not cut");
+  // An old drawing with no hint, in a 330px column: 720 * 0.32, under the cap.
+  const old = thumbnailBox(330, FRAME_DOC_HEIGHT);
+  assert.equal(old.outerHeight, Math.round(720 * (330 / 1024)));
+  assert.equal(old.cut, false);
+});
+
+test("height hint: clamped, missing and invalid read as the default, larger of two wins", () => {
+  assert.equal(frameDocHeight(), 720);
+  assert.equal(frameDocHeight(undefined, undefined), 720);
+  assert.equal(frameDocHeight(null, "480", Number.NaN, -1, 0, Infinity), 720);
+  assert.equal(frameDocHeight(300), 300);
+  assert.equal(frameDocHeight(300, 520), 520);
+  assert.equal(frameDocHeight(520, 300), 520);
+  assert.equal(frameDocHeight(undefined, 300), 300, "one usable hint is used");
+  assert.equal(frameDocHeight(12), 160);
+  assert.equal(frameDocHeight(99999), 2400);
+  assert.equal(frameDocHeight(480.6), 481);
+});
+
+test("outline: widened by the inverse of the scale, so it reads as about 2px", () => {
+  assert.equal(markOutlinePx(1), 2);
+  assert.equal(markOutlinePx(0.9), 2);
+  assert.equal(markOutlinePx(0.5), 4);
+  assert.equal(markOutlinePx(0.32), 6);
+  assert.equal(markOutlinePx(0), 2);
+  assert.equal(markOutlinePx(Number.NaN), 2);
+  for (const scale of [0.25, 0.32, 0.5, 0.75, 1]) {
+    const onScreen = markOutlinePx(scale) * scale;
+    assert.ok(onScreen >= 1.5 && onScreen <= 2.5, `${scale}: ${onScreen}px`);
+  }
+  const head = buildFrameHead(null, { marks: true, outlinePx: markOutlinePx(0.32) });
+  assert.ok(head.includes("outline:6px dashed Highlight"));
+  assert.ok(!buildFrameHead(null, { marks: false, outlinePx: 6 }).includes("outline:6px"), "Before carries no mark at any scale");
+});
+
+test("side by side: offered only when both frames fit at 0.6 or more", () => {
+  assert.equal(SIDE_BY_SIDE_MIN_SCALE, 0.6);
+  assert.equal(SIDE_BY_SIDE_MIN_WIDTH, 1245);
+  assert.equal(canSideBySide(1245), true);
+  assert.equal(canSideBySide(1244), false);
+  assert.equal(canSideBySide(null), false);
+  assert.equal(sideBySideScale(2064), 1, "never larger than natural size");
+  assert.ok(Math.abs(sideBySideScale(1245) - 0.6) < 0.001);
+});
+
+test("the Changed label sits above the element, outside its box, and takes no space", () => {
+  const rule = changedMarkStyle(2);
+  assert.ok(rule.includes("[data-changed]::before{content:\"Changed\";position:absolute;left:0;bottom:calc(100% + 6px)"));
+  assert.ok(rule.includes("position:relative"));
+  assert.ok(rule.includes("pointer-events:none"));
+  assert.ok(!rule.includes("display:block"), "a block label would push After down and break the comparison");
+  assert.doesNotMatch(changedMarkStyle(6), /#[0-9a-f]{3,8}\b|rgb\(|hsl\(|--c-|url\(|@import/i);
+  assert.equal(CHANGED_MARK_STYLE, rule);
+});
+
+test("Before and After are laid out identically, with room kept above for a label at the top", () => {
+  const before = frameStyle(null, { marks: false });
+  const after = frameStyle(null, { marks: true });
+  const body = `padding:${MARK_LABEL_ROOM}px 16px 16px`;
+  assert.ok(before.includes(body));
+  assert.ok(after.includes(body));
+  assert.ok(after.startsWith(before), "After is Before plus the mark rule and nothing else");
+});
+
+test("the frame never scrolls: the head we write hides overflow", () => {
+  assert.ok(frameStyle(null).includes("html,body{margin:0;padding:0;overflow:hidden}"));
+  const head = buildFrameHead(tokens, { marks: true, outlinePx: 4 });
+  assert.ok(head.includes(`content="${FRAME_CSP}"`), "the policy string is unchanged");
+  assert.ok(!head.includes("--c-"));
 });

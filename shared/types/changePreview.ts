@@ -121,16 +121,42 @@ export type MockupNotDrawnReason =
   /** An edited file whose earlier version could not be rebuilt. Never drawn as new. */
   | "no_before";
 
+/** One drawn state of a screen. */
+export interface MockupState {
+  bodyHtml: string;
+  /**
+   * The agent's estimate of the drawing's height at 1024 wide, clamped to
+   * MOCKUP_HEIGHT_MIN..MOCKUP_HEIGHT_MAX. Absent when the reply had none or an
+   * invalid one, and on every drawing stored before it existed.
+   */
+  heightPx?: number;
+}
+
+/** The range a height hint is clamped to. */
+export const MOCKUP_HEIGHT_MIN = 160;
+export const MOCKUP_HEIGHT_MAX = 2400;
+
+/**
+ * A height hint as stored: a finite positive number, rounded and clamped to
+ * the range above. Anything else (missing, a string, zero, negative, NaN) is
+ * null, which means the frame's old default height. Shared by the server,
+ * which stores the hint, and the viewer, which reads it back.
+ */
+export function clampHeightHint(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return Math.min(MOCKUP_HEIGHT_MAX, Math.max(MOCKUP_HEIGHT_MIN, Math.round(value)));
+}
+
 export interface MockupScreen {
   /** The file the screen is labelled by. For an Angular component, its `.component.ts`. */
   path: string;
   /** Read from the source when an exported name is there. Never guessed. */
   componentName?: string;
   /** Null when the screen is new in this change. */
-  before: { bodyHtml: string } | null;
+  before: MockupState | null;
   /** True only when every changed file in the screen is a create. Absent on drawings stored before it existed. */
   isNew?: boolean;
-  after: { bodyHtml: string };
+  after: MockupState;
   /** What the drawing had to choose: a conditional branch, a data shape. */
   assumptions: string[];
   /** What could not be read. */

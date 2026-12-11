@@ -27,6 +27,13 @@ import {
   screenLayout,
   staleProfileLabel,
   styleChangesView,
+  DEFAULT_SIDE,
+  effectiveMode,
+  screenPager,
+  showSideSwitch,
+  sideBySideOffered,
+  sideForKey,
+  visibleSide,
 } from "./screenMockup.ts";
 
 const tsx = { path: "src/pages/Orders.tsx", op: "edit", rule: "ui.component" } as never;
@@ -348,4 +355,85 @@ test("A9: the conflict line shows only with a likely behavior concern", () => {
     BEHAVIOR_CONFLICT_NOTE,
     "This drawing shows what the code intends. Business behavior lists problems that may stop it working.",
   );
+});
+
+// --- presentation rework: the switch, several screens, the height hint ---
+
+const readyState = (screens: unknown[], uiFiles = [tsx]) => {
+  const st = mockupBlockState({ ...base, uiFiles, mockup: { status: "ready", screens } });
+  assert.equal(st.kind, "ready");
+  return st.kind === "ready" ? st.screens : [];
+};
+
+test("switch: After by default; Before only when asked for and present", () => {
+  assert.equal(DEFAULT_SIDE, "after");
+  const [s] = readyState([screen()]);
+  assert.equal(showSideSwitch(s), true);
+  assert.equal(visibleSide(s, DEFAULT_SIDE), "after");
+  assert.equal(visibleSide(s, "before"), "before");
+});
+
+test("switch: hidden for a screen with no Before, which always shows After under its one line", () => {
+  const [s] = readyState([screen({ before: null, isNew: true })], [{ path: "src/pages/Orders.tsx", op: "create", rule: "ui.component" } as never]);
+  assert.equal(showSideSwitch(s), false);
+  assert.equal(visibleSide(s, "before"), "after", "a remembered Before falls back to After");
+  assert.equal(screenLayout(s).note, NEW_SCREEN_NOTE);
+  assert.equal(sideForKey("ArrowLeft", s), null, "arrows do nothing without a Before");
+});
+
+test("arrow keys: Left is Before, Right is After, anything else is left alone", () => {
+  const [s] = readyState([screen()]);
+  assert.equal(sideForKey("ArrowLeft", s), "before");
+  assert.equal(sideForKey("ArrowRight", s), "after");
+  for (const key of ["Tab", "Escape", "ArrowUp", "ArrowDown", "Enter", " "]) assert.equal(sideForKey(key, s), null, key);
+});
+
+test("several screens: the first, with 1 of 3 and previous and next", () => {
+  const screens = readyState(
+    [screen({ path: "src/A.tsx" }), screen({ path: "src/B.tsx" }), screen({ path: "src/C.tsx" })],
+    [
+      { path: "src/A.tsx", op: "edit", rule: "ui.component" },
+      { path: "src/B.tsx", op: "edit", rule: "ui.component" },
+      { path: "src/C.tsx", op: "edit", rule: "ui.component" },
+    ] as never,
+  );
+  assert.equal(screens.length, 3);
+  assert.deepEqual(screenPager(screens.length, 0), { index: 0, label: "1 of 3", canPrevious: false, canNext: true });
+  assert.deepEqual(screenPager(3, 1), { index: 1, label: "2 of 3", canPrevious: true, canNext: true });
+  assert.deepEqual(screenPager(3, 2), { index: 2, label: "3 of 3", canPrevious: true, canNext: false });
+  // A redraw with fewer screens never leaves the pager past the end.
+  assert.deepEqual(screenPager(2, 2), { index: 1, label: "2 of 2", canPrevious: true, canNext: false });
+  assert.equal(screenPager(3, -4).index, 0);
+  assert.equal(screenPager(3, Number.NaN).index, 0);
+});
+
+test("one screen: no pager", () => {
+  assert.deepEqual(screenPager(1, 0), { index: 0, label: null, canPrevious: false, canNext: false });
+});
+
+test("side by side: offered only with a Before and room; otherwise Switch is what renders", () => {
+  const [withBefore] = readyState([screen()]);
+  const [created] = readyState([screen({ before: null, isNew: true })], [{ path: "src/pages/Orders.tsx", op: "create", rule: "ui.component" } as never]);
+  assert.equal(sideBySideOffered(withBefore, 1400), true);
+  assert.equal(sideBySideOffered(withBefore, 1000), false);
+  assert.equal(sideBySideOffered(created, 2400), false);
+  assert.equal(effectiveMode("side_by_side", withBefore, 1400), "side_by_side");
+  assert.equal(effectiveMode("side_by_side", withBefore, 1000), "switch", "the choice is kept but the window is too narrow");
+  assert.equal(effectiveMode("side_by_side", created, 2400), "switch");
+  assert.equal(effectiveMode("switch", withBefore, 2400), "switch");
+});
+
+test("height hint: both states are laid out at the larger hint", () => {
+  const [s] = readyState([screen({ before: { bodyHtml: "<p>a</p>", heightPx: 300 }, after: { bodyHtml: "<p>b</p>", heightPx: 420 } })]);
+  assert.equal(s.docHeight, 420);
+  const [bad] = readyState([screen({ before: { bodyHtml: "<p>a</p>", heightPx: "tall" }, after: { bodyHtml: "<p>b</p>", heightPx: 9000 } })]);
+  assert.equal(bad.docHeight, 2400, "an invalid hint is ignored and an outsized one clamped");
+});
+
+test("an old stored drawing with no height hint still renders, at the old default height", () => {
+  const [s] = readyState([screen()]);
+  assert.equal(s.docHeight, 720);
+  assert.equal(s.afterHtml, "<div>after</div>");
+  assert.equal(s.beforeHtml, "<div>before</div>");
+  assert.equal(visibleSide(s, DEFAULT_SIDE), "after");
 });

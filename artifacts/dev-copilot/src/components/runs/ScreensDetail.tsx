@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { Maximize2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApiError, drawScreenMockup } from "@/services/api";
 import type { FrameTokens } from "@/lib/screenFrame";
-import { SCROLLING_DIALOG_BODY, SCROLLING_DIALOG_CONTENT } from "@/lib/dialogLayout";
+import { LARGE_VIEW_DIALOG_CONTENT, SCROLLING_DIALOG_BODY } from "@/lib/dialogLayout";
+import { SIDE_BY_SIDE_GAP } from "@/lib/screenFrame";
 import {
   AFTER_LABEL,
   ASSUMPTIONS_LABEL,
@@ -32,7 +33,16 @@ import {
   TRY_AGAIN_BUTTON,
   UNREADABLE_LABEL,
   ADDED_VALUE,
+  DEFAULT_SIDE,
+  FLIP_HINT,
+  NEXT_SCREEN,
+  PREVIOUS_SCREEN,
+  SIDE_BY_SIDE_LABEL,
+  SIDE_GROUP_LABEL,
+  SWITCH_MODE_LABEL,
+  VIEW_MODE_GROUP_LABEL,
   behaviorConflictNote,
+  effectiveMode,
   drawnAtLabel,
   frameTokens,
   mockupBlockState,
@@ -40,9 +50,16 @@ import {
   noKeyMessageFrom,
   profileSetupHref,
   screenLayout,
+  screenPager,
+  showSideSwitch,
+  sideBySideOffered,
+  sideForKey,
   staleProfileLabel,
   styleChangesView,
+  visibleSide,
+  type LargeViewMode,
   type ContrastView,
+  type ScreenSide,
   type ScreenView,
   type StyleRowView,
 } from "@/lib/screenMockup";
@@ -182,7 +199,7 @@ function StyleChangesSection({ detail, applied }: { detail: unknown; applied: bo
   );
 }
 
-/** The labels above the frames. The dialog already says it is an illustration in its description, so it passes `note={false}`. */
+/** The Expected and Sample data labels, with the sentence that this is an illustration. */
 function Labels({ note = true }: { note?: boolean }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, margin: "4px 0 6px" }}>
@@ -240,47 +257,128 @@ function ScreenLists({ screen, guessed }: { screen: ScreenView; guessed: boolean
   );
 }
 
-function ScreenPair({
+/** A real two-button group; the pressed one is announced. */
+function TwoButtons<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Array<{ value: T; text: string }>;
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} style={{ display: "inline-flex", gap: 4 }}>
+      {options.map((o) => (
+        <Button
+          key={o.value}
+          type="button"
+          size="sm"
+          variant={value === o.value ? "secondary" : "outline"}
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+        >
+          {o.text}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+const SIDE_OPTIONS: Array<{ value: ScreenSide; text: string }> = [
+  { value: "before", text: BEFORE_LABEL },
+  { value: "after", text: AFTER_LABEL },
+];
+const MODE_OPTIONS: Array<{ value: LargeViewMode; text: string }> = [
+  { value: "switch", text: SWITCH_MODE_LABEL },
+  { value: "side_by_side", text: SIDE_BY_SIDE_LABEL },
+];
+
+/** "1 of 3" with previous and next, or nothing for a single screen. */
+function Pager({ count, index, onChange }: { count: number; index: number; onChange: (i: number) => void }) {
+  const pager = screenPager(count, index);
+  if (!pager.label) return null;
+  return (
+    <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+      <Button type="button" size="sm" variant="ghost" aria-label={PREVIOUS_SCREEN} disabled={!pager.canPrevious} onClick={() => onChange(pager.index - 1)}>
+        <ChevronLeft size={14} />
+      </Button>
+      <span style={{ ...small, color: "var(--c-ink-3)" }} aria-live="polite">
+        {pager.label}
+      </span>
+      <Button type="button" size="sm" variant="ghost" aria-label={NEXT_SCREEN} disabled={!pager.canNext} onClick={() => onChange(pager.index + 1)}>
+        <ChevronRight size={14} />
+      </Button>
+    </div>
+  );
+}
+
+function frameLabel(screen: ScreenView, side: ScreenSide): string {
+  return `Illustration of ${screen.caption}, ${side} the change`;
+}
+
+/** The width of an element on OUR page, kept current. Never the framed document. */
+function useElementWidth(): [(el: HTMLDivElement | null) => void, number | null] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    if (!el) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return [useCallback((node: HTMLDivElement | null) => setEl(node), []), width];
+}
+
+/** The large view's frames: one at a time (Switch), or both side by side. */
+function LargeFrames({
   screen,
   tokens,
-  sideBySide,
-  compact,
+  side,
+  mode,
 }: {
   screen: ScreenView;
   tokens: FrameTokens | null;
-  sideBySide: boolean;
-  /** The shorter frame of the right-hand column. */
-  compact: boolean;
+  side: ScreenSide;
+  mode: LargeViewMode;
 }) {
-  const layout = screenLayout(screen);
-  const half = (side: "before" | "after", html: string) => (
-    <div style={{ flex: 1, minWidth: 0 }}>
-      <div style={{ ...small, color: "var(--c-ink-3)", fontWeight: 600, marginBottom: 2 }}>
-        {side === "before" ? BEFORE_LABEL : AFTER_LABEL}
+  if (mode === "side_by_side" && screen.beforeHtml !== null) {
+    const half = (s: ScreenSide, html: string) => (
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ ...small, color: "var(--c-ink-3)", fontWeight: 600, marginBottom: 2 }}>{s === "before" ? BEFORE_LABEL : AFTER_LABEL}</div>
+        <ScreenFrame
+          beforeHtml={s === "before" ? html : null}
+          afterHtml={s === "after" ? html : null}
+          tokens={tokens}
+          side={s}
+          docHeight={screen.docHeight}
+          label={frameLabel(screen, s)}
+        />
       </div>
-      <ScreenFrame
-        bodyHtml={html}
-        tokens={tokens}
-        side={side}
-        compact={compact}
-        label={`Illustration of ${screen.caption}, ${side} the change`}
-      />
-    </div>
-  );
-  // No before: one line, then After at the full width rather than half of it.
-  if (!layout.showBefore || screen.beforeHtml === null) {
+    );
     return (
-      <div>
-        {layout.note && <div style={{ ...muted, marginBottom: 4 }}>{layout.note}</div>}
+      <div style={{ display: "flex", gap: SIDE_BY_SIDE_GAP }}>
+        {half("before", screen.beforeHtml)}
         {half("after", screen.afterHtml)}
       </div>
     );
   }
+  const shown = visibleSide(screen, side);
   return (
-    <div style={{ display: "flex", flexDirection: sideBySide ? "row" : "column", gap: sideBySide ? 16 : 8 }}>
-      {half("before", screen.beforeHtml)}
-      {half("after", screen.afterHtml)}
-    </div>
+    <ScreenFrame
+      key={screen.path}
+      beforeHtml={screen.beforeHtml}
+      afterHtml={screen.afterHtml}
+      tokens={tokens}
+      side={shown}
+      docHeight={screen.docHeight}
+      label={frameLabel(screen, shown)}
+    />
   );
 }
 
@@ -318,6 +416,12 @@ export function ScreensDetail({
   const [noKeyMessage, setNoKeyMessage] = useState<string | null>(null);
   const [requestFailed, setRequestFailed] = useState(false);
   const [larger, setLarger] = useState(false);
+  // Shared by the column and the large view, so opening it shows what the thumbnail showed.
+  const [screenIndex, setScreenIndex] = useState(0);
+  const [side, setSide] = useState<ScreenSide>(DEFAULT_SIDE);
+  // The large view's layout, remembered for as long as this page is open. Component state only.
+  const [mode, setMode] = useState<LargeViewMode>("switch");
+  const [bodyRef, bodyWidth] = useElementWidth();
 
   const mockup = (detail as { mockup?: unknown } | null)?.mockup ?? null;
   const state = mockupBlockState({ uiFiles, mockup, isOwner, noKeyMessage, requestPending: pending, requestFailed, applied });
@@ -409,54 +513,93 @@ export function ScreensDetail({
             </>
           )}
 
-          {state.kind === "ready" && (
-            <>
-              {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
-              <Labels />
-              {state.screens.map((s) => (
-                <figure key={s.path} style={{ margin: "0 0 10px" }}>
-                  <ScreenPair screen={s} tokens={tokens} sideBySide={false} compact />
-                  <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4, wordBreak: "break-all" }}>
-                    {s.caption}
-                  </figcaption>
-                  <ScreenLists screen={s} guessed={state.guessed} />
-                </figure>
-              ))}
-              {state.notDrawnLine && <div style={muted}>{state.notDrawnLine}</div>}
-              <NeutralStylingLine note={neutral} setupHref={setupHref} />
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setLarger(true)}>
-                  <Maximize2 size={12} style={{ marginRight: 4 }} />
-                  {OPEN_LARGER}
-                </Button>
-                {drawnAtLabel(state.completedAt) && <span style={muted}>{drawnAtLabel(state.completedAt)}</span>}
-              </div>
-              {footer(DRAW_AGAIN_BUTTON, true)}
-
-              <Dialog open={larger} onOpenChange={setLarger}>
-                <DialogContent style={{ maxWidth: "min(1200px, 94vw)", ...SCROLLING_DIALOG_CONTENT }}>
-                  <DialogHeader>
-                    <DialogTitle>{MOCKUP_TITLE}</DialogTitle>
-                    <DialogDescription>{ILLUSTRATION_NOTE}</DialogDescription>
-                  </DialogHeader>
-                  <div style={SCROLLING_DIALOG_BODY}>
-                    {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
-                    <Labels note={false} />
-                    {state.screens.map((s) => (
-                      <figure key={s.path} style={{ margin: "0 0 16px" }}>
-                        <ScreenPair screen={s} tokens={tokens} sideBySide compact={false} />
-                        <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4 }}>
-                          {s.caption}
-                        </figcaption>
-                        <ScreenLists screen={s} guessed={state.guessed} />
-                      </figure>
-                    ))}
-                    <NeutralStylingLine note={neutral} setupHref={setupHref} />
+          {state.kind === "ready" &&
+            (() => {
+              const pager = screenPager(state.screens.length, screenIndex);
+              const screen = state.screens[pager.index];
+              const shown = visibleSide(screen, side);
+              const note = screenLayout(screen).note;
+              const largeMode = effectiveMode(mode, screen, bodyWidth);
+              const sideSwitch = showSideSwitch(screen) ? (
+                <TwoButtons label={SIDE_GROUP_LABEL} options={SIDE_OPTIONS} value={shown} onChange={(v: ScreenSide) => setSide(v)} />
+              ) : (
+                note && <span style={muted}>{note}</span>
+              );
+              return (
+                <>
+                  {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
+                  <Labels />
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", margin: "0 0 6px" }}>
+                    {sideSwitch}
+                    <Pager count={state.screens.length} index={pager.index} onChange={setScreenIndex} />
                   </div>
-                </DialogContent>
-              </Dialog>
-            </>
-          )}
+                  <figure style={{ margin: "0 0 10px" }}>
+                    <ScreenFrame
+                      key={screen.path}
+                      beforeHtml={screen.beforeHtml}
+                      afterHtml={screen.afterHtml}
+                      tokens={tokens}
+                      side={shown}
+                      docHeight={screen.docHeight}
+                      label={frameLabel(screen, shown)}
+                      thumbnail
+                      onOpen={() => setLarger(true)}
+                      openLabel={OPEN_LARGER}
+                    />
+                    <figcaption style={{ ...small, fontFamily: "var(--mono)", color: "var(--c-ink-2)", marginTop: 4, wordBreak: "break-all" }}>
+                      {screen.caption}
+                    </figcaption>
+                    <ScreenLists screen={screen} guessed={state.guessed} />
+                  </figure>
+                  {state.notDrawnLine && <div style={muted}>{state.notDrawnLine}</div>}
+                  <NeutralStylingLine note={neutral} setupHref={setupHref} />
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setLarger(true)}>
+                      <Maximize2 size={12} style={{ marginRight: 4 }} />
+                      {OPEN_LARGER}
+                    </Button>
+                    {drawnAtLabel(state.completedAt) && <span style={muted}>{drawnAtLabel(state.completedAt)}</span>}
+                  </div>
+                  {footer(DRAW_AGAIN_BUTTON, true)}
+
+                  <Dialog open={larger} onOpenChange={setLarger}>
+                    <DialogContent
+                      style={LARGE_VIEW_DIALOG_CONTENT}
+                      onKeyDown={(e) => {
+                        // Left and right flip Before and After in Switch. Focus never moves.
+                        if (largeMode !== "switch") return;
+                        const next = sideForKey(e.key, screen);
+                        if (!next) return;
+                        e.preventDefault();
+                        setSide(next);
+                      }}
+                    >
+                      <DialogHeader>
+                        <DialogTitle>{MOCKUP_TITLE}</DialogTitle>
+                        <DialogDescription style={{ fontFamily: "var(--mono)", wordBreak: "break-all" }}>{screen.caption}</DialogDescription>
+                        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", paddingTop: 4 }}>
+                          {largeMode === "switch" && sideSwitch}
+                          {sideBySideOffered(screen, bodyWidth) && (
+                            <TwoButtons label={VIEW_MODE_GROUP_LABEL} options={MODE_OPTIONS} value={largeMode} onChange={(v: LargeViewMode) => setMode(v)} />
+                          )}
+                          <Pager count={state.screens.length} index={pager.index} onChange={setScreenIndex} />
+                          {largeMode === "switch" && showSideSwitch(screen) && <span style={muted}>{FLIP_HINT}</span>}
+                        </div>
+                      </DialogHeader>
+                      <div ref={bodyRef} style={SCROLLING_DIALOG_BODY}>
+                        <LargeFrames screen={screen} tokens={tokens} side={shown} mode={largeMode} />
+                        <div style={{ marginTop: 8 }}>
+                          {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
+                          <Labels />
+                          <ScreenLists screen={screen} guessed={state.guessed} />
+                          <NeutralStylingLine note={neutral} setupHref={setupHref} />
+                        </div>
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                </>
+              );
+            })()}
         </section>
       )}
     </div>

@@ -12,7 +12,7 @@
 
 import { isPlainColor, AA_NORMAL_TEXT } from '../../../../shared/types/cssColor.ts';
 import { statusLabel, type StyleStatus } from './uiStyleView.ts';
-import { rootTokenBlock, type FrameTokens } from './screenFrame.ts';
+import { canSideBySide, frameDocHeight, rootTokenBlock, type FrameTokens } from './screenFrame.ts';
 import type {
   ChangePreviewFile,
   MockupNotDrawnReason,
@@ -65,6 +65,13 @@ export const PROFILE_SETUP_LINK = 'Set up the UI style profile';
 /** A9: above the frames when the same suggestion's behavior table has a likely concern. */
 export const BEHAVIOR_CONFLICT_NOTE =
   'This drawing shows what the code intends. Business behavior lists problems that may stop it working.';
+export const SIDE_GROUP_LABEL = 'Show the screen';
+export const VIEW_MODE_GROUP_LABEL = 'Layout';
+export const SWITCH_MODE_LABEL = 'Switch';
+export const SIDE_BY_SIDE_LABEL = 'Side by side';
+export const PREVIOUS_SCREEN = 'Previous screen';
+export const NEXT_SCREEN = 'Next screen';
+export const FLIP_HINT = 'Left and right arrow keys switch between Before and After.';
 export const FRAME_TITLE_BEFORE = 'Screen illustration, before the change';
 export const FRAME_TITLE_AFTER = 'Screen illustration, after the change';
 /** Used only when a failed record arrives with no sentence of its own. Matches the server's `mockup_failed`. */
@@ -210,6 +217,12 @@ export interface ScreenView {
   caption: string;
   beforeHtml: string | null;
   afterHtml: string;
+  /**
+   * The height both states are laid out at: the larger of their hints, or
+   * the old default when the drawing has none (every drawing stored before
+   * the hint existed).
+   */
+  docHeight: number;
   assumptions: string[];
   unreadable: string[];
 }
@@ -266,6 +279,7 @@ function screenView(s: MockupScreen, uiFiles: ChangePreviewFile[] | null | undef
     caption: componentName ? `${s.path} · ${componentName}` : s.path,
     beforeHtml: typeof s.before?.bodyHtml === 'string' ? s.before.bodyHtml : null,
     afterHtml: s.after.bodyHtml,
+    docHeight: frameDocHeight(s.before?.heightPx, s.after.heightPx),
     assumptions: strings(s.assumptions),
     unreadable: strings(s.unreadable),
   };
@@ -364,6 +378,64 @@ export interface ScreenLayout {
 export function screenLayout(screen: Pick<ScreenView, 'beforeHtml' | 'isNew'>): ScreenLayout {
   if (screen.beforeHtml !== null) return { showBefore: true, note: null };
   return { showBefore: false, note: screen.isNew ? NEW_SCREEN_NOTE : NO_BEFORE_NOTE };
+}
+
+export type ScreenSide = 'before' | 'after';
+
+/** What the thumbnail and the large view show first. */
+export const DEFAULT_SIDE: ScreenSide = 'after';
+
+/** The Before | After switch is offered only when the screen has a before. */
+export function showSideSwitch(screen: Pick<ScreenView, 'beforeHtml'>): boolean {
+  return screen.beforeHtml !== null;
+}
+
+/** The side actually shown: Before only when one was asked for and exists. */
+export function visibleSide(screen: Pick<ScreenView, 'beforeHtml'>, requested: ScreenSide): ScreenSide {
+  return requested === 'before' && screen.beforeHtml !== null ? 'before' : 'after';
+}
+
+/**
+ * The side an arrow key flips to in the large view, or null when the key is
+ * not ours (so it keeps its usual job). Left is Before and Right is After,
+ * the order of the switch's buttons. Focus is never moved.
+ */
+export function sideForKey(key: string, screen: Pick<ScreenView, 'beforeHtml'>): ScreenSide | null {
+  if (!showSideSwitch(screen)) return null;
+  if (key === 'ArrowLeft') return 'before';
+  if (key === 'ArrowRight') return 'after';
+  return null;
+}
+
+export interface ScreenPager {
+  /** The index to show, kept inside the list. */
+  index: number;
+  /** "1 of 3", or null for a single screen (no controls are shown). */
+  label: string | null;
+  canPrevious: boolean;
+  canNext: boolean;
+}
+
+export function screenPager(count: number, index: number): ScreenPager {
+  const n = Math.max(0, Math.floor(count));
+  const i = n === 0 ? 0 : Math.min(n - 1, Math.max(0, Math.floor(Number.isFinite(index) ? index : 0)));
+  return { index: i, label: n > 1 ? `${i + 1} of ${n}` : null, canPrevious: i > 0, canNext: i < n - 1 };
+}
+
+export type LargeViewMode = 'switch' | 'side_by_side';
+
+/** Side by side is offered only for a screen with a before, in a body wide enough. */
+export function sideBySideOffered(screen: Pick<ScreenView, 'beforeHtml'>, bodyWidth: number | null | undefined): boolean {
+  return showSideSwitch(screen) && canSideBySide(bodyWidth);
+}
+
+/** The mode the large view renders: the remembered choice, when it is still offered; otherwise Switch. */
+export function effectiveMode(
+  chosen: LargeViewMode,
+  screen: Pick<ScreenView, 'beforeHtml'>,
+  bodyWidth: number | null | undefined,
+): LargeViewMode {
+  return chosen === 'side_by_side' && sideBySideOffered(screen, bodyWidth) ? 'side_by_side' : 'switch';
 }
 
 /**

@@ -402,3 +402,61 @@ test("A7: the instruction asks for the mark in AFTER only, and never for its sty
     assert.ok(MOCKUP_INSTRUCTIONS.includes(line), line);
   }
 });
+
+// --- presentation rework: compact drawing and the height hint --------------------
+
+test("the instruction asks for a compact 1024-wide drawing and a height per state", () => {
+  for (const line of [
+    "- Draw for a desktop window 1024 pixels wide.",
+    "Keep them identical in structure, spacing and wrapping apart from the change.",
+    "- Anything outside this change (page content the given files do not show) is one short placeholder strip, at most about 100px tall, with a one-line label. Never draw a large empty box.",
+    '- For each state, give "heightPx": your estimate, in pixels, of how tall that drawing is when laid out 1024 pixels wide.',
+    '"before":{"bodyHtml":"...","heightPx":480}|null,"after":{"bodyHtml":"...","heightPx":480}',
+  ]) {
+    assert.ok(MOCKUP_INSTRUCTIONS.includes(line), line);
+  }
+  assert.ok(!MOCKUP_INSTRUCTIONS.includes("placeholder box"), "the old large-box wording is gone");
+});
+
+test("parseMockupReply: a height hint is clamped to 160..2400 and rounded", () => {
+  const reply = (before: unknown, after: unknown) =>
+    JSON.stringify({ screens: [{ path: "a.tsx", before: { bodyHtml: "<p>a</p>", heightPx: before }, after: { bodyHtml: "<p>b</p>", heightPx: after } }] });
+  let out = parseMockupReply(reply(480.4, 512), [src("a.tsx")]);
+  assert.equal(out[0].before?.heightPx, 480);
+  assert.equal(out[0].after.heightPx, 512);
+  out = parseMockupReply(reply(20, 99999), [src("a.tsx")]);
+  assert.equal(out[0].before?.heightPx, 160);
+  assert.equal(out[0].after.heightPx, 2400);
+});
+
+test("parseMockupReply: a missing or invalid height hint is left out, never a format failure", () => {
+  for (const bad of ["480", null, 0, -5, true, { px: 3 }, [480]]) {
+    const out = parseMockupReply(
+      JSON.stringify({ screens: [{ path: "a.tsx", before: { bodyHtml: "<p>a</p>", heightPx: bad }, after: { bodyHtml: "<p>b</p>" } }] }),
+      [src("a.tsx")],
+    );
+    assert.equal("heightPx" in (out[0].before ?? {}), false, JSON.stringify(bad));
+    assert.equal("heightPx" in out[0].after, false);
+    assert.equal(out[0].after.bodyHtml, "<p>b</p>");
+  }
+});
+
+test("gateMockup: the height hint rides through the checks unchanged", () => {
+  const gate = gateMockup(
+    [screen("<p>b</p>", { before: { bodyHtml: "<p data-changed>a</p>", heightPx: 300 }, after: { bodyHtml: "<p>b</p>", heightPx: 340 } })],
+    ["--x"],
+  );
+  assert.ok(gate.ok);
+  if (!gate.ok) return;
+  assert.equal(gate.screens[0].before?.heightPx, 300);
+  assert.equal(gate.screens[0].before?.bodyHtml, "<p>a</p>");
+  assert.equal(gate.screens[0].after.heightPx, 340);
+});
+
+test("gateMockup: a drawing stored with no height hint still passes and gains none", () => {
+  const gate = gateMockup([screen("<p>b</p>", { before: { bodyHtml: "<p>a</p>" } })], []);
+  assert.ok(gate.ok);
+  if (!gate.ok) return;
+  assert.deepEqual(gate.screens[0].after, { bodyHtml: "<p>b</p>" });
+  assert.deepEqual(gate.screens[0].before, { bodyHtml: "<p>a</p>" });
+});

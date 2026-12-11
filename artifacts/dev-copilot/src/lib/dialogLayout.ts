@@ -18,3 +18,15 @@ export const SCROLLING_DIALOG_BODY = {
   minHeight: 0,
   overflowY: "auto",
 } as const;
+
+/**
+ * The screen mockup's large view: most of the window (95% wide, 90% tall),
+ * the header fixed and only the body scrolling. The shadcn dialog's own
+ * `max-w-lg` is overridden by the inline width.
+ */
+export const LARGE_VIEW_DIALOG_CONTENT = {
+  ...SCROLLING_DIALOG_CONTENT,
+  width: "95vw",
+  maxWidth: "95vw",
+  height: "90vh",
+} as const;

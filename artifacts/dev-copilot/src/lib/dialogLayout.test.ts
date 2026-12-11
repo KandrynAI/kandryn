@@ -14,3 +14,12 @@ test("A6: only the body scrolls, and it may shrink below its content", () => {
   assert.equal(SCROLLING_DIALOG_BODY.minHeight, 0);
   assert.equal(SCROLLING_DIALOG_BODY.flex, "1 1 auto");
 });
+
+test("the screen mockup's large view uses most of the window and keeps its header fixed", async () => {
+  const { LARGE_VIEW_DIALOG_CONTENT } = await import("./dialogLayout.ts");
+  assert.equal(LARGE_VIEW_DIALOG_CONTENT.width, "95vw");
+  assert.equal(LARGE_VIEW_DIALOG_CONTENT.maxWidth, "95vw");
+  assert.equal(LARGE_VIEW_DIALOG_CONTENT.height, "90vh");
+  assert.equal(LARGE_VIEW_DIALOG_CONTENT.overflow, "hidden");
+  assert.equal(LARGE_VIEW_DIALOG_CONTENT.flexDirection, "column");
+});
