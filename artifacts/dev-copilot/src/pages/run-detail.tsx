@@ -664,6 +664,14 @@ export default function RunDetailPage() {
         ))}
       </div>
 
+      {/* The head (notes and Activity), the suggestions, then the Change
+          preview, then the rest: the reading order in both layouts. On a wide
+          page the card moves to a sticky right-hand column whose top is level
+          with the head (lib/runPageLayout.ts). The grid container is always
+          rendered, so the Activity feed is never remounted when the card
+          first appears. */}
+      <div style={gridContainerStyle(layout) ?? undefined}>
+      <div style={slotGridStyle("head", layout) ?? undefined}>
       <div style={{ padding: "20px 20px 0", maxWidth: 760 }}>
         {RERUNNABLE.has(run.status) && (
           <button
@@ -786,11 +794,8 @@ export default function RunDetailPage() {
           </div>
         )}
       </div>
+      </div>
 
-      {/* Suggestions, then the Change preview, then the rest: the reading
-          order in both layouts. On a wide page the card moves to a sticky
-          right-hand column level with the suggestions (lib/runPageLayout.ts). */}
-      <div style={gridContainerStyle(layout) ?? undefined}>
       <div style={slotGridStyle("suggestions", layout) ?? undefined}>
       <div style={{ padding: "0 20px 20px", maxWidth: 760 }}>
         {awaitingReview ? (
@@ -872,6 +877,7 @@ export default function RunDetailPage() {
         <div style={slotGridStyle("changePreview", layout) ?? { padding: "0 20px 8px", maxWidth: 760 }}>
           <ChangePreviewCard
             suggestion={previewSug}
+            pinHeader={layout.twoColumn}
             screens={{
               runId: run.id,
               isOwner: userId != null && run.userId === userId,

@@ -49,6 +49,7 @@ import {
   emptyMockup,
   fitContext,
   gateMockup,
+  settleEmptyStates,
   overLimits,
   parseMockupReply,
   screenChars,
@@ -380,12 +381,17 @@ export async function drawMockup(
       return fail("mockup_rejected");
     }
     if (gate.droppedVars > 0) logger.info({ runId: run.id, dropped: gate.droppedVars }, "Screen mockup: unknown tokens dropped");
+    const settled = settleEmptyStates(gate.screens);
+    if (!settled) {
+      logger.warn({ runId: run.id }, "Screen mockup: the after state was empty");
+      return fail("mockup_empty");
+    }
 
     const record: ScreenMockup = {
       status: "ready",
       requestedAt,
       completedAt: done(),
-      screens: gate.screens,
+      screens: settled,
       notDrawn,
       contextFiles: context.map((c) => c.path),
     };

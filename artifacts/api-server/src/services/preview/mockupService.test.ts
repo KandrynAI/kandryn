@@ -475,3 +475,28 @@ test("A7: AFTER keeps its change marks, BEFORE never carries one", async () => {
   assert.equal(m?.screens[0].before?.bodyHtml, '<div style="background: var(--card)"><span>Alex Sample</span></div>');
   assert.match(w.calls[0], /add the attribute data-changed to each element that differs from BEFORE/);
 });
+
+function replyWith(before: string, after: string): string {
+  return JSON.stringify({
+    screens: [{ path: "src/Card.tsx", before: { bodyHtml: before }, after: { bodyHtml: after }, assumptions: [], unreadable: [] }],
+  });
+}
+
+test("an empty AFTER fails the drawing as mockup_empty, with Draw again", async () => {
+  const w = world({ replies: [{ text: replyWith("<div>Alex Sample</div>", '<div style="padding: 12px">  <span></span>\n</div>') }] });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(w.mockup()?.status, "failed");
+  assert.deepEqual(w.mockup()?.failure, { code: "mockup_empty" });
+  assert.deepEqual(w.mockup()?.screens, []);
+  const body = r.body as { mockup: { failure?: { sentence: string; action: string } } };
+  assert.equal(body.mockup.failure?.action, "Draw again.");
+});
+
+test("an empty BEFORE on an edit is dropped: AFTER is kept and the screen reads as no earlier version", async () => {
+  const w = world({ replies: [{ text: replyWith("<div> </div>", "<div><b>Alex Sample</b></div>") }] });
+  await requestScreenMockup(req(), w.deps);
+  const m = w.mockup();
+  assert.equal(m?.status, "ready");
+  assert.equal(m?.screens[0].before, null);
+  assert.equal(m?.screens[0].after.bodyHtml, "<div><b>Alex Sample</b></div>");
+});

@@ -50,6 +50,7 @@ export type FailureCode =
   | "mockup_not_applicable"
   | "mockup_no_source"
   | "mockup_declined"
+  | "mockup_empty"
   // Behavior table (a table a reviewer asked for, never part of a run).
   | "behavior_not_applicable"
   | "behavior_no_kind"
@@ -202,6 +203,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   mockup_declined: {
     sentence: "The agent declined this request.",
     action: "Review these screens in the code changes instead.",
+  },
+  mockup_empty: {
+    sentence: "The drawing of the screen after the change came back empty.",
+    action: "Draw again.",
   },
   behavior_not_applicable: {
     sentence: "This suggestion did not apply, so there is no behavior to describe.",

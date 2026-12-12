@@ -26,6 +26,8 @@ import {
   screenSource,
   suggestionApplied,
   type ChangedFile,
+  isEmptyDrawing,
+  settleEmptyStates,
 } from "./mockupCore.js";
 
 const ui = (path: string, op: "create" | "edit" | "delete" = "edit", rule = "ui.component_file"): ChangePreviewFile => ({
@@ -459,4 +461,34 @@ test("gateMockup: a drawing stored with no height hint still passes and gains no
   if (!gate.ok) return;
   assert.deepEqual(gate.screens[0].after, { bodyHtml: "<p>b</p>" });
   assert.deepEqual(gate.screens[0].before, { bodyHtml: "<p>a</p>" });
+});
+
+test("isEmptyDrawing: empty, whitespace only, and tags with no text and no size are empty", () => {
+  assert.equal(isEmptyDrawing(""), true);
+  assert.equal(isEmptyDrawing("  \n\t "), true);
+  assert.equal(isEmptyDrawing('<div style="padding: 12px"><span></span> <p>&nbsp;</p></div>'), true);
+  assert.equal(isEmptyDrawing("<div><!-- Self-Screening link --></div>"), true);
+  // An element with one dimension only is not a sized box.
+  assert.equal(isEmptyDrawing('<div style="height: 80px; line-height: 2"></div>'), true);
+});
+
+test("isEmptyDrawing: a real drawing and a sized placeholder box are not empty", () => {
+  assert.equal(isEmptyDrawing("<header><b>Screen</b><a>Audit log</a></header>"), false);
+  assert.equal(isEmptyDrawing('<div style="width: 100%; height: 80px; background: var(--muted)"></div>'), false);
+  assert.equal(isEmptyDrawing("<div style='min-width:40px;min-height:40px'></div>"), false);
+  assert.equal(isEmptyDrawing('<svg width="24" height="24"></svg>'), false);
+});
+
+test("settleEmptyStates: an empty after fails everything; an empty before becomes null", () => {
+  const screen = (before: string | null, after: string): MockupScreen => ({
+    path: "src/A.tsx",
+    before: before === null ? null : { bodyHtml: before, heightPx: 400 },
+    after: { bodyHtml: after },
+    assumptions: [],
+    unreadable: [],
+  });
+  assert.equal(settleEmptyStates([screen("<p>A</p>", "<p>B</p>"), screen("<p>A</p>", "<div></div>")]), null);
+  const settled = settleEmptyStates([screen("<div></div>", "<p>B</p>"), screen("<p>A</p>", "<p>B</p>")]);
+  assert.equal(settled?.[0].before, null);
+  assert.equal(settled?.[1].before?.bodyHtml, "<p>A</p>");
 });

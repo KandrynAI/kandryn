@@ -51,10 +51,16 @@ export interface ScreensContext {
 export function ChangePreviewCard({
   suggestion,
   screens,
+  pinHeader = false,
 }: {
   suggestion: RunSuggestion | null;
   /** When given, the Screens row also shows style changes and the screen mockup. */
   screens?: ScreensContext;
+  /**
+   * In the right-hand column the card scrolls inside its own column; this
+   * keeps the "Change preview" header in view while it does.
+   */
+  pinHeader?: boolean;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const state = previewCardState(suggestion);
@@ -70,6 +76,9 @@ export function ChangePreviewCard({
           gap: 8,
           padding: "10px 14px",
           borderBottom: "1px solid var(--c-border)",
+          ...(pinHeader
+            ? { position: "sticky" as const, top: 0, zIndex: 1, background: "var(--c-surface)", borderRadius: "6px 6px 0 0" }
+            : null),
         }}
       >
         <Layers size={13} style={{ color: "var(--c-blue)", flexShrink: 0 }} />

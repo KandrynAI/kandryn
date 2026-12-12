@@ -39,15 +39,24 @@ export function previewLayout(pageWidth: number | null, hasCard: boolean): Previ
   return { twoColumn: true, rightWidth: Math.min(RIGHT_COLUMN_MAX, Math.max(RIGHT_COLUMN_MIN, room)) };
 }
 
-export type RunPageSlot = "suggestions" | "changePreview" | "rest";
+export type RunPageSlot = "head" | "suggestions" | "changePreview" | "rest";
 
 /**
  * The page's DOM order, which is the reading order for the keyboard and screen
- * readers: suggestions, then the Change preview, then everything after it
+ * readers: the head (the notes under the info strip and the Activity list),
+ * the suggestions, then the Change preview, then everything after it
  * (Explanation first). It is the same in both layouts; only grid placement
  * moves the card to the right.
  */
-export const READING_ORDER: readonly RunPageSlot[] = ["suggestions", "changePreview", "rest"];
+export const READING_ORDER: readonly RunPageSlot[] = ["head", "suggestions", "changePreview", "rest"];
+
+/**
+ * The head's top padding. The card's top margin matches it, so the card's top
+ * edge is level with the first thing in the left column under the info strip.
+ */
+export const HEAD_PADDING_TOP = 20;
+/** The card's distance from the top of the scroll area while it is stuck. */
+export const STICKY_TOP = 16;
 
 export interface SlotGridStyle {
   gridColumn: number;
@@ -56,6 +65,7 @@ export interface SlotGridStyle {
   position?: "sticky";
   top?: number;
   alignSelf?: "start";
+  marginTop?: number;
   maxHeight?: string;
   overflowY?: "auto";
 }
@@ -71,11 +81,12 @@ export function gridContainerStyle(layout: PreviewLayout): {
   return {
     display: "grid",
     gridTemplateColumns: `${LEFT_COLUMN_WIDTH}px ${layout.rightWidth}px`,
-    // Row 1 is the suggestions; row 2 (1fr) is everything after them. The card
-    // spans both and starts on row 1, level with the suggestions. Because row
-    // 2 is the flexible track, a card taller than the suggestions adds space
-    // under the left column rather than between its sections.
-    gridTemplateRows: "auto 1fr",
+    // Row 1 is the head (notes and Activity), row 2 the suggestions, row 3
+    // (1fr) everything after them. The card spans all three and starts on row
+    // 1, level with the head. Because row 3 is the only flexible track, a card
+    // taller than the head and suggestions adds space under the left column
+    // rather than between its sections.
+    gridTemplateRows: "auto auto 1fr",
     alignItems: "start",
   };
 }
@@ -83,25 +94,28 @@ export function gridContainerStyle(layout: PreviewLayout): {
 /**
  * Where each slot sits in the two-column layout, or null in one column. The
  * card is sticky while the left column scrolls, and scrolls on its own when it
- * is taller than the visible area.
+ * is taller than the visible area (its header stays pinned: `pinHeader`).
  */
 export function slotGridStyle(slot: RunPageSlot, layout: PreviewLayout): SlotGridStyle | null {
   if (!layout.twoColumn) return null;
   switch (slot) {
-    case "suggestions":
+    case "head":
       return { gridColumn: 1, gridRow: "1", minWidth: 0 };
+    case "suggestions":
+      return { gridColumn: 1, gridRow: "2", minWidth: 0 };
     case "changePreview":
       return {
         gridColumn: 2,
-        gridRow: "1 / 3",
+        gridRow: "1 / 4",
         minWidth: 0,
         position: "sticky",
-        top: 16,
+        top: STICKY_TOP,
         alignSelf: "start",
+        marginTop: HEAD_PADDING_TOP,
         maxHeight: "calc(100vh - var(--topbar-h) - 32px)",
         overflowY: "auto",
       };
     case "rest":
-      return { gridColumn: 1, gridRow: "2", minWidth: 0 };
+      return { gridColumn: 1, gridRow: "3", minWidth: 0 };
   }
 }

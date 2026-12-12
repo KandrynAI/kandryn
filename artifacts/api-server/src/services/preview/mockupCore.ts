@@ -592,6 +592,44 @@ export function gateMockup(screens: MockupScreen[], tokenNames: Iterable<string>
   return { ok: true, screens: cleaned, droppedVars };
 }
 
+/**
+ * True when a state would render as a blank frame: once comments and tags are
+ * removed no visible text is left, and no element is given an explicit width
+ * and height (a sized placeholder box is a real drawing, not an empty one).
+ * Run after the gate, on the cleaned text.
+ */
+export function isEmptyDrawing(html: string): boolean {
+  const noComments = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  for (const tag of noComments.match(/<[a-z][^>]*>/gi) ?? []) {
+    if (hasSize(tag)) return false;
+  }
+  const text = noComments
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, " ")
+    .replace(/\s+/g, "");
+  return text === "";
+}
+
+const SIZE_IN_STYLE = (prop: string) => new RegExp(`(?:^|[;\\s])(?:min-)?${prop}\\s*:`, "i");
+
+function hasSize(tag: string): boolean {
+  const style = tag.match(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const css = style ? (style[1] ?? style[2] ?? "") : "";
+  const width = SIZE_IN_STYLE("width").test(css) || /\swidth\s*=/i.test(tag);
+  const height = SIZE_IN_STYLE("height").test(css) || /\sheight\s*=/i.test(tag);
+  return width && height;
+}
+
+/**
+ * The drawing with empty states settled, or null when any After is empty (the
+ * drawing failed; `mockup_empty`). An empty Before on an edit is dropped, so
+ * the screen reads as "the earlier version could not be drawn" and keeps its After.
+ */
+export function settleEmptyStates(screens: MockupScreen[]): MockupScreen[] | null {
+  if (screens.some((s) => isEmptyDrawing(s.after.bodyHtml))) return null;
+  return screens.map((s) => (s.before && isEmptyDrawing(s.before.bodyHtml) ? { ...s, before: null } : s));
+}
+
 /** True when a drawing is over a size limit. Over the limit, only the status and reason are stored. */
 export function overLimits(record: ScreenMockup): boolean {
   for (const s of record.screens) {
