@@ -33,3 +33,16 @@ test("both agents' system text is the one OUTPUT_CONTRACT constant", () => {
   // The contract's wording appears once: in the constant, not in a copy.
   assert.equal(src.split('matching: { "explanation": string, "files": FileOp[] }').length - 1, 1);
 });
+
+test("both generation prompts carry the repository path block when given, and none when not", () => {
+  const block = "## Files in this repository\nEdit only a path from this list.\n<untrusted>\na.ts\n</untrusted>";
+  const plan = { files: [{ op: "edit" as const, path: "a.ts", rationale: "r" }] };
+  const single = buildPrompt({ title: "t", fileList: block }, "// code", STACK);
+  const planned = buildPlanPrompt({ title: "t", fileList: block }, plan, "--- edit a.ts ---", STACK);
+  for (const p of [single, planned]) {
+    assert.ok(p.includes(block));
+    assert.ok(p.indexOf(block) < p.indexOf("## Output Format"), "before the output rules");
+  }
+  assert.ok(!buildPrompt({ title: "t" }, "// code", STACK).includes("Files in this repository"));
+  assert.ok(!buildPlanPrompt({ title: "t", fileList: null }, plan, "x", STACK).includes("Files in this repository"));
+});

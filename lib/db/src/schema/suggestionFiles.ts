@@ -31,9 +31,21 @@ type ApplyDetail = {
   hunkIndex?: number;
   hunkCount?: number;
   repairAttempted?: boolean;
-  repairOutcome?: "fixed" | "no_reply" | "still_no_match" | "declined" | "cut_off" | "error";
+  repairOutcome?:
+    | "fixed"
+    | "no_reply"
+    | "still_no_match"
+    | "declined"
+    | "cut_off"
+    | "error"
+    | "none_fits"
+    | "not_a_candidate";
   contextTruncated?: boolean;
   deleteMissing?: boolean;
+  repairKind?: "hunk" | "path";
+  originalPath?: string;
+  chosenPath?: string;
+  pathCandidates?: string[];
 };
 
 /**

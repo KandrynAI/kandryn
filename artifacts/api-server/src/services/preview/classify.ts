@@ -116,6 +116,19 @@ export function excludedByPath(path: string): string | null {
   return IGNORE_RULES.find((r) => PATH_EXCLUSIONS.has(r.id) && safeMatch(r.match, f))?.reason ?? null;
 }
 
+const LIST_EXCLUSIONS = new Set(["ignore.lockfile", "ignore.generated"]);
+
+/**
+ * The reason a path is left out of the file list a generating agent is shown
+ * ("lockfile", "generated or vendored file"), else null. Tests and documents
+ * stay in that list, because an agent may well need to edit one.
+ */
+export function excludedFromFileList(path: string): string | null {
+  const f = prepareFile({ filePath: path, op: "edit", content: "" }, null);
+  if (!f) return null;
+  return IGNORE_RULES.find((r) => LIST_EXCLUSIONS.has(r.id) && safeMatch(r.match, f))?.reason ?? null;
+}
+
 /**
  * Classify a suggestion's change set.
  *

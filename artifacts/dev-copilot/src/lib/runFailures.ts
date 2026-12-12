@@ -177,6 +177,8 @@ export interface NotAppliedFile {
   applyError?: string | null;
   /** The server's sentence and action for `apply_reason` (0058); null for older rows and `other`. */
   applyReasonCopy?: { sentence?: unknown; action?: unknown } | null;
+  /** The server's path repair lines (Edit reliability 2); absent on older rows. */
+  pathRepairCopy?: { moved?: unknown; similar?: unknown } | null;
 }
 
 export interface NotAppliedView {
@@ -208,7 +210,24 @@ export function notAppliedView(file: NotAppliedFile): NotAppliedView {
   const sentence = copy && typeof copy.sentence === "string" && copy.sentence ? copy.sentence : null;
   if (sentence) {
     const action = typeof copy?.action === "string" ? copy.action : "";
-    return { heading: sentence, lines: [`File: ${file.filePath}`, ...(action ? [action] : [])], attempted, cutNote };
+    const similar = typeof file.pathRepairCopy?.similar === "string" && file.pathRepairCopy.similar ? file.pathRepairCopy.similar : null;
+    return {
+      heading: sentence,
+      lines: [`File: ${file.filePath}`, ...(similar ? [similar] : []), ...(action ? [action] : [])],
+      attempted,
+      cutNote,
+    };
   }
   return { heading: NOT_APPLIED_HEADING, lines: [label], attempted, cutNote };
+}
+
+/**
+ * The one amber line on a file whose edit was applied to a different, real
+ * path than the agent named (Edit reliability 2), or null. The words are the
+ * server's (`failureCopy.describePathRepair`); a reviewer must never find out
+ * about a path change by accident, so this shows on the file's own tab.
+ */
+export function pathMovedNote(file: { pathRepairCopy?: { moved?: unknown } | null }): string | null {
+  const moved = file.pathRepairCopy?.moved;
+  return typeof moved === "string" && moved ? moved : null;
 }

@@ -5,6 +5,7 @@ import type { Repository } from "@workspace/db";
 import { detectStack, type StackProfile } from "../stack/detector.js";
 import { logger } from "../lib/logger.js";
 import { queryGraph } from "./graphifyService.js";
+import { githubTree } from "./repoPaths.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 
 // ---------------------------------------------------------------------------
@@ -125,10 +126,7 @@ class GitHubClient implements GitProviderClient {
       tree_sha: this.defaultBranch,
       recursive: "1",
     });
-    const paths = (data.tree ?? [])
-      .filter((item) => item.type === "blob" && item.path)
-      .map((item) => item.path as string);
-    return { paths, truncated: data.truncated === true };
+    return githubTree(data);
   }
 
   async fetchFileContent(path: string): Promise<string> {

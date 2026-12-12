@@ -7,6 +7,7 @@ import {
   classifyAgentFailure,
   classifyRunError,
   describeFailure,
+  describePathRepair,
   publicAgentFailures,
   publicRun,
   throwIfDeclined,
@@ -298,4 +299,33 @@ test("the apply reason copy names no model or vendor and has no em dash", () => 
   for (const { sentence, action } of Object.values(APPLY_REASON_COPY)) {
     assert.doesNotMatch(`${sentence} ${action}`, /claude|anthropic|openai|gpt|sonnet|—/i);
   }
+});
+
+test("describePathRepair: the moved line on an applied file", () => {
+  const copy = describePathRepair(
+    { originalPath: "src/components/Header.js", chosenPath: "eligibility-ui/src/components/Header.js", pathCandidates: ["eligibility-ui/src/components/Header.js"] },
+    null,
+  );
+  assert.equal(
+    copy.moved,
+    "The agent aimed at src/components/Header.js. That file does not exist. The edit was applied to eligibility-ui/src/components/Header.js, where it matched.",
+  );
+  assert.equal(copy.similar, null, "no similar-files line on an applied file");
+});
+
+test("describePathRepair: the similar-files line under missing_file, only when there are candidates", () => {
+  assert.deepEqual(describePathRepair({ originalPath: "a.js", pathCandidates: ["x/a.js", "y/a.jsx"] }, "missing_file"), {
+    moved: null,
+    similar: "Similar files: x/a.js, y/a.jsx",
+  });
+  assert.deepEqual(describePathRepair({ pathCandidates: [] }, "missing_file"), { moved: null, similar: null });
+  assert.deepEqual(describePathRepair({ pathCandidates: ["x"] }, "no_match"), { moved: null, similar: null });
+});
+
+test("describePathRepair tolerates old and malformed details", () => {
+  for (const d of [null, undefined, "x", 3, [], { originalPath: 1, chosenPath: {} }, { pathCandidates: "x" }]) {
+    assert.deepEqual(describePathRepair(d, "missing_file"), { moved: null, similar: null });
+  }
+  const text = JSON.stringify(describePathRepair({ originalPath: "a", chosenPath: "b", pathCandidates: ["c"] }, "missing_file"));
+  assert.doesNotMatch(text, /Claude|OpenAI|Anthropic|GPT|\u2014/i);
 });

@@ -25,6 +25,7 @@ import {
   candidateBadge,
   isUnscored,
   notAppliedView,
+  pathMovedNote,
   scoreLabel,
   SHOW_ATTEMPTED_EDIT,
 } from "@/lib/runFailures";
@@ -743,7 +744,16 @@ export function DiffViewer({
           <InvalidFile file={file} />
         </div>
       ) : (
-        <UnifiedDiff file={file} suggestionKey={String(suggestion.id)} wrap={wrap} containerRef={scrollRef} />
+        <>
+          {/* The edit landed on a different, real path than the agent named. */}
+          {pathMovedNote(file) && (
+            <div style={{ margin: "10px 0", border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "10px 14px", display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <AlertTriangle size={14} style={{ color: "var(--c-amber)", flexShrink: 0, marginTop: 2 }} />
+              <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{pathMovedNote(file)}</div>
+            </div>
+          )}
+          <UnifiedDiff file={file} suggestionKey={String(suggestion.id)} wrap={wrap} containerRef={scrollRef} />
+        </>
       )}
 
       {/* Score analysis (parent-rendered, keeps run-detail's breakdown UI) */}

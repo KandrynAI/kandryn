@@ -56,7 +56,7 @@ test("a search block that is not in the file triggers one repair, and the correc
   assert.equal(valid, true);
   assert.equal(files[0].applyStatus, "applied");
   assert.match(files[0].content, /<Screening \/>/);
-  assert.deepEqual(files[0].applyDetail, { repairAttempted: true, repairOutcome: "fixed" });
+  assert.deepEqual(files[0].applyDetail, { repairAttempted: true, repairKind: "hunk", repairOutcome: "fixed" });
   const req = seen as unknown as RepairRequest;
   assert.equal(req.path, "App.tsx");
   assert.equal(req.content, FILE, "the repair must be handed the real file");
@@ -111,6 +111,7 @@ test("a repaired hunk that matches zero times is rejected: repair_failed / still
     hunkIndex: 0,
     hunkCount: 1,
     repairAttempted: true,
+    repairKind: "hunk",
     repairOutcome: "still_no_match",
     contextTruncated: false,
   });

@@ -21,7 +21,19 @@ export type ApplyReason =
   | 'other';
 
 /** How the one repair attempt for a file ended (0058). */
-export type RepairOutcome = 'fixed' | 'no_reply' | 'still_no_match' | 'declined' | 'cut_off' | 'error';
+/**
+ * How a repair ended. `none_fits` and `not_a_candidate` are the path repair's
+ * own: the agent said no listed file fits, or named a path it was not offered.
+ */
+export type RepairOutcome =
+  | 'fixed'
+  | 'no_reply'
+  | 'still_no_match'
+  | 'declined'
+  | 'cut_off'
+  | 'error'
+  | 'none_fits'
+  | 'not_a_candidate';
 
 /** What happened while a file was applied (0058). Identifiers and flags only, never content. */
 export interface ApplyDetail {
@@ -35,6 +47,14 @@ export interface ApplyDetail {
   contextTruncated?: boolean;
   /** A delete named a path that is not in the repository (kept, as before). */
   deleteMissing?: boolean;
+  /** Which repair ran: the search repair, or the path repair. Never both. */
+  repairKind?: 'hunk' | 'path';
+  /** Path repair: the path the agent sent, which does not exist. */
+  originalPath?: string;
+  /** Path repair: the real path the edit was applied to. Set only when it applied. */
+  chosenPath?: string;
+  /** Path repair: the real paths offered, in the order they were offered. */
+  pathCandidates?: string[];
 }
 
 /** A search/replace hunk for an `edit` operation (Phase 1). */

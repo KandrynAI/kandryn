@@ -30,7 +30,13 @@ export function renderChangeSet(files: SuggestionFile[], maxCharsPerFile = 4000)
   if (files.length === 0) return "(no files)";
   return files
     .map((f) => {
-      const head = `--- ${f.op} ${f.filePath} ---`;
+      // A path repair (Edit reliability 2) is stated as a fact, so ranking can
+      // weigh an agent that aimed at a file that does not exist.
+      const moved =
+        f.applyDetail?.chosenPath && f.applyDetail.originalPath
+          ? `\n(Kandryn note: the agent aimed at ${f.applyDetail.originalPath}, which does not exist. This edit was applied to ${f.applyDetail.chosenPath}, where it matched exactly.)`
+          : "";
+      const head = `--- ${f.op} ${f.filePath} ---${moved}`;
       if (f.op === "delete") return `${head}\n(file deleted)`;
       return `${head}\n${(f.content ?? "").slice(0, maxCharsPerFile)}`;
     })

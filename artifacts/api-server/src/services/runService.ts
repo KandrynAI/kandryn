@@ -10,7 +10,8 @@ import {
   changePlansTable,
 } from "@workspace/db";
 import * as audit from "./auditService.js";
-import { GitService } from "./gitService.js";
+import { GitService, type RepoTree } from "./gitService.js";
+import { buildRepoPathBlock, selectRepoPaths } from "./repoPaths.js";
 import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
 import { previewSuggestions } from "./preview/previewService.js";
@@ -216,6 +217,39 @@ async function resolveStyleGuide(params: {
  * change set. Shared by the initial run and the plan-revision regeneration.
  * New rows are non-superseded; the caller decides commit/all-invalid handling.
  */
+/** The repository tree, fetched once and shared by everything in a run that needs it. */
+function treeOnce(load: () => Promise<RepoTree>): () => Promise<RepoTree> {
+  let tree: Promise<RepoTree> | null = null;
+  return () => (tree ??= load());
+}
+
+/**
+ * The "Files in this repository" block both generation prompts carry (Edit
+ * reliability 2). Null when the tree cannot be read: the agents then get the
+ * prompt they had before, and an edit to a missing path still fails safely.
+ */
+async function repoPathBlock(
+  runId: number,
+  loadTree: (() => Promise<RepoTree>) | undefined,
+  plannedPaths: string[] | null,
+  title: string,
+  keywords: string[],
+): Promise<string | null> {
+  if (!loadTree) return null;
+  try {
+    const tree = await loadTree();
+    const list = selectRepoPaths({ tree: tree.paths, treeTruncated: tree.truncated, plannedPaths, title, keywords });
+    logger.info(
+      { runId, shown: list.shownFiles, eligible: list.eligibleFiles, lines: list.lines.length, partial: list.partial, treeTruncated: tree.truncated },
+      "Repository path list for generation",
+    );
+    return buildRepoPathBlock(list, plannedPaths !== null);
+  } catch (err) {
+    logger.warn({ runId, err }, "Repository path list unavailable — generating without it");
+    return null;
+  }
+}
+
 async function generateAndPersistSuggestions(params: {
   runId: number;
   /** The run OWNER, for the preview step's entitlement check — never the actor. */
@@ -236,6 +270,8 @@ async function generateAndPersistSuggestions(params: {
   emitter?: RunEventEmitter;
   /** Path existence and which files the agents saw only in part (0058). */
   applyContext?: ApplyContext;
+  /** The "Files in this repository" block (Edit reliability 2), or null. */
+  fileList?: string | null;
 }): Promise<{
   raw: CodeSuggestion[];
   ranked: CodeSuggestion[];
@@ -258,6 +294,7 @@ async function generateAndPersistSuggestions(params: {
     styleGuide,
     emit,
     applyContext,
+    params.fileList,
   );
 
   // Only valid (cleanly-applied) suggestions reach Synthesia (1.4).
@@ -542,13 +579,17 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // Whether a path exists, for refusing a create over an existing file
     // (0058). The tree is fetched only if a create needs it.
     let fileExists: ((path: string) => Promise<boolean>) | undefined;
+    // The tree, fetched at most once for the planner, the path list, the
+    // create check and the path repair (Edit reliability 2).
+    let loadTree: (() => Promise<RepoTree>) | undefined;
     try {
       const gitRead = await GitService.forRepo(repo.id, {
         githubToken: creds.githubToken,
         azureReposToken: creds.azureReposToken,
       });
       fileReader = (path) => gitRead.fetchFileWithSha(path);
-      fileExists = makeExistsCheck(() => gitRead.fetchFileTree(), fileReader);
+      loadTree = treeOnce(() => gitRead.fetchFileTree());
+      fileExists = makeExistsCheck(loadTree, fileReader);
       coherenceGit = { fetchFilePaths: () => gitRead.fetchFilePaths(), fetchFileWithSha: (p) => gitRead.fetchFileWithSha(p) };
     } catch (e) {
       logger.warn({ runId, err: e }, "Run: file reader unavailable — edits cannot be resolved");
@@ -628,7 +669,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           files: planFiles.map((f) => ({ op: f.op, path: f.filePath, rationale: f.rationale, symbols: f.symbols ?? undefined })),
           notes: planRow.notes ?? undefined,
         };
-        const tree = coherenceGit ? await coherenceGit.fetchFilePaths() : [];
+        const tree = loadTree ? (await loadTree()).paths : [];
         const assembled = await assemblePlanContext(plan, fileReader, tree);
         planInput = { plan, context: assembled.context };
         planTruncated = assembled.truncated;
@@ -645,7 +686,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           githubToken: creds.githubToken,
           azureReposToken: creds.azureReposToken,
         });
-        const tree = await gitPlan.fetchFilePaths();
+        const repoTree = loadTree ? await loadTree() : await gitPlan.fetchFileTree();
+        const tree = repoTree.paths;
         // Pass the RAW graph + its status/build time; runPlanning owns the
         // servability decision (isGraphServable) internally, so a stale graph
         // can never reach candidate retrieval even if a future caller forgets to
@@ -664,6 +706,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           keywords,
           stack,
           tree,
+          treeTruncated: repoTree.truncated,
           graph: repo.graphJson as unknown as GraphifyGraph | null,
           graphStatus: repo.graphStatus,
           graphBuiltAt: repo.graphBuiltAt,
@@ -784,6 +827,14 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     });
     if (styleGuide) emit({ agent: "system", type: "context.read", data: { kind: "ui_style" } });
 
+    const fileList = await repoPathBlock(
+      runId,
+      loadTree,
+      planInput ? planInput.plan.files.map((f) => f.path) : null,
+      workItem.title,
+      keywords,
+    );
+
     const { raw, ranked, validRaw, inserted, failures } = await generateAndPersistSuggestions({
       runId,
       ownerUserId: run.userId,
@@ -804,7 +855,9 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         runId,
         exists: fileExists,
         truncatedPaths: new Set(planInput ? planTruncated : contextTruncated),
+        tree: loadTree ? () => loadTree!().catch(() => null) : undefined,
       },
+      fileList,
     });
 
     // Agent and ranking failures were recorded inside
@@ -1212,7 +1265,8 @@ async function regenerateFromPlan(
       azureReposToken: creds.azureReposToken,
     });
     const fileReader: FileReader = (p) => git.fetchFileWithSha(p);
-    const tree = await git.fetchFilePaths();
+    const loadTree = treeOnce(() => git.fetchFileTree());
+    const tree = (await loadTree()).paths;
     const assembled = await assemblePlanContext(plan, fileReader, tree);
     if (assembled.truncated.length > 0) {
       await recordContextTruncation(planId, assembled.truncated).catch((err) =>
@@ -1264,9 +1318,11 @@ async function regenerateFromPlan(
       emitter,
       applyContext: {
         runId,
-        exists: makeExistsCheck(() => git.fetchFileTree(), fileReader),
+        exists: makeExistsCheck(loadTree, fileReader),
         truncatedPaths: new Set(assembled.truncated),
+        tree: () => loadTree().catch(() => null),
       },
+      fileList: await repoPathBlock(runId, loadTree, plan.files.map((f) => f.path), workItem.title, []),
     });
 
     if (raw.length > 0 && validRaw.length === 0) {

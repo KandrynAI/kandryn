@@ -18,6 +18,7 @@ import {
   failureLine,
   failureOrMessage,
   notAppliedView,
+  pathMovedNote,
   NOT_APPLIED_HEADING,
   ATTEMPTED_EDIT_CAP,
 } from "./runFailures.ts";
@@ -217,4 +218,44 @@ test("the attempted edit is capped at 2,000 characters with a note", () => {
   assert.equal(v.cutNote, "Showing the first 2,000 of 2,345 characters.");
   const exact = notAppliedView({ filePath: "a.ts", applyError: `label\n\n${"y".repeat(ATTEMPTED_EDIT_CAP)}` });
   assert.equal(exact.cutNote, null);
+});
+
+// Edit reliability 2: the path repair, as the reviewer sees it.
+
+const MOVED = "The agent aimed at src/components/Header.js. That file does not exist. The edit was applied to eligibility-ui/src/components/Header.js, where it matched.";
+
+test("an applied file moved by the path repair shows the server's amber line", () => {
+  assert.equal(pathMovedNote({ pathRepairCopy: { moved: MOVED, similar: null } }), MOVED);
+});
+
+test("no moved line for an ordinary file, an older row, or a malformed value", () => {
+  assert.equal(pathMovedNote({ pathRepairCopy: { moved: null, similar: null } }), null);
+  assert.equal(pathMovedNote({}), null);
+  assert.equal(pathMovedNote({ pathRepairCopy: null }), null);
+  assert.equal(pathMovedNote({ pathRepairCopy: { moved: 5 } }), null);
+  assert.equal(pathMovedNote({ pathRepairCopy: { moved: "" } }), null);
+});
+
+test("missing_file with candidates: the sentence, then the file, then Similar files, then the action", () => {
+  const view = notAppliedView({
+    filePath: "src/components/Header.js",
+    applyError: "File not found in the repository: src/components/Header.js. An edit must target an existing file.",
+    applyReasonCopy: { sentence: "The agent tried to change a file that does not exist.", action: "Re-run this item." },
+    pathRepairCopy: { moved: null, similar: "Similar files: eligibility-ui/src/components/Header.js, web/Header.js" },
+  });
+  assert.equal(view.heading, "The agent tried to change a file that does not exist.");
+  assert.deepEqual(view.lines, [
+    "File: src/components/Header.js",
+    "Similar files: eligibility-ui/src/components/Header.js, web/Header.js",
+    "Re-run this item.",
+  ]);
+});
+
+test("missing_file with no candidates: no Similar files line", () => {
+  const view = notAppliedView({
+    filePath: "src/x.js",
+    applyReasonCopy: { sentence: "The agent tried to change a file that does not exist.", action: "Re-run this item." },
+    pathRepairCopy: { moved: null, similar: null },
+  });
+  assert.deepEqual(view.lines, ["File: src/x.js", "Re-run this item."]);
 });

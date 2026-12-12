@@ -380,6 +380,8 @@ interface PlannerContext {
   workItem: { title: string; description?: string | null; acceptanceCriteria?: string[] };
   stack: StackProfile;
   tree: string[];
+  /** The provider could not list the whole repository (GitHub's `truncated`). */
+  treeTruncated?: boolean;
   candidates: PlanCandidateFile[];
   contextPack?: string | null;
 }
@@ -388,6 +390,9 @@ function buildPlannerPrompt(ctx: PlannerContext, feedback: string | null): strin
   const ac = ctx.workItem.acceptanceCriteria ?? [];
   const treeLines = ctx.tree.slice(0, TREE_CAP);
   const treeNote = ctx.tree.length > TREE_CAP ? `\n… (${ctx.tree.length - TREE_CAP} more paths omitted)` : "";
+  const providerNote = ctx.treeTruncated
+    ? "\n… (the repository is too large to list in full, so a path missing here may still exist)"
+    : "";
   const candidateBlock = ctx.candidates.length
     ? ctx.candidates
         .map((c) => `- ${c.path}${c.symbols.length ? ` — symbols: ${c.symbols.slice(0, 20).join(", ")}` : ""}`)
@@ -411,7 +416,7 @@ ${JSON.stringify(ctx.stack)}
 \`\`\`
 
 ## Directory (paths only — the authoritative list of what exists)
-${treeLines.join("\n")}${treeNote}
+${treeLines.join("\n")}${treeNote}${providerNote}
 
 ## Candidate files (retrieval hints — may be incomplete; use the directory to go beyond them)
 ${candidateBlock}
@@ -513,6 +518,8 @@ export interface PlanningInput {
   stack: StackProfile;
   /** Full repo path list (git.fetchFilePaths) — always the primary planning input. */
   tree: string[];
+  /** The provider could not list the whole repository; the planner is told. */
+  treeTruncated?: boolean;
   graph: GraphifyGraph | null;
   /**
    * The repo's graph lifecycle status. Planning owns the servability decision:
@@ -584,7 +591,7 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
   const treeSet = new Set(tree);
   // One id for the whole plan: the call, the plan row and the audit entry agree.
   const plannerModel = await getModel("planning");
-  const result = await callPlanner({ workItem, stack, tree, candidates, contextPack }, treeSet, anthropicApiKey, plannerModel).catch(
+  const result = await callPlanner({ workItem, stack, tree, treeTruncated: input.treeTruncated, candidates, contextPack }, treeSet, anthropicApiKey, plannerModel).catch(
     (err): PlannerResult => {
       logger.error({ runId, err }, "Planner threw unexpectedly");
       return { plan: null, status: "failed", error: "Planning failed unexpectedly.", inputTokens: 0, outputTokens: 0 };

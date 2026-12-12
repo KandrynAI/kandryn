@@ -36,6 +36,8 @@ import { runbookSectionCode } from "../services/runEventCore.js";
 import {
   classifyAgentFailure,
   describeApplyReason,
+  describePathRepair,
+  type PathRepairCopy,
   describeFailure,
   forKeySource,
   publicRun,
@@ -451,8 +453,14 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
  * (0058), from `apply_reason`. Null for an applied file, a row from before
  * 0058 and an `other` reason: the page keeps its generic wording for those.
  */
-function withApplyReasonCopy<T extends { applyReason: string | null }>(files: T[]): Array<T & { applyReasonCopy: ReturnType<typeof describeApplyReason> }> {
-  return files.map((f) => ({ ...f, applyReasonCopy: describeApplyReason(f.applyReason) }));
+function withApplyReasonCopy<T extends { applyReason: string | null; applyDetail?: unknown }>(
+  files: T[],
+): Array<T & { applyReasonCopy: ReturnType<typeof describeApplyReason>; pathRepairCopy: PathRepairCopy }> {
+  return files.map((f) => ({
+    ...f,
+    applyReasonCopy: describeApplyReason(f.applyReason),
+    pathRepairCopy: describePathRepair(f.applyDetail, f.applyReason),
+  }));
 }
 
 /** Same rule as the app's `isValid`: committable only when every file applied. */

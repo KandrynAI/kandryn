@@ -18,7 +18,17 @@ type Task = {
    * which takes only the context pack — cannot receive it by accident.
    */
   styleGuide?: string | null;
+  /**
+   * The "Files in this repository" block (repoPaths.buildRepoPathBlock), or
+   * null when the tree could not be read. Rendered by both generation
+   * prompts, never by the planner, which has its own directory listing.
+   */
+  fileList?: string | null;
 };
+
+function fileListSection(task: Task): string {
+  return task.fileList?.trim() ? `${task.fileList.trim()}\n\n` : "";
+}
 
 // Shared output contract for both the single-file (Phase 1) and plan-aware
 // (Phase 2) prompts: the FileOp JSON shape + hunk rules + a worked example.
@@ -103,7 +113,7 @@ ${stackSection}${taskSection(task)}
 ${codeContext}
 \`\`\`
 
-## Stack Profile
+${fileListSection(task)}## Stack Profile
 \`\`\`json
 ${JSON.stringify(stack, null, 2)}
 \`\`\`
@@ -140,7 +150,7 @@ The blocks below are the CURRENT source. For an \`edit\`, your \`search\` text m
 ${planContext}
 \`\`\`
 
-## Stack Profile
+${fileListSection(task)}## Stack Profile
 \`\`\`json
 ${JSON.stringify(stack, null, 2)}
 \`\`\`

@@ -295,6 +295,35 @@ export function describeApplyReason(reason: unknown): ApplyReasonCopy | null {
   return { reason: r, ...APPLY_REASON_COPY[r] };
 }
 
+/**
+ * The path repair, in the reviewer's words (Edit reliability 2). `moved` is
+ * the one amber line on a file whose edit landed on a different, real path:
+ * a reviewer must never find out about a path change by accident. `similar`
+ * is the line under the missing_file sentence, naming the real files that
+ * were close, when there were any. Both are null otherwise. The detail is
+ * stored jsonb, so every field is checked rather than trusted.
+ */
+export interface PathRepairCopy {
+  moved: string | null;
+  similar: string | null;
+}
+
+export function describePathRepair(detail: unknown, reason: unknown): PathRepairCopy {
+  const d = detail && typeof detail === "object" ? (detail as Record<string, unknown>) : {};
+  const original = typeof d.originalPath === "string" ? d.originalPath : null;
+  const chosen = typeof d.chosenPath === "string" ? d.chosenPath : null;
+  const candidates = Array.isArray(d.pathCandidates)
+    ? d.pathCandidates.filter((p): p is string => typeof p === "string" && p.length > 0)
+    : [];
+  return {
+    moved:
+      original && chosen
+        ? `The agent aimed at ${original}. That file does not exist. The edit was applied to ${chosen}, where it matched.`
+        : null,
+    similar: reason === "missing_file" && candidates.length > 0 ? `Similar files: ${candidates.join(", ")}` : null,
+  };
+}
+
 function field(err: unknown, key: string): unknown {
   return err != null && typeof err === "object" ? (err as Record<string, unknown>)[key] : undefined;
 }

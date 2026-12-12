@@ -72,6 +72,8 @@ export interface SuggestionFile {
   applyReason?: string | null;
   /** The server's fixed sentence and action for `applyReason` (0058); null means the generic wording. */
   applyReasonCopy?: { reason: string; sentence: string; action: string } | null;
+  /** Path repair lines from the server (Edit reliability 2): moved on an applied file, similar on a missing one. */
+  pathRepairCopy?: { moved: string | null; similar: string | null } | null;
   /** Why this file falls outside the change plan (Phase 2). Null for a planned file. */
   deviationReason?: string | null;
   linesAdded: number;
