@@ -150,6 +150,20 @@ export function markOutlinePx(scale: number): number {
   return Math.max(MARK_OUTLINE_PX, Math.round(MARK_OUTLINE_PX / scale));
 }
 
+/**
+ * The outline width a frame's AFTER document is built with, fixed at the
+ * frame's first measurement and kept for its life. Null until the wrapper has
+ * been measured, and the AFTER frame is not loaded until then, so its
+ * document is written once, exactly like BEFORE's. Rebuilding it whenever a
+ * re-measurement moved the rounding rewrote the frame after it had loaded,
+ * and run 50's After then showed blank where Before, never rewritten, drew.
+ */
+export function settledOutlinePx(current: number | null, measuredWidth: number | null): number | null {
+  if (current !== null) return current;
+  if (measuredWidth === null || !Number.isFinite(measuredWidth) || measuredWidth <= 0) return null;
+  return markOutlinePx(frameBox(measuredWidth).scale);
+}
+
 export interface FrameOptions {
   /** AFTER: style the change marks. BEFORE never does. */
   marks?: boolean;

@@ -234,3 +234,30 @@ test("the frame never scrolls: the head we write hides overflow", () => {
   assert.ok(head.includes(`content="${FRAME_CSP}"`), "the policy string is unchanged");
   assert.ok(!head.includes("--c-"));
 });
+
+// Run 50 (Fovea, drawn Dec 11): the exact stored After that showed blank in
+// the column thumbnail and the side-by-side After half while Before drew.
+const RUN_50_AFTER = "<div style=\"background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;width:1024px\"><header style=\"background:var(--brand);color:#fff;padding:14px 24px;display:flex;align-items:center;gap:24px;flex-wrap:wrap\"><h1 style=\"font-size:18px;margin:0;font-weight:600\">Eligibility Hub</h1><nav role=\"tablist\" aria-label=\"Sections\" style=\"display:flex\"><button role=\"tab\" aria-selected=\"true\" style=\"background:transparent;color:#fff;border:0;border-bottom:2px solid #fff;padding:6px 10px;font:inherit\">Screen</button><a data-changed role=\"tab\" aria-selected=\"false\" href=\"/self-screening\" style=\"background:transparent;color:#dbe7f1;border:0;border-bottom:2px solid transparent;padding:6px 10px;font:inherit;text-decoration:none\">Self-Screening</a><button role=\"tab\" aria-selected=\"false\" style=\"background:transparent;color:#dbe7f1;border:0;border-bottom:2px solid transparent;padding:6px 10px;font:inherit\">Programs and rules</button><button role=\"tab\" aria-selected=\"false\" style=\"background:transparent;color:#dbe7f1;border:0;border-bottom:2px solid transparent;padding:6px 10px;font:inherit\">Audit log</button></nav></header><main style=\"max-width:1100px;margin:0 auto;padding:20px 16px 48px\"><div style=\"height:100px;border:1px dashed var(--line);background:var(--card);color:var(--muted);font-size:13px;padding:12px;border-radius:8px\">Screening page content (ScreeningPage, not part of this change)</div></main></div>";
+
+test("run 50: After's document is written once, whatever the frame is re-measured to", () => {
+  // Before the first measurement there is no width, so After is not loaded at all.
+  assert.equal(frame.settledOutlinePx(null, null), null);
+  assert.equal(frame.settledOutlinePx(null, 0), null);
+  // The first measurement fixes the outline (a ~400px column: scale ~0.39 -> 5).
+  const first = frame.settledOutlinePx(null, 400);
+  assert.equal(first, frame.markOutlinePx(400 / frame.FRAME_DOC_WIDTH));
+  // Later measurements (dialog opening, a window resize, the side-by-side body
+  // settling) keep it, so the srcDoc string never changes after load.
+  let outline = first;
+  for (const w of [380, 560, 615, 1024, 2000]) outline = frame.settledOutlinePx(outline, w);
+  assert.equal(outline, first);
+  const docs = new Set([400, 380, 560, 615].map(() => frame.buildFrameDoc(RUN_50_AFTER, null, { marks: true, outlinePx: outline! })));
+  assert.equal(docs.size, 1);
+});
+
+test("run 50: the stored After goes into the frame whole, under the change-mark rule", () => {
+  const doc = frame.buildFrameDoc(RUN_50_AFTER, null, { marks: true, outlinePx: 5 });
+  assert.ok(doc.endsWith(`<body>${RUN_50_AFTER}</body></html>`));
+  assert.ok(doc.includes("outline:5px dashed Highlight"));
+  assert.ok(doc.includes(frame.FRAME_CSP));
+});

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildFrameDoc,
   frameBox,
-  markOutlinePx,
+  settledOutlinePx,
   thumbnailBox,
   THUMB_FADE_HEIGHT,
   type FrameTokens,
@@ -63,11 +63,15 @@ export function ScreenFrame({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
+  const [outlinePx, setOutlinePx] = useState<number | null>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setWidth(el.clientWidth);
+    const measure = () => {
+      setWidth(el.clientWidth);
+      setOutlinePx((current) => settledOutlinePx(current, el.clientWidth));
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
@@ -77,12 +81,12 @@ export function ScreenFrame({
 
   const box = thumbnail ? thumbnailBox(width, docHeight) : { ...frameBox(width, docHeight), cut: false };
   // The outline is widened by the inverse of the scale so it reads as about
-  // 2px on screen; whole pixels, so the document is rebuilt only when that changes.
-  const outlinePx = markOutlinePx(box.scale);
+  // 2px on screen. It is fixed at the first measurement and AFTER is not
+  // loaded before it, so AFTER's document is written once and never rewritten.
   // Only AFTER shows the change marks (A7); BEFORE never carries one.
   const beforeDoc = useMemo(() => (beforeHtml === null ? null : buildFrameDoc(beforeHtml, tokens, { marks: false })), [beforeHtml, tokens]);
   const afterDoc = useMemo(
-    () => (afterHtml === null ? null : buildFrameDoc(afterHtml, tokens, { marks: true, outlinePx })),
+    () => (afterHtml === null || outlinePx === null ? null : buildFrameDoc(afterHtml, tokens, { marks: true, outlinePx })),
     [afterHtml, tokens, outlinePx],
   );
   // The hidden state is out of sight and out of the accessibility tree.
