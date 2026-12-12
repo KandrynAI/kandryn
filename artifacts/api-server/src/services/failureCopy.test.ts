@@ -10,6 +10,8 @@ import {
   publicAgentFailures,
   publicRun,
   throwIfDeclined,
+  APPLY_REASON_COPY,
+  describeApplyReason,
 } from "./failureCopy.js";
 
 /** An SDK-shaped error: a status and a class name, like the provider clients throw. */
@@ -264,5 +266,36 @@ test("declined: the thrown message names the stop reason only, never reply text"
     throwIfDeclined(ANTHROPIC_DECLINED);
   } catch (err) {
     assert.equal((err as Error).message, "The provider declined the request (stop reason refusal).");
+  }
+});
+
+// --- why one file did not apply (0058) --------------------------------------
+
+test("each stored apply reason has its agreed sentence and the re-run action", () => {
+  const expected: Record<string, string> = {
+    no_match: "The agent's edit quoted text that is not in the file.",
+    multiple_matches: "The agent's edit quoted text that appears more than once in the file.",
+    overlap: "Two parts of the agent's edit touched the same lines.",
+    missing_file: "The agent tried to change a file that does not exist.",
+    create_exists: "The agent tried to create a file that already exists.",
+    repair_failed: "The agent's edit did not match the file, and one automatic correction did not fix it.",
+  };
+  assert.deepEqual(Object.keys(APPLY_REASON_COPY).sort(), Object.keys(expected).sort());
+  for (const [reason, sentence] of Object.entries(expected)) {
+    assert.deepEqual(describeApplyReason(reason), { reason, sentence, action: "Re-run this item." });
+  }
+});
+
+test("other, null and unknown reasons give no copy, so the page keeps its generic wording", () => {
+  assert.equal(describeApplyReason("other"), null);
+  assert.equal(describeApplyReason(null), null);
+  assert.equal(describeApplyReason(undefined), null);
+  assert.equal(describeApplyReason("toString"), null);
+  assert.equal(describeApplyReason("no such reason"), null);
+});
+
+test("the apply reason copy names no model or vendor and has no em dash", () => {
+  for (const { sentence, action } of Object.values(APPLY_REASON_COPY)) {
+    assert.doesNotMatch(`${sentence} ${action}`, /claude|anthropic|openai|gpt|sonnet|—/i);
   }
 });

@@ -45,8 +45,16 @@ function hasStackExtension(filePath: string, exts: string[]): boolean {
 // Provider-specific git interfaces
 // ---------------------------------------------------------------------------
 
+/** The repository's path list, and whether the provider cut it short. */
+export interface RepoTree {
+  paths: string[];
+  /** GitHub marks a recursive tree it could not list in full. Azure never does. */
+  truncated: boolean;
+}
+
 interface GitProviderClient {
   fetchFilePaths(): Promise<string[]>;
+  fetchFileTree(): Promise<RepoTree>;
   fetchFileContent(path: string): Promise<string>;
   fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null>;
   createBranch(branchName: string, fromRef: string): Promise<void>;
@@ -107,15 +115,20 @@ class GitHubClient implements GitProviderClient {
   }
 
   async fetchFilePaths(): Promise<string[]> {
+    return (await this.fetchFileTree()).paths;
+  }
+
+  async fetchFileTree(): Promise<RepoTree> {
     const { data } = await this.octokit.git.getTree({
       owner: this.owner,
       repo: this.repo,
       tree_sha: this.defaultBranch,
       recursive: "1",
     });
-    return (data.tree ?? [])
+    const paths = (data.tree ?? [])
       .filter((item) => item.type === "blob" && item.path)
       .map((item) => item.path as string);
+    return { paths, truncated: data.truncated === true };
   }
 
   async fetchFileContent(path: string): Promise<string> {
@@ -344,6 +357,10 @@ class AzureReposClient implements GitProviderClient {
       .map((item) => item.path.replace(/^\//, ""));
   }
 
+  async fetchFileTree(): Promise<RepoTree> {
+    return { paths: await this.fetchFilePaths(), truncated: false };
+  }
+
   async fetchFileContent(path: string): Promise<string> {
     const url = `${this.baseUrl}/items?path=/${path}&versionDescriptor.version=${this.defaultBranch}&api-version=7.1&$format=text`;
     const res = await fetch(url, {
@@ -517,6 +534,19 @@ export class GitService {
     keywords: string[],
     stack: StackProfile,
   ): Promise<string> {
+    return (await this.fetchKeywordContext(taskId, keywords, stack)).context;
+  }
+
+  /**
+   * The keyword context, and which files in it were cut by the character
+   * limit (0058): an edit to a file the agent saw only in part is recorded as
+   * such when it fails.
+   */
+  private async fetchKeywordContext(
+    taskId: string,
+    keywords: string[],
+    stack: StackProfile,
+  ): Promise<{ context: string; truncated: string[] }> {
     const allPaths = await this.client.fetchFilePaths();
     const exts = stackExtensions(stack);
 
@@ -533,11 +563,12 @@ export class GitService {
 
     if (ranked.length === 0) {
       logger.warn({ taskId, keywords }, "No matching files found for task context");
-      return "";
+      return { context: "", truncated: [] };
     }
 
     const CHAR_LIMIT = 8000;
     let output = "";
+    const truncated: string[] = [];
 
     for (const { path } of ranked) {
       if (output.length >= CHAR_LIMIT) break;
@@ -546,13 +577,14 @@ export class GitService {
         const header = `\n// === ${path} ===\n`;
         const chunk = header + content;
         const remaining = CHAR_LIMIT - output.length;
+        if (chunk.length > remaining) truncated.push(path);
         output += chunk.slice(0, remaining);
       } catch (err) {
         logger.warn({ path, err }, "Failed to fetch file content — skipping");
       }
     }
 
-    return output.trim();
+    return { context: output.trim(), truncated };
   }
 
   /**
@@ -566,25 +598,28 @@ export class GitService {
     keywords: string[],
     stack: StackProfile,
     graph: GraphifyGraph | null,
-  ): Promise<{ context: string; usedGraph: boolean }> {
+  ): Promise<{ context: string; usedGraph: boolean; truncated: string[] }> {
     if (!graph || !graph.nodes?.length) {
-      return { context: await this.fetchFileContext(taskId, keywords, stack), usedGraph: false };
+      return { ...(await this.fetchKeywordContext(taskId, keywords, stack)), usedGraph: false };
     }
 
     const results = queryGraph(graph, keywords, 8);
     if (results.length === 0) {
-      return { context: await this.fetchFileContext(taskId, keywords, stack), usedGraph: false };
+      return { ...(await this.fetchKeywordContext(taskId, keywords, stack)), usedGraph: false };
     }
 
     const sections: string[] = [];
+    // Files shown only as a window or a prefix (0058).
+    const truncated = new Set<string>();
     let totalChars = 0;
     const MAX_CHARS = 6000; // tighter budget — graph context is more precise
 
     for (const result of results) {
       if (totalChars >= MAX_CHARS) break;
       try {
-        const content = await this.fetchFileSection(result.filePath, result.lineStart, result.lineEnd);
+        const { section: content, cut } = await this.fetchFileSection(result.filePath, result.lineStart, result.lineEnd);
         if (content) {
+          if (cut) truncated.add(result.filePath);
           const header =
             `// ${result.filePath}` +
             (result.lineStart ? ` (lines ${result.lineStart}-${result.lineEnd ?? "+"})` : "") +
@@ -598,9 +633,9 @@ export class GitService {
     }
 
     if (sections.length === 0) {
-      return { context: await this.fetchFileContext(taskId, keywords, stack), usedGraph: false };
+      return { ...(await this.fetchKeywordContext(taskId, keywords, stack)), usedGraph: false };
     }
-    return { context: sections.join("\n\n---\n\n"), usedGraph: true };
+    return { context: sections.join("\n\n---\n\n"), usedGraph: true, truncated: [...truncated] };
   }
 
   private async getFileContent(filePath: string): Promise<string> {
@@ -617,15 +652,25 @@ export class GitService {
     return this.client.fetchFilePaths();
   }
 
-  private async fetchFileSection(filePath: string, lineStart?: number, lineEnd?: number): Promise<string> {
+  /** The path list with the provider's truncation flag (0058), for deciding whether a path exists. */
+  async fetchFileTree(): Promise<RepoTree> {
+    return this.client.fetchFileTree();
+  }
+
+  /** A window of a file for graph context, and whether it is less than the whole file (0058). */
+  private async fetchFileSection(
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ): Promise<{ section: string; cut: boolean }> {
     const content = await this.getFileContent(filePath);
-    if (!content) return "";
-    if (!lineStart) return content.slice(0, 2000);
+    if (!content) return { section: "", cut: false };
+    if (!lineStart) return { section: content.slice(0, 2000), cut: content.length > 2000 };
 
     const lines = content.split("\n");
     const start = Math.max(0, lineStart - 5); // 5 lines before
     const end = Math.min(lines.length, (lineEnd ?? lineStart + 40) + 5); // 5 lines after
-    return lines.slice(start, end).join("\n");
+    return { section: lines.slice(start, end).join("\n"), cut: start > 0 || end < lines.length };
   }
 
   async createBranch(taskId: string): Promise<void> {

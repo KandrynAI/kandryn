@@ -13,6 +13,8 @@
  * before the code was stored only have text.
  */
 
+import type { ApplyReason } from "../../../../shared/types/codeSuggestion.js";
+
 export type FailureCode =
   // Agent-level (one agent produced nothing, or its change did not apply).
   | "no_credentials"
@@ -260,6 +262,37 @@ export function isFailureCode(value: unknown): value is FailureCode {
 export function describeFailure(code: unknown): FailureCopy {
   const c: FailureCode = isFailureCode(code) ? code : "unknown";
   return { code: c, ...FAILURE_COPY[c] };
+}
+
+/**
+ * Why one file of a suggestion did not apply (0058), as a reviewer reads it.
+ * Keyed on `suggestion_files.apply_reason`, never on the wording of
+ * `apply_error`. `other`, null and anything unknown have no entry: the page
+ * shows its generic wording for those, as it did before the reason existed.
+ */
+export const APPLY_REASON_COPY: Record<Exclude<ApplyReason, "other">, { sentence: string; action: string }> = {
+  no_match: { sentence: "The agent's edit quoted text that is not in the file.", action: RERUN },
+  multiple_matches: { sentence: "The agent's edit quoted text that appears more than once in the file.", action: RERUN },
+  overlap: { sentence: "Two parts of the agent's edit touched the same lines.", action: RERUN },
+  missing_file: { sentence: "The agent tried to change a file that does not exist.", action: RERUN },
+  create_exists: { sentence: "The agent tried to create a file that already exists.", action: RERUN },
+  repair_failed: {
+    sentence: "The agent's edit did not match the file, and one automatic correction did not fix it.",
+    action: RERUN,
+  },
+};
+
+export interface ApplyReasonCopy {
+  reason: Exclude<ApplyReason, "other">;
+  sentence: string;
+  action: string;
+}
+
+/** The copy for a stored apply reason, or null when the page should use its generic wording. */
+export function describeApplyReason(reason: unknown): ApplyReasonCopy | null {
+  if (typeof reason !== "string" || !Object.prototype.hasOwnProperty.call(APPLY_REASON_COPY, reason)) return null;
+  const r = reason as Exclude<ApplyReason, "other">;
+  return { reason: r, ...APPLY_REASON_COPY[r] };
 }
 
 function field(err: unknown, key: string): unknown {

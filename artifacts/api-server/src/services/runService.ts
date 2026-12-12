@@ -15,7 +15,15 @@ import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
 import { previewSuggestions } from "./preview/previewService.js";
 import { resolveCommitFiles, STALE_BRANCH_MESSAGE } from "./commitResolver.js";
-import { AIOrchestrator, SynthesisEngine, pickAutoCommit, type AgentFailure, type FileReader } from "./aiService.js";
+import {
+  AIOrchestrator,
+  SynthesisEngine,
+  makeExistsCheck,
+  pickAutoCommit,
+  type AgentFailure,
+  type ApplyContext,
+  type FileReader,
+} from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
 import { canAdminister } from "./resourceAdmin.js";
@@ -226,6 +234,8 @@ async function generateAndPersistSuggestions(params: {
   coherenceGit?: { fetchFilePaths: () => Promise<string[]>; fetchFileWithSha: FileReader };
   /** Timeline emitter (0044). Defaults to the identity emitter. */
   emitter?: RunEventEmitter;
+  /** Path existence and which files the agents saw only in part (0058). */
+  applyContext?: ApplyContext;
 }): Promise<{
   raw: CodeSuggestion[];
   ranked: CodeSuggestion[];
@@ -233,7 +243,7 @@ async function generateAndPersistSuggestions(params: {
   inserted: (typeof suggestionsTable.$inferSelect)[];
   failures: AgentFailure[];
 }> {
-  const { runId, ownerUserId, projectId, orchestrator, synth, devTask, codeContext, stack, fileReader, planInput, contextPack, styleGuide, coherenceGit } =
+  const { runId, ownerUserId, projectId, orchestrator, synth, devTask, codeContext, stack, fileReader, planInput, contextPack, styleGuide, coherenceGit, applyContext } =
     params;
   const emitter = params.emitter ?? NULL_EMITTER;
   const emit = emitter.emit.bind(emitter);
@@ -247,6 +257,7 @@ async function generateAndPersistSuggestions(params: {
     contextPack,
     styleGuide,
     emit,
+    applyContext,
   );
 
   // Only valid (cleanly-applied) suggestions reach Synthesia (1.4).
@@ -360,6 +371,8 @@ async function generateAndPersistSuggestions(params: {
         resolved: f.resolved,
         applyStatus: f.applyStatus,
         applyError: f.applyError ?? null,
+        applyReason: f.applyReason ?? null,
+        applyDetail: f.applyDetail ?? null,
         deviationReason: f.deviationReason ?? null,
         linesAdded: f.linesAdded,
         linesRemoved: f.linesRemoved,
@@ -467,6 +480,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
 
     let codeContext = "";
     let usedGraphContext = false;
+    // Files the no-plan context showed only in part (0058).
+    let contextTruncated: string[] = [];
     try {
       const git = await GitService.forRepo(repo.id, {
         githubToken: creds.githubToken,
@@ -483,6 +498,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       const ctx = await git.fetchFileContextWithGraph(String(workItem.id), keywords, stack, graph);
       codeContext = ctx.context;
       usedGraphContext = ctx.usedGraph;
+      contextTruncated = ctx.truncated;
       emit({
         agent: "system",
         type: "context.read",
@@ -523,12 +539,16 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // Same GitService, reused by the coherence checker to read unchanged sibling
     // files for its repo context (Phase 3).
     let coherenceGit: { fetchFilePaths: () => Promise<string[]>; fetchFileWithSha: FileReader } | undefined;
+    // Whether a path exists, for refusing a create over an existing file
+    // (0058). The tree is fetched only if a create needs it.
+    let fileExists: ((path: string) => Promise<boolean>) | undefined;
     try {
       const gitRead = await GitService.forRepo(repo.id, {
         githubToken: creds.githubToken,
         azureReposToken: creds.azureReposToken,
       });
       fileReader = (path) => gitRead.fetchFileWithSha(path);
+      fileExists = makeExistsCheck(() => gitRead.fetchFileTree(), fileReader);
       coherenceGit = { fetchFilePaths: () => gitRead.fetchFilePaths(), fetchFileWithSha: (p) => gitRead.fetchFileWithSha(p) };
     } catch (e) {
       logger.warn({ runId, err: e }, "Run: file reader unavailable — edits cannot be resolved");
@@ -595,6 +615,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // run would fail at generation without it anyway).
     let planInput: { plan: ChangePlan; context: string } | undefined;
     let planSummary: PlanningSummary | undefined;
+    // Planned files whose content was cut for the context budget (0058).
+    let planTruncated: string[] = [];
     if (opts?.reusePlan) {
       // Approve path (Phase 4): generate against the already-parked plan without
       // re-planning or re-gating — the human approved this exact plan. Mark it
@@ -609,6 +631,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         const tree = coherenceGit ? await coherenceGit.fetchFilePaths() : [];
         const assembled = await assemblePlanContext(plan, fileReader, tree);
         planInput = { plan, context: assembled.context };
+        planTruncated = assembled.truncated;
         await db.update(changePlansTable).set({ status: "ready" }).where(eq(changePlansTable.id, planRow.id));
       }
     } else if (modelKeys.anthropic) {
@@ -679,6 +702,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
             );
           }
           planInput = { plan: planSummary.plan, context: assembled.context };
+          planTruncated = assembled.truncated;
         }
       } catch (e) {
         logger.warn({ runId, err: e }, "Run: change planning failed — proceeding without a plan");
@@ -775,6 +799,12 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       styleGuide,
       coherenceGit,
       emitter,
+      // With a plan the agents saw the plan context, not the keyword context.
+      applyContext: {
+        runId,
+        exists: fileExists,
+        truncatedPaths: new Set(planInput ? planTruncated : contextTruncated),
+      },
     });
 
     // Agent and ranking failures were recorded inside
@@ -1232,6 +1262,11 @@ async function regenerateFromPlan(
       styleGuide,
       coherenceGit: { fetchFilePaths: () => git.fetchFilePaths(), fetchFileWithSha: (p) => git.fetchFileWithSha(p) },
       emitter,
+      applyContext: {
+        runId,
+        exists: makeExistsCheck(() => git.fetchFileTree(), fileReader),
+        truncatedPaths: new Set(assembled.truncated),
+      },
     });
 
     if (raw.length > 0 && validRaw.length === 0) {

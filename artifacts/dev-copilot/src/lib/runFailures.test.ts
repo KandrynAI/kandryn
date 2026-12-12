@@ -17,6 +17,9 @@ import {
   failureFromBody,
   failureLine,
   failureOrMessage,
+  notAppliedView,
+  NOT_APPLIED_HEADING,
+  ATTEMPTED_EDIT_CAP,
 } from "./runFailures.ts";
 
 const rec = (id: number, score: number | null) => ({ id, score, recommendation: score == null ? null : "Recommended" });
@@ -158,4 +161,60 @@ test("B3: post-commit failures never appear as a generation Failed tab", () => {
   ]);
   assert.deepEqual(agentFailures.map((f) => f.agent), ["claude"]);
   assert.equal(rankFailure?.agent, RANK_FAILURE_AGENT);
+});
+
+// --- a file that did not apply (0058) ---------------------------------------
+
+const REASONS: Array<[string, string]> = [
+  ["no_match", "The agent's edit quoted text that is not in the file."],
+  ["multiple_matches", "The agent's edit quoted text that appears more than once in the file."],
+  ["overlap", "Two parts of the agent's edit touched the same lines."],
+  ["missing_file", "The agent tried to change a file that does not exist."],
+  ["create_exists", "The agent tried to create a file that already exists."],
+  ["repair_failed", "The agent's edit did not match the file, and one automatic correction did not fix it."],
+];
+
+for (const [reason, sentence] of REASONS) {
+  test(`a ${reason} file shows the server's sentence, the file, then the action`, () => {
+    const v = notAppliedView({
+      filePath: "eligibility-ui/src/App.tsx",
+      applyError: "The text below was expected in eligibility-ui/src/App.tsx but was not found.\n\n<Header />",
+      applyReasonCopy: { reason, sentence, action: "Re-run this item." },
+    });
+    assert.equal(v.heading, sentence);
+    assert.deepEqual(v.lines, ["File: eligibility-ui/src/App.tsx", "Re-run this item."]);
+    assert.equal(v.attempted, "<Header />");
+    assert.equal(v.cutNote, null);
+  });
+}
+
+test("a file with no stored reason reads as it did before", () => {
+  const v = notAppliedView({
+    filePath: "App.tsx",
+    applyError: "The text below was expected in App.tsx but was not found.\n\nconst a = 1;",
+    applyReasonCopy: null,
+  });
+  assert.equal(v.heading, NOT_APPLIED_HEADING);
+  assert.deepEqual(v.lines, ["The text below was expected in App.tsx but was not found."]);
+  assert.equal(v.attempted, "const a = 1;");
+});
+
+test("a file with no stored error at all still has a heading and no attempted edit", () => {
+  const v = notAppliedView({ filePath: "App.tsx" });
+  assert.equal(v.heading, NOT_APPLIED_HEADING);
+  assert.equal(v.attempted, "");
+});
+
+test("a copy with no sentence falls back to the generic wording", () => {
+  const v = notAppliedView({ filePath: "a.ts", applyError: "x", applyReasonCopy: { sentence: "", action: "y" } });
+  assert.equal(v.heading, NOT_APPLIED_HEADING);
+});
+
+test("the attempted edit is capped at 2,000 characters with a note", () => {
+  const long = "x".repeat(ATTEMPTED_EDIT_CAP + 345);
+  const v = notAppliedView({ filePath: "a.ts", applyError: `label\n\n${long}`, applyReasonCopy: null });
+  assert.equal(v.attempted.length, ATTEMPTED_EDIT_CAP);
+  assert.equal(v.cutNote, "Showing the first 2,000 of 2,345 characters.");
+  const exact = notAppliedView({ filePath: "a.ts", applyError: `label\n\n${"y".repeat(ATTEMPTED_EDIT_CAP)}` });
+  assert.equal(exact.cutNote, null);
 });

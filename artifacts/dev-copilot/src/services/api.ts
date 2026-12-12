@@ -68,6 +68,10 @@ export interface SuggestionFile {
   resolved: boolean;
   applyStatus: 'pending' | 'applied' | 'failed';
   applyError?: string | null;
+  /** Why the file did not apply, as a code (0058). Null when it applied, and on older rows. */
+  applyReason?: string | null;
+  /** The server's fixed sentence and action for `applyReason` (0058); null means the generic wording. */
+  applyReasonCopy?: { reason: string; sentence: string; action: string } | null;
   /** Why this file falls outside the change plan (Phase 2). Null for a planned file. */
   deviationReason?: string | null;
   linesAdded: number;

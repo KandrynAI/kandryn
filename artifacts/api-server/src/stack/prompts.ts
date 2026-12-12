@@ -45,6 +45,8 @@ Each file operation is exactly one of:
 - \`search\` must be **unique** in the file. Include enough surrounding context — the enclosing method signature, a preceding comment, a nearby distinctive line — that the block appears **exactly once**. A bare \`}\` or a lone \`return;\` matches many places and will be rejected.
 - Keep hunks **minimal**: one hunk per logical change, not one hunk spanning a whole class.
 - Hunks **may not overlap**.
+- Every \`search\` is matched against the original file as given, never against the result of an earlier hunk in the same reply.
+- Use \`create\` only for a path that is not in the repository. To change an existing file, use \`edit\`.
 
 ### Worked example — filling in a method body
 Existing file \`Services/ReportingService.cs\` contains:

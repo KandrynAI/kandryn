@@ -7,6 +7,36 @@ export type SuggestionFileOp = 'create' | 'edit' | 'delete';
 /** Lifecycle of applying a single file to the working tree / branch. */
 export type SuggestionFileApplyStatus = 'pending' | 'applied' | 'failed';
 
+/**
+ * Why a file failed to apply (0058). Stored as a code so nothing has to read
+ * the wording of `applyError` as a key.
+ */
+export type ApplyReason =
+  | 'no_match'
+  | 'multiple_matches'
+  | 'overlap'
+  | 'missing_file'
+  | 'create_exists'
+  | 'repair_failed'
+  | 'other';
+
+/** How the one repair attempt for a file ended (0058). */
+export type RepairOutcome = 'fixed' | 'no_reply' | 'still_no_match' | 'declined' | 'cut_off' | 'error';
+
+/** What happened while a file was applied (0058). Identifiers and flags only, never content. */
+export interface ApplyDetail {
+  /** The hunk that failed, 0-based, in the order the agent sent them. */
+  hunkIndex?: number;
+  /** How many hunks the edit had. */
+  hunkCount?: number;
+  repairAttempted?: boolean;
+  repairOutcome?: RepairOutcome;
+  /** The agent saw only part of this file before writing the edit. */
+  contextTruncated?: boolean;
+  /** A delete named a path that is not in the repository (kept, as before). */
+  deleteMissing?: boolean;
+}
+
 /** A search/replace hunk for an `edit` operation (Phase 1). */
 export interface EditHunk {
   search: string;
@@ -45,6 +75,10 @@ export interface SuggestionFile {
   resolved: boolean;
   applyStatus: SuggestionFileApplyStatus;
   applyError?: string | null;
+  /** Why the file failed, as a code (0058). Null when it applied, and on older rows. */
+  applyReason?: ApplyReason | null;
+  /** What happened on the way (0058). Null on older rows. */
+  applyDetail?: ApplyDetail | null;
   /**
    * Why this file falls outside the change plan (Phase 2). Null for a planned
    * file. Captured, not scored in this phase.

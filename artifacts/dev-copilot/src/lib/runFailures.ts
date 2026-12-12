@@ -159,3 +159,56 @@ export function failureOrMessage(body: unknown, message: string): string {
   const f = failureFromBody(body);
   return f ? failureLine(f) : message;
 }
+
+/* ------------------------------------------------------ a file that did not apply (0058) */
+
+/** Today's heading for a file that did not apply, kept for rows with no stored reason. */
+export const NOT_APPLIED_HEADING = "This change could not be applied.";
+export const SHOW_ATTEMPTED_EDIT = "Show the attempted edit";
+/** The attempted edit is the agent's own text; past this many characters it is cut. */
+export const ATTEMPTED_EDIT_CAP = 2000;
+
+export function attemptedEditCutNote(total: number): string {
+  return `Showing the first ${ATTEMPTED_EDIT_CAP.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} characters.`;
+}
+
+export interface NotAppliedFile {
+  filePath: string;
+  applyError?: string | null;
+  /** The server's sentence and action for `apply_reason` (0058); null for older rows and `other`. */
+  applyReasonCopy?: { sentence?: unknown; action?: unknown } | null;
+}
+
+export interface NotAppliedView {
+  /** The bold line: the reason's sentence, or today's heading. */
+  heading: string;
+  /** With a reason: the file, then the action. Without: today's label from the stored error. */
+  lines: string[];
+  /** The agent's attempted edit, capped; empty when there is none. */
+  attempted: string;
+  /** Set when the attempted edit was cut, with the note to show under it. */
+  cutNote: string | null;
+}
+
+/**
+ * What the run page shows for a file that did not apply. With a stored reason
+ * the sentence and action come from the server (`failureCopy`), never from the
+ * wording of `applyError`; without one, the page reads as it did before 0058.
+ * The attempted edit is the text after the first blank line of `applyError`,
+ * the agent's own search block, capped at ATTEMPTED_EDIT_CAP characters.
+ */
+export function notAppliedView(file: NotAppliedFile): NotAppliedView {
+  const [label, ...rest] = (file.applyError ?? NOT_APPLIED_HEADING).split("\n\n");
+  const full = rest.join("\n\n");
+  const cut = full.length > ATTEMPTED_EDIT_CAP;
+  const attempted = cut ? full.slice(0, ATTEMPTED_EDIT_CAP) : full;
+  const cutNote = cut ? attemptedEditCutNote(full.length) : null;
+
+  const copy = file.applyReasonCopy;
+  const sentence = copy && typeof copy.sentence === "string" && copy.sentence ? copy.sentence : null;
+  if (sentence) {
+    const action = typeof copy?.action === "string" ? copy.action : "";
+    return { heading: sentence, lines: [`File: ${file.filePath}`, ...(action ? [action] : [])], attempted, cutNote };
+  }
+  return { heading: NOT_APPLIED_HEADING, lines: [label], attempted, cutNote };
+}

@@ -8,10 +8,33 @@ import {
   timestamp,
   index,
   uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { suggestionsTable } from "./suggestions";
+
+/**
+ * Mirrors shared/types/codeSuggestion.ts ApplyReason / ApplyDetail (kept local
+ * because lib/db is a composite lib that does not import shared/types).
+ */
+type ApplyReason =
+  | "no_match"
+  | "multiple_matches"
+  | "overlap"
+  | "missing_file"
+  | "create_exists"
+  | "repair_failed"
+  | "other";
+type ApplyDetail = {
+  hunkIndex?: number;
+  hunkCount?: number;
+  repairAttempted?: boolean;
+  repairOutcome?: "fixed" | "no_reply" | "still_no_match" | "declined" | "cut_off" | "error";
+  contextTruncated?: boolean;
+  deleteMissing?: boolean;
+};
 
 /**
  * One file within a suggestion's change set (Phase 0 multi-file scaffolding,
@@ -44,6 +67,15 @@ export const suggestionFilesTable = pgTable(
       .notNull()
       .default("pending"),
     applyError: text("apply_error"),
+    // Why a file failed to apply, as a code (0058): no_match, multiple_matches,
+    // overlap, missing_file, create_exists, repair_failed, other. Null when the
+    // file applied, and on every row written before 0058. `apply_error` keeps
+    // its text for display; nothing reads its wording as a key.
+    applyReason: text("apply_reason").$type<ApplyReason>(),
+    // What happened on the way (0058): the failing hunk, whether a repair ran
+    // and how it ended, whether the agent saw this file only in part, and a
+    // delete of a path that was not there. Identifiers and flags only.
+    applyDetail: jsonb("apply_detail").$type<ApplyDetail>(),
     // Why this file falls outside the change plan (Phase 2 PR2, 0026). Null for
     // planned files. Captured, not scored in this phase.
     deviationReason: text("deviation_reason"),
@@ -54,6 +86,10 @@ export const suggestionFilesTable = pgTable(
   (t) => [
     uniqueIndex("suggestion_files_suggestion_seq_idx").on(t.suggestionId, t.seq),
     index("suggestion_files_suggestion_id_idx").on(t.suggestionId),
+    check(
+      "suggestion_files_apply_reason_chk",
+      sql`${t.applyReason} IS NULL OR ${t.applyReason} IN ('no_match', 'multiple_matches', 'overlap', 'missing_file', 'create_exists', 'repair_failed', 'other')`,
+    ),
   ],
 );
 

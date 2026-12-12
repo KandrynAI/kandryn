@@ -33,7 +33,14 @@ import { sequenceOverridesTable } from "@workspace/db";
 import { OVERRIDE_REASON_CATEGORIES } from "../../../../shared/types/sequence.js";
 import { createRunEmitter } from "../services/runEvents.js";
 import { runbookSectionCode } from "../services/runEventCore.js";
-import { classifyAgentFailure, describeFailure, forKeySource, publicRun, type FailureCode } from "../services/failureCopy.js";
+import {
+  classifyAgentFailure,
+  describeApplyReason,
+  describeFailure,
+  forKeySource,
+  publicRun,
+  type FailureCode,
+} from "../services/failureCopy.js";
 import {
   claimReviewSql,
   claimRunbookSql,
@@ -421,7 +428,7 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     run: publicRun(run),
     suggestions: suggestions.map((s) => ({
       ...s,
-      files: detailFiles[s.id] ?? [],
+      files: withApplyReasonCopy(detailFiles[s.id] ?? []),
       // A suggestion that was produced but did not apply cleanly carries the
       // same fixed copy an agent failure does, so its tab can say why.
       applyFailure: suggestionApplies(detailFiles[s.id] ?? []) ? null : describeFailure("did_not_apply"),
@@ -438,6 +445,15 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     plan,
   });
 });
+
+/**
+ * Each file with the fixed sentence and action for why it did not apply
+ * (0058), from `apply_reason`. Null for an applied file, a row from before
+ * 0058 and an `other` reason: the page keeps its generic wording for those.
+ */
+function withApplyReasonCopy<T extends { applyReason: string | null }>(files: T[]): Array<T & { applyReasonCopy: ReturnType<typeof describeApplyReason> }> {
+  return files.map((f) => ({ ...f, applyReasonCopy: describeApplyReason(f.applyReason) }));
+}
 
 /** Same rule as the app's `isValid`: committable only when every file applied. */
 function suggestionApplies(files: Array<{ applyStatus: string | null }>): boolean {
@@ -630,7 +646,7 @@ router.post("/runs/:id/execute", async (req, res): Promise<void> => {
   const files = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   res.status(200).json({
     run: publicRun(finished),
-    suggestions: suggestions.map((s) => ({ ...s, files: files[s.id] ?? [] })),
+    suggestions: suggestions.map((s) => ({ ...s, files: withApplyReasonCopy(files[s.id] ?? []) })),
   });
 });
 

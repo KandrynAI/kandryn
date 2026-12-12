@@ -24,7 +24,9 @@ import {
   NOT_SCORED_NOTE,
   candidateBadge,
   isUnscored,
+  notAppliedView,
   scoreLabel,
+  SHOW_ATTEMPTED_EDIT,
 } from "@/lib/runFailures";
 
 /* ------------------------------------------------------------------ helpers */
@@ -339,28 +341,30 @@ function FailureNotice({ failure }: { failure: FailureCopy }) {
 
 /* ------------------------------------------------------------- invalid panel */
 
-/** B7: the control that hides the agent's own failed edit, closed by default. */
-const SHOW_ATTEMPTED_EDIT = "Show the attempted edit";
-
 function InvalidFile({ file }: { file: SuggestionFile }) {
-  const [label, ...rest] = (file.applyError ?? "This change could not be applied.").split("\n\n");
-  const search = rest.join("\n\n");
   // Amber, not red: a change that did not apply is a caution about this
-  // candidate, never a failure of the run. The agent's own edit text is
-  // behind a control, closed, so it does not read as Kandryn's explanation.
+  // candidate, never a failure of the run. The reason's sentence and action
+  // come from the server (0058); the agent's own edit text is behind a
+  // control, closed, so it does not read as Kandryn's explanation.
+  const view = notAppliedView(file);
   return (
     <div style={{ border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "12px 14px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
         <AlertTriangle size={14} style={{ color: "var(--c-amber)" }} />
-        <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>This change could not be applied.</span>
+        <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>{view.heading}</span>
       </div>
-      <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5, margin: "0 0 8px" }}>{label}</p>
-      {search && (
+      {view.lines.map((line, i) => (
+        <p key={i} style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5, margin: "0 0 8px" }}>{line}</p>
+      ))}
+      {view.attempted && (
         <details>
           <summary style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", cursor: "pointer" }}>{SHOW_ATTEMPTED_EDIT}</summary>
           <pre style={{ margin: "6px 0 0", padding: "10px 12px", background: "var(--c-diff-surface)", color: "var(--c-diff-fg)", border: "1px solid var(--c-diff-border)", borderRadius: 4, fontFamily: "var(--mono)", fontSize: 12, lineHeight: 1.5, overflowX: "auto" }}>
-            <code>{search}</code>
+            <code>{view.attempted}</code>
           </pre>
+          {view.cutNote && (
+            <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", margin: "6px 0 0" }}>{view.cutNote}</p>
+          )}
         </details>
       )}
     </div>
