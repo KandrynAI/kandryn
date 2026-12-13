@@ -11,7 +11,12 @@
  *   overlapping regions merged, as many whole regions as fit, largest change
  *   first. A region is never cut, except when the largest one alone does not
  *   fit, where its first lines are sent rather than nothing (the file is then
- *   partly scanned, and the rest of that region is reported unsent).
+ *   partly scanned, and the rest of that region is reported unsent);
+ * - then, in the budget the regions left, the start of the file: the lines
+ *   within its first 8,000 characters, which is what the scanner always read
+ *   before. A finding there sits away from the change, so it is labelled
+ *   already in the file, and it gates exactly as it did before. What does not
+ *   fit is reported unsent, so the file reads as partly scanned.
  *
  * The label is the server's, from the stored diff and the line numbers it sent
  * ("The server decides what is introduced. The model never does.").
@@ -25,6 +30,12 @@ import type { AegisPartialFile, FindingOrigin } from "../../../../shared/types/a
 
 /** Characters of numbered code sent per file. 8,000 before SEC-1. */
 export const SCAN_CHAR_BUDGET = 16_000;
+/**
+ * What the scanner read of every file before SEC-1: its first 8,000
+ * characters. In region mode the lines they cover are added after the
+ * regions, in whatever budget is left.
+ */
+export const FILE_START_CHARS = 8_000;
 /** Lines of unchanged code shown either side of a change. */
 export const REGION_CONTEXT_LINES = 40;
 /** A finding this many lines or fewer from a changed line counts as introduced. */
@@ -198,18 +209,18 @@ export function prepareScanFile(input: ScanFileInput, budget = SCAN_CHAR_BUDGET)
 
   const bySize = [...candidates].sort((a, b) => b.size - a.size || a.start - b.start);
   const chosen = new Set<ScanRegion>();
-  let used = 0;
+  let regionChars = 0;
   for (const r of bySize) {
     const len = rendered.get(r)!.join("\n").length + (chosen.size ? GAP.length + 2 : 0);
-    if (used + len <= budget) {
+    if (regionChars + len <= budget) {
       chosen.add(r);
-      used += len;
+      regionChars += len;
     }
   }
 
+  // Each sent part, placed by its first line so the text reads in file order.
+  const pieces: Array<{ start: number; rows: string[] }> = [];
   const sentLines = new Set<number>();
-  const unsent: Array<[number, number]> = [];
-  let text: string;
   if (chosen.size === 0) {
     // The largest region alone is over the budget: send its first lines, cut
     // at a line, and report the rest. Sending nothing would leave the file
@@ -236,22 +247,65 @@ export function prepareScanFile(input: ScanFileInput, budget = SCAN_CHAR_BUDGET)
       }
     }
     for (let n = r.start; n <= lastNumber; n++) sentLines.add(n);
-    if (lastNumber < r.end) unsent.push([lastNumber + 1, r.end]);
-    for (const other of candidates) if (other !== r) unsent.push([other.start, other.end]);
-    text = kept.join("\n");
+    pieces.push({ start: r.start, rows: kept });
   } else {
-    const parts: string[] = [];
     for (const r of candidates) {
-      if (!chosen.has(r)) {
-        unsent.push([r.start, r.end]);
-        continue;
-      }
-      parts.push(rendered.get(r)!.join("\n"));
+      if (!chosen.has(r)) continue;
+      pieces.push({ start: r.start, rows: rendered.get(r)! });
       for (let n = r.start; n <= r.end; n++) sentLines.add(n);
     }
-    text = parts.join(`\n${GAP}\n`);
   }
-  unsent.sort((a, b) => a[0] - b[0]);
+
+  // The start of the file, which the scanner always read before SEC-1, in
+  // whatever budget the regions left, as parts of its own. Lines already sent
+  // in a region are not repeated. What does not fit is reported unsent, like
+  // a region that did not fit.
+  const separator = GAP.length + 2;
+  let used =
+    pieces.reduce((sum, p) => sum + p.rows.join("\n").length, 0) + Math.max(0, pieces.length - 1) * separator;
+  const startEnd = fileStartEnd(lines, FILE_START_CHARS);
+  let full = false;
+  let n = 1;
+  while (n <= startEnd && !full) {
+    if (sentLines.has(n)) {
+      n++;
+      continue;
+    }
+    const piece = { start: n, rows: [] as string[] };
+    while (n <= startEnd && !sentLines.has(n)) {
+      // A line and any deletion shown before it go together or not at all.
+      const group = render(lines, changes, n, n, width, false);
+      const cost = group.join("\n").length + (piece.rows.length ? 1 : pieces.length ? separator : 0);
+      if (used + cost > budget) {
+        full = true;
+        break;
+      }
+      piece.rows.push(...group);
+      used += cost;
+      sentLines.add(n);
+      n++;
+    }
+    if (piece.rows.length) pieces.push(piece);
+  }
+
+  pieces.sort((a, b) => a.start - b.start);
+  const text = pieces.map((p) => p.rows.join("\n")).join(`\n${GAP}\n`);
+
+  // Unsent: every line of a region, or of the file's start, that was not sent.
+  const wanted: Array<[number, number]> = candidates.map((r) => [r.start, r.end]);
+  if (startEnd >= 1) wanted.push([1, startEnd]);
+  const unsent = mergeRanges(
+    wanted.flatMap(([from, to]) => {
+      const out: Array<[number, number]> = [];
+      for (let k = from; k <= to; k++) {
+        if (sentLines.has(k)) continue;
+        const last = out[out.length - 1];
+        if (last && last[1] === k - 1) last[1] = k;
+        else out.push([k, k]);
+      }
+      return out;
+    }),
+  );
   return {
     ...base,
     mode: "regions",
@@ -259,6 +313,30 @@ export function prepareScanFile(input: ScanFileInput, budget = SCAN_CHAR_BUDGET)
     sentLines,
     partial: unsent.length ? { filePath: input.filePath, unsentRanges: unsent } : null,
   };
+}
+
+/** Overlapping or touching ranges joined, in order. */
+function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [from, to] of sorted) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+/** The last line that starts within the first `chars` characters of the file. */
+function fileStartEnd(lines: string[], chars: number): number {
+  let offset = 0;
+  let n = 0;
+  for (const line of lines) {
+    if (offset >= chars) break;
+    n++;
+    offset += line.length + 1;
+  }
+  return n;
 }
 
 /**

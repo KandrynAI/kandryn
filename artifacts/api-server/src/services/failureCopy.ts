@@ -65,6 +65,9 @@ export type FailureCode =
   | "behavior_timed_out"
   | "behavior_failed"
   | "behavior_declined"
+  // Scan again on a security gate (SEC-1 follow-up): refused, never a failure of a run.
+  | "scan_again_overridden"
+  | "scan_again_blocked"
   | "unknown";
 
 export interface FailureCopy {
@@ -247,6 +250,14 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   behavior_declined: {
     sentence: "The agent declined this request.",
     action: "Review the change in the code instead.",
+  },
+  scan_again_overridden: {
+    sentence: "This security gate was overridden, so this run cannot be scanned again.",
+    action: "The override stands on the findings it was recorded against.",
+  },
+  scan_again_blocked: {
+    sentence: "A critical or high finding blocks this security gate, so this run cannot be scanned again.",
+    action: "Fix the finding in a new run, or record an override with a reason if you are allowed to.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

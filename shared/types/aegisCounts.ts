@@ -222,3 +222,26 @@ export function describeRanges(ranges: ReadonlyArray<readonly [number, number]>)
   const single = ranges.length === 1 && ranges[0][0] === ranges[0][1];
   return `${single ? 'line' : 'lines'} ${parts.join(', ')}`;
 }
+
+/**
+ * Why a finished scan may not be scanned again, or null when it may. One rule,
+ * read by the server's refusal and by the run page's button:
+ * - `overridden`: an admin cleared the gate; the override stands on the
+ *   findings it was given;
+ * - `blocked`: a critical or high finding blocks the gate. Asking the scanner
+ *   again could only re-roll it, so a blocked result is cleared by the audited
+ *   override and nothing else.
+ * A scan blocked only because a file could not be scanned may be scanned again:
+ * that is a scan that failed, not a finding. So may an approved scan and a
+ * partly scanned one.
+ */
+export function scanAgainRefusal(run: {
+  securityGate?: string | null;
+  securityScan?: Pick<ScanLike, 'gateDecision' | 'findings'> | null;
+}): 'overridden' | 'blocked' | null {
+  const scan = run.securityScan;
+  if (!scan || scan.gateDecision !== 'blocked') return null;
+  if (run.securityGate === 'approved') return 'overridden';
+  const severe = (scan.findings ?? []).some((f) => f.severity === 'critical' || f.severity === 'high');
+  return severe ? 'blocked' : null;
+}

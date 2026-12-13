@@ -471,8 +471,8 @@ export default function RunDetailPage() {
       if (err instanceof ApiError && err.status === 202) {
         toast({ title: "Aegis is already scanning." });
       } else if (err instanceof ApiError && err.status === 409 && again) {
-        // The server's own sentence: an overridden gate is not scanned again.
-        toast({ title: err.message, variant: "destructive" });
+        // The server's own copy: an overridden gate, or one a finding blocks, is not scanned again.
+        toast({ title: failureOrMessage(err.body, err.message), variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 409) {
         toast({ title: "Commit a suggestion before running Aegis.", variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 424) {
@@ -1481,7 +1481,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
           </div>
           {unscanned.length > 0 && (
             <div style={{ fontSize: 12, color: "var(--c-red)", marginTop: 8, borderTop: "1px solid var(--c-red)", paddingTop: 6 }}>
-              <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed. Use Scan again to retry:
+              <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed.{canScanAgain(run) ? " Use Scan again to retry:" : ""}
               <div style={{ fontFamily: "var(--mono)", fontSize: 11, marginTop: 3 }}>{unscanned.join(", ")}</div>
             </div>
           )}

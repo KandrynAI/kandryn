@@ -32,10 +32,20 @@ test('a partly scanned file says which lines were not scanned', () => {
   assert.deepEqual(partialLines({}), []);
 });
 
-test('Scan again is offered on a finished scan, not while running and not on an overridden gate', () => {
-  assert.equal(canScanAgain({ securityScanStatus: 'done', securityGate: 'approved', securityScan: { gateDecision: 'approved' } }), true);
-  assert.equal(canScanAgain({ securityScanStatus: 'done', securityGate: 'blocked', securityScan: { gateDecision: 'blocked' } }), true);
-  assert.equal(canScanAgain({ securityScanStatus: 'done', securityGate: 'approved', securityScan: { gateDecision: 'blocked' } }), false);
+test('Scan again is offered after an approved, a partly scanned or a coverage-blocked scan; never on a gate a finding blocks or an override cleared', () => {
+  const done = (gate: string, gateDecision: 'approved' | 'blocked', findings: AegisFinding[] = [], extra = {}) =>
+    canScanAgain({ securityScanStatus: 'done', securityGate: gate, securityScan: { gateDecision, findings, ...extra } });
+  // Offered: an approved scan, a partly scanned one, and one blocked only because a file could not be scanned.
+  assert.equal(done('approved', 'approved', [f('medium', 'introduced')]), true);
+  assert.equal(done('approved', 'approved', [], { partialFiles: [{ filePath: 'a.ts', unsentRanges: [[10, 20]] }] }), true);
+  assert.equal(done('blocked', 'blocked', [f('medium', 'introduced')], { unscannedFiles: ['b.ts'] }), true);
+  // Refused: a gate a critical or high finding blocks, new or already in the file, and an overridden gate.
+  assert.equal(done('blocked', 'blocked', [f('high', 'introduced')]), false);
+  assert.equal(done('blocked', 'blocked', [f('critical', 'existing')]), false);
+  assert.equal(done('blocked', 'blocked', [f('high')], { unscannedFiles: ['b.ts'] }), false);
+  assert.equal(done('approved', 'blocked', [f('high', 'introduced')]), false);
+  // Not while a scan runs, and not before one finished (a failed first scan shows the plain Scan button).
   assert.equal(canScanAgain({ securityScanStatus: 'running', securityGate: 'pending', securityScan: null }), false);
+  assert.equal(canScanAgain({ securityScanStatus: 'failed', securityGate: null, securityScan: null }), false);
   assert.equal(canScanAgain({ securityScanStatus: null }), false);
 });

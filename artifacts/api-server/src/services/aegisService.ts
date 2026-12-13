@@ -245,8 +245,8 @@ function codeHeading(file: PreparedAegisFile): string {
       : `Committed code (the whole file). ${LAYOUT_NOTE}`;
   }
   return (
-    `Committed code (the parts of the file around the change, each with up to 40 unchanged lines either side; ` +
-    `a line reading ... separates parts). ${LAYOUT_NOTE}`
+    `Committed code (the parts of the file around the change, each with up to 40 unchanged lines either side, ` +
+    `and the start of the file where there was room; a line reading ... separates parts). ${LAYOUT_NOTE}`
   );
 }
 

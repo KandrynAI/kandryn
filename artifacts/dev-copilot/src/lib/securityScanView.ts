@@ -9,6 +9,7 @@ import {
   describeRanges,
   orderFindings,
   originLabel,
+  scanAgainRefusal,
 } from '../../../../shared/types/aegisCounts.ts';
 import type { AegisFinding, AegisScanResult } from '../services/api';
 
@@ -37,15 +38,16 @@ export function observationsTitle(n: number): string {
 }
 
 /**
- * Whether "Scan again" is offered. Not while a scan runs, and not on a gate an
- * admin overrode: the override stands on the findings it was given, and the
- * server refuses it too.
+ * Whether "Scan again" is offered. Not while a scan runs, not on a gate an
+ * admin overrode, and not on a gate a critical or high finding blocks: a
+ * blocked result is cleared only by the override. The rule is the server's
+ * (`scanAgainRefusal`), which refuses the same scans.
  */
 export function canScanAgain(run: {
   securityScanStatus?: string | null;
   securityGate?: string | null;
-  securityScan?: Pick<AegisScanResult, 'gateDecision'> | null;
+  securityScan?: Pick<AegisScanResult, 'gateDecision' | 'findings'> | null;
 }): boolean {
   if (run.securityScanStatus !== 'done' || !run.securityScan) return false;
-  return !(run.securityGate === 'approved' && run.securityScan.gateDecision === 'blocked');
+  return scanAgainRefusal(run) === null;
 }

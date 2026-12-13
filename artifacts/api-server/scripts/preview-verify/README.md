@@ -46,6 +46,9 @@ CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/reviewClaim.ts
 refuses, a stale one is taken, a finished scan refuses without `again`, an
 overridden gate refuses even with it, and two racing claims make one winner.
 Check 2c plants the unconditional UPDATE and expects both racers to win.
+Section 4 checks that a gate a critical or high finding blocks is never
+scanned again, while one blocked only because a file could not be scanned is;
+4f plants the claim without that clause and expects it to take the row.
 
 ```sh
 CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/securityClaim.ts

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computeFileDiff } from "./diffService.js";
 import {
+  FILE_START_CHARS,
   INTRODUCED_DISTANCE,
   REGION_CONTEXT_LINES,
   SCAN_CHAR_BUDGET,
@@ -62,9 +63,11 @@ test("one hunk: the change with 40 lines either side, line numbers intact", () =
   assert.equal(p.regions.length, 1);
   assert.equal(p.regions[0].start, 110);
   assert.equal(p.regions[0].end, 190);
-  const numbered = p.text.split("\n").filter((l) => /^\s*\d+ /.test(l));
-  assert.equal(numbered.length, 81);
-  assert.match(numbered[0], /^110 {3}const value110/);
+  // The region, numbered 110 to 190, after the file's start (its own part).
+  const parts = p.text.split("\n...\n");
+  const region = parts[parts.length - 1].split("\n").filter((l) => /^\s*\d+ /.test(l));
+  assert.equal(region.length, 81);
+  assert.match(region[0], /^110 {3}const value110/);
   assert.match(p.text, /^150 \+ const value150 = computeSomethingElse/m);
   assert.match(p.text, /^ {4}- const value150 = computeSomethingReasonablyLong\(150\)/m);
   assert.equal(p.partial, null);
@@ -96,7 +99,13 @@ test("a long file that does not fit: whole regions only, largest change first, t
   // The largest change went in whole; the other two were not cut, only left out.
   assert.ok(p.sentLines.has(110) && p.sentLines.has(192));
   assert.ok(!p.sentLines.has(60) && !p.sentLines.has(240));
-  assert.deepEqual(p.partial, { filePath: "src/a.ts", unsentRanges: [[1, 60], [240, 300]] });
+  // The budget left over went to the file's start, as far as it reached.
+  const startSent = Math.max(...[...p.sentLines].filter((k) => k < 110));
+  assert.ok(startSent > 1 && startSent < 60, String(startSent));
+  for (let k = 1; k <= startSent; k++) assert.ok(p.sentLines.has(k), `line ${k}`);
+  // Unsent: the rest of the file's start (through the region's first line), and the last region.
+  assert.ok(LONG.slice(0, FILE_START_CHARS).split("\n").length >= 110);
+  assert.deepEqual(p.partial, { filePath: "src/a.ts", unsentRanges: [[startSent + 1, 109], [240, 300]] });
   assert.ok(p.text.length <= 7_000);
 });
 
@@ -117,6 +126,52 @@ test("before SEC-1 a change near the bottom of a long file was never read; now i
   assert.ok(!after.slice(0, 8000).includes("userInput"));
   const p = edited(LONG, after);
   assert.match(p.text, /^295 \+ .*userInput/m);
+});
+
+test("region mode adds the file's start in the budget left: what the scanner read before SEC-1", () => {
+  const after = LONG.replace("(295);", "(295) + userInput;");
+  const p = edited(LONG, after);
+  assert.equal(p.mode, "regions");
+  // The lines that start inside the first 8,000 characters the old scan read.
+  const oldStart = LONG.slice(0, FILE_START_CHARS).split("\n").length;
+  for (let k = 1; k <= oldStart; k++) assert.ok(p.sentLines.has(k), `line ${k}`);
+  assert.ok(!p.sentLines.has(oldStart + 1));
+  // Numbered like the rest, and separated from the region by its own marker.
+  const parts = p.text.split("\n...\n");
+  assert.equal(parts.length, 2);
+  assert.match(parts[0], /^ {2}1 {3}const value001/);
+  assert.match(parts[1], /^255 {3}const value255/);
+  assert.ok(p.text.length <= SCAN_CHAR_BUDGET);
+  // Nothing was left out: the start is fully sent, and so is the region.
+  assert.equal(p.partial, null);
+  // A finding there is away from the change: already in the file.
+  assert.equal(labelFinding(p, 5), "existing");
+  assert.equal(labelFinding(p, 295), "introduced");
+});
+
+test("when the regions leave less room than the file's start, what fits is sent and the rest reported", () => {
+  const after = LONG.replace("(295);", "(295) + userInput;");
+  // The region is about 3,200 characters; 5,000 leaves room for part of the start only.
+  const p = edited(LONG, after, 5_000);
+  assert.ok(p.text.length <= 5_000);
+  assert.ok(p.sentLines.has(1) && p.sentLines.has(295));
+  const startSent = Math.max(...[...p.sentLines].filter((k) => k < 255));
+  const oldStart = LONG.slice(0, FILE_START_CHARS).split("\n").length;
+  assert.ok(startSent < oldStart);
+  assert.deepEqual(p.partial, { filePath: "src/a.ts", unsentRanges: [[startSent + 1, oldStart]] });
+  assert.equal(labelFinding(p, startSent), "existing");
+  assert.equal(labelFinding(p, startSent + 1), "unknown");
+});
+
+test("the file's start never repeats a line a region already sent", () => {
+  const after = LONG.replace("(10);", "(10) + 1;").replace("(295);", "(295) + 1;");
+  const p = edited(LONG, after);
+  const numbers = p.text
+    .split("\n")
+    .map((l) => /^\s*(\d+) /.exec(l)?.[1])
+    .filter((x): x is string => x != null);
+  assert.equal(new Set(numbers).size, numbers.length);
+  assert.equal(labelFinding(p, 10), "introduced");
 });
 
 test("labels: added, modified, 3 away, 4 away, another hunk, outside every hunk", () => {

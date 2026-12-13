@@ -25,7 +25,7 @@ import { syncProject } from "../services/syncService.js";
 import type { PlmProvider } from "../services/plmWrite.js";
 import type { AegisScanResult } from "../../../../shared/types/aegisResult.js";
 import type { DiffHunk } from "../../../../shared/types/codeSuggestion.js";
-import { gateSummary, normalizeAegisScan, originLabel } from "../../../../shared/types/aegisCounts.js";
+import { gateSummary, normalizeAegisScan, originLabel, scanAgainRefusal } from "../../../../shared/types/aegisCounts.js";
 import { runNarratia } from "../services/narratiaService.js";
 import { pushAsMarkdown, pushToConfluence, pushToNotion } from "../services/narratiaPushService.js";
 import type { RunbookTarget } from "../../../../shared/types/narratiaResult.js";
@@ -1314,12 +1314,19 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   }
   // "Scan again" (SEC-1): a finished scan is replaced only when asked for.
   const again = SecurityScanBody.safeParse(req.body ?? {}).data?.again === true;
-  if (again && run.securityGate === "approved" && run.securityScan?.gateDecision === "blocked") {
-    res.status(409).json({
-      error: "This security gate was overridden. The override stands on the findings it was given, so this run cannot be scanned again.",
-    });
-    return;
-  }
+  // A gate an admin overrode, or one a critical or high finding blocks, is not
+  // scanned again: a blocked result is cleared only by the audited override.
+  // The claim below refuses the same rows, so a scan that finishes between
+  // this read and the claim cannot slip through.
+  const refuseScanAgain = (row: Pick<typeof run, "securityScanStatus" | "securityGate" | "securityScan">): boolean => {
+    if (!again || row.securityScanStatus !== "done") return false;
+    const refusal = scanAgainRefusal(row);
+    if (!refusal) return false;
+    const failure = describeFailure(refusal === "overridden" ? "scan_again_overridden" : "scan_again_blocked");
+    res.status(409).json({ error: failure.sentence, failure });
+    return true;
+  };
+  if (refuseScanAgain(run)) return;
 
   // Claim before any model call: one conditional UPDATE, so of two requests
   // racing here exactly one scans (SEC-1; the review's claim pattern). The row
@@ -1335,6 +1342,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   }>;
   if (claimRows.length !== 1) {
     const [now] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
+    if (now && refuseScanAgain(now)) return;
     if (now?.securityScanStatus === "done" && now.securityScan) {
       res.status(200).json({ scan: normalizeAegisScan(now.securityScan) });
       return;

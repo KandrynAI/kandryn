@@ -86,10 +86,13 @@ export function withAgentFailure(agent: string, code: FailureCode | null): SQL {
  * on `security_scan_status = 'done'`.
  *
  * - `again` false: a finished scan is not taken (the route serves it).
- * - `again` true: a finished scan is taken, unless its blocked gate was
- *   overridden. An override is a recorded decision on the findings it was
- *   shown; a new scan would leave that record describing a result the run no
- *   longer has.
+ * - `again` true: a finished scan is taken, unless its gate is blocked by a
+ *   finding or was overridden (`scanAgainRefusal` in shared/types/aegisCounts
+ *   is the same rule for the route and the page). A blocked result is cleared
+ *   only by the audited override: scanning again could only re-roll it. An
+ *   override is a recorded decision on the findings it was shown; a new scan
+ *   would leave that record describing a result the run no longer has. A scan
+ *   blocked only because a file could not be scanned may be taken again.
  * - A claim younger than five minutes is never taken; an older one, or a
  *   "running" row with no time (from before the time was kept), may be.
  * - A first scan sets the gate to pending; while a previous result exists the
@@ -116,8 +119,10 @@ export function claimSecuritySql(
       AND (${again}::boolean
            OR NOT (security_scan_status IS NOT DISTINCT FROM 'done' AND security_scan IS NOT NULL))
       AND NOT (security_scan_status IS NOT DISTINCT FROM 'done'
-               AND security_gate IS NOT DISTINCT FROM 'approved'
-               AND security_scan->>'gateDecision' IS NOT DISTINCT FROM 'blocked')
+               AND security_scan->>'gateDecision' IS NOT DISTINCT FROM 'blocked'
+               AND (security_gate IS NOT DISTINCT FROM 'approved'
+                    OR jsonb_path_exists(security_scan,
+                         '$.findings[*] ? (@.severity == "critical" || @.severity == "high")')))
       AND NOT (security_scan_status IS NOT DISTINCT FROM 'running'
                AND COALESCE(security_scan->>'claimedAt', '') >= ${staleBefore})
     RETURNING security_scan AS "securityScan", security_gate AS "securityGate"`;

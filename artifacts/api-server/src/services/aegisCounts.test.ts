@@ -6,10 +6,12 @@ import {
   normalizeAegisScan,
   orderFindings,
   originLabel,
+  scanAgainRefusal,
 } from "../../../../shared/types/aegisCounts.js";
 import type { AegisFinding, AegisScanResult } from "../../../../shared/types/aegisResult.js";
 import { carryForwardFindings, parseFileScan, runAegisScan, type PerFileScan } from "./aegisService.js";
 import { computeFileDiff } from "./diffService.js";
+import { describeFailure } from "./failureCopy.js";
 
 /**
  * SEC-1: informational notes are not findings, findings are counted as new or
@@ -226,6 +228,38 @@ test("a partly scanned file counts as scanned for the gate", async () => {
   assert.equal(s.partialFiles?.length, 1);
 });
 
+test("an existing high finding near the top of a file over 16,000 characters still blocks", async () => {
+  // 400 lines, about 26,000 characters numbered: region mode. The change is at
+  // the bottom; the flaw is on line 5, where it was before the change.
+  const lines = Array.from({ length: 400 }, (_, i) => `export const value${String(i + 1).padStart(3, "0")} = computeSomething(${i + 1}); // pad`);
+  lines[4] = 'export const sql = "SELECT * FROM t WHERE id = " + req.query.id; // pad pad pad pad';
+  const before = lines.join("\n") + "\n";
+  const after = before.replace("computeSomething(390);", "computeSomething(390) + 1;");
+  const big = { filePath: "big.ts", code: after, op: "edit" as const, diff: computeFileDiff(before, after).hunks };
+  let sent = "";
+  const s = await runAegisScan({ ...base, files: [big] }, {}, {
+    scanFile: async (pf) => {
+      sent = pf.prepared.text;
+      assert.equal(pf.prepared.mode, "regions");
+      // The scanner reports the flaw only if it was shown the line.
+      const shown = /^\s*5 {3}export const sql/m.test(sent);
+      return {
+        filePath: "big.ts",
+        summary: "",
+        findings: shown
+          ? [{ severity: "high", owasp: "A03:Injection", filePath: "big.ts", title: "SQL built from a query parameter", detail: "", remediation: "", lineRef: 5 as unknown as string }]
+          : [],
+      };
+    },
+  });
+  assert.match(sent, /^\s*390 \+/m, "the change is sent");
+  assert.equal(s.findings.length, 1, "the flaw at the top was shown and reported");
+  assert.equal(s.findings[0].origin, "existing");
+  assert.equal(s.gateDecision, "blocked");
+  assert.equal(s.gateReason, "Blocked by a high finding that was already in this file.");
+  assert.equal(s.partialFiles?.length ?? 0, 0);
+});
+
 // ---------------------------------------------------------------- scan again
 
 test("scan again: a finding with a ticket keeps it, so no ticket is filed twice", () => {
@@ -253,4 +287,40 @@ test("scan again: a different file or category never inherits a ticket", () => {
   const prev: AegisFinding[] = [{ ...f("high", "introduced"), line: 10, plmTicketKey: "PAY-1" }];
   assert.equal(carryForwardFindings(prev, [{ ...f("high", "introduced", "b.ts"), line: 10 }])[0].plmTicketKey, undefined);
   assert.equal(carryForwardFindings(prev, [{ ...f("high", "introduced"), owasp: "A07:Authentication Failures", line: 10 }])[0].plmTicketKey, undefined);
+});
+
+test("scan again: refused on a gate a critical or high finding blocks, and on an overridden one", () => {
+  const blockedNew = scan([f("high", "introduced")]);
+  const blockedOld = scan([f("critical", "existing")]);
+  const legacy = scan([f("high")]);
+  assert.equal(scanAgainRefusal({ securityGate: "blocked", securityScan: blockedNew }), "blocked");
+  assert.equal(scanAgainRefusal({ securityGate: "blocked", securityScan: blockedOld }), "blocked");
+  assert.equal(scanAgainRefusal({ securityGate: "blocked", securityScan: legacy }), "blocked");
+  assert.equal(scanAgainRefusal({ securityGate: "approved", securityScan: blockedNew }), "overridden");
+  // Offered: approved, partly scanned, and blocked only because a file could not be scanned.
+  assert.equal(scanAgainRefusal({ securityGate: "approved", securityScan: scan([f("medium", "introduced")]) }), null);
+  assert.equal(
+    scanAgainRefusal({ securityGate: "approved", securityScan: scan([], { partialFiles: [{ filePath: "a.ts", unsentRanges: [[1, 9]] }] }) }),
+    null,
+  );
+  assert.equal(
+    scanAgainRefusal({ securityGate: "blocked", securityScan: scan([f("low", "introduced")], { gateDecision: "blocked", unscannedFiles: ["b.ts"] }) }),
+    null,
+  );
+  // A high finding beside an unscanned file is still blocked by a finding.
+  assert.equal(
+    scanAgainRefusal({ securityGate: "blocked", securityScan: scan([f("high", "existing")], { unscannedFiles: ["b.ts"] }) }),
+    "blocked",
+  );
+  assert.equal(scanAgainRefusal({ securityGate: null, securityScan: null }), null);
+});
+
+test("scan again: the refusals are worded through failureCopy, and name the way out", () => {
+  const blocked = describeFailure("scan_again_blocked");
+  assert.equal(blocked.code, "scan_again_blocked");
+  assert.match(blocked.sentence, /cannot be scanned again/);
+  assert.match(blocked.action, /override/);
+  const overridden = describeFailure("scan_again_overridden");
+  assert.equal(overridden.code, "scan_again_overridden");
+  assert.match(overridden.sentence, /overridden/);
 });
