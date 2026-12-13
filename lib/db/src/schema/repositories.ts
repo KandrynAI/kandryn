@@ -86,6 +86,13 @@ export const repositoriesTable = pgTable(
     // when it worked. Set together with setupCompletedAt, because a refusal is
     // a final answer rather than something to retry every five minutes.
     setupError: text("setup_error"),
+    // The dependency inventory read (0064, SD-1b). requested = a fresh read was
+    // asked for on demand; claimed = a read is in progress, the one claim two
+    // dispatcher ticks race for, reclaimable after a few minutes so a read
+    // that died cannot pin the repository. The snapshots themselves live in
+    // dependency_snapshots (0060).
+    dependenciesRequestedAt: timestamp("dependencies_requested_at", { withTimezone: true }),
+    dependenciesClaimedAt: timestamp("dependencies_claimed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("repositories_user_id_idx").on(t.userId)],

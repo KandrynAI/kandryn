@@ -23,3 +23,4 @@ export * from "./uiStyleProfiles";
 export * from "./jiraForge";
 export * from "./modelSettings";
 export * from "./securityData";
+export * from "./dependencies";

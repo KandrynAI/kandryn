@@ -505,7 +505,12 @@ export class GitService {
     this.client = client;
   }
 
-  static async forRepo(repoId: number, creds?: GitCreds): Promise<GitService> {
+  /**
+   * `skipDetect` leaves an empty stack profile alone: for a caller that only
+   * reads files (the dependency inventory) or detects for itself (the stack
+   * route), so detection does not run twice.
+   */
+  static async forRepo(repoId: number, creds?: GitCreds, opts?: { skipDetect?: boolean }): Promise<GitService> {
     const [repo] = await db
       .select()
       .from(repositoriesTable)
@@ -530,7 +535,7 @@ export class GitService {
     const hasProfile = profile && Object.keys(profile).length > 0 &&
       Object.values(profile).some((v) => v !== "none");
 
-    if (!hasProfile) {
+    if (!hasProfile && !opts?.skipDetect) {
       logger.info({ repoId }, "No stack profile — running first-connection detection");
       await service.connect();
     }
@@ -543,10 +548,13 @@ export class GitService {
     // Pass a content reader so database + test-framework detection can inspect
     // signal files (appsettings.json, *.csproj, Program.cs, …), not just names.
     const stackProfile = await detectStack(filePaths, (p) => this.client.fetchFileContent(p));
+    // Runtime and framework versions come from the dependency inventory, not
+    // from detection; a re-detect keeps the ones already read (SD-1b).
+    const versions = (this.repo.stackProfile as { versions?: unknown } | null)?.versions;
 
     await db
       .update(repositoriesTable)
-      .set({ stackProfile })
+      .set({ stackProfile: versions ? { ...stackProfile, versions } : stackProfile })
       .where(eq(repositoriesTable.id, this.repo.id));
 
     logger.info({ repoId: this.repo.id, stackProfile }, "Stack profile saved on first connection");
@@ -669,6 +677,11 @@ export class GitService {
   /** One file, or why it could not be read: not found, too large or read failed (SD-1b). */
   async readFile(path: string): Promise<FileRead> {
     return this.client.readFile(path);
+  }
+
+  /** The default branch's HEAD commit. */
+  async defaultBranchSha(): Promise<string> {
+    return this.client.getDefaultBranchSha();
   }
 
   /** Fetch a file's content + blob SHA (null if missing) — Phase 1 edit apply. */

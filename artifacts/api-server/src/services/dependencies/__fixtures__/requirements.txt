@@ -1,0 +1,16 @@
+# Production
+Django==4.2.11
+flask>=2.0,<3
+requests ~= 2.31
+Some_Package.Name==1.0.0 ; python_version < "3.12"
+numpy
+urllib3==2.*
+pkg[extra]==3.4.5 --hash=sha256:abc
+-r base.txt
+-e git+https://github.com/o/r.git#egg=r
+https://example.com/pkg.whl
+mypkg @ https://example.com/mypkg.tar.gz
+./local/path
+long-line==1.0 \
+    --hash=sha256:def
+!!!not a requirement

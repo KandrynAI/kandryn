@@ -1,0 +1,52 @@
+lockfileVersion: '6.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+dependencies:
+  react:
+    specifier: ^18.2.0
+    version: 18.2.0
+  react-dom:
+    specifier: ^18.2.0
+    version: 18.2.0(react@18.2.0)
+
+devDependencies:
+  vitest:
+    specifier: ^1.0.0
+    version: 1.6.0
+
+packages:
+
+  /js-tokens@4.0.0:
+    resolution: {integrity: sha512-aaa}
+    dev: false
+
+  /loose-envify@1.4.0:
+    resolution: {integrity: sha512-bbb}
+    hasBin: true
+    dependencies:
+      js-tokens: 4.0.0
+    dev: false
+
+  /react@18.2.0:
+    resolution: {integrity: sha512-ccc}
+    engines: {node: '>=0.10.0'}
+    dependencies:
+      loose-envify: 1.4.0
+    dev: false
+
+  /react-dom@18.2.0(react@18.2.0):
+    resolution: {integrity: sha512-ddd}
+    peerDependencies:
+      react: ^18.2.0
+    dev: false
+
+  /@babel/core@7.24.0:
+    resolution: {integrity: sha512-eee}
+    dev: true
+
+  /vitest@1.6.0:
+    resolution: {integrity: sha512-fff}
+    dev: true

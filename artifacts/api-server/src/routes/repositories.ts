@@ -14,7 +14,6 @@ import {
   UpdateRepositoryResponse,
 } from "@workspace/api-zod";
 import { z } from "zod/v4";
-import { detectStack } from "../stack/detector.js";
 import { fetchFilePaths } from "../adapters/gitService.js";
 import { GitService } from "../services/gitService.js";
 import { getConfigs } from "../services/configService.js";
@@ -158,18 +157,16 @@ router.get("/repositories/:repoId/stack", async (req, res): Promise<void> => {
   }
 
   const gitCreds = await resolveGitCreds(req.userId);
-  req.log.info({ repoId: repo.id, provider: repo.provider }, "Fetching file list for stack detection");
-  const filePaths = await fetchFilePaths(repo.provider, repo.url, repo.defaultBranch, {
-    githubToken: gitCreds.githubToken,
-    azureReposToken: gitCreds.azureReposToken,
-  });
-
-  const stackProfile = await detectStack(filePaths);
-
-  await db
-    .update(repositoriesTable)
-    .set({ stackProfile })
-    .where(eq(repositoriesTable.id, repo.id));
+  req.log.info({ repoId: repo.id, provider: repo.provider }, "Re-detecting the stack with a content reader");
+  // The same detection as connect, with file contents (database and test
+  // framework live inside files, not in their names). It saves the profile
+  // and keeps the runtime and framework versions the inventory read (SD-1b).
+  const git = await GitService.forRepo(
+    repo.id,
+    { githubToken: gitCreds.githubToken, azureReposToken: gitCreds.azureReposToken },
+    { skipDetect: true },
+  );
+  const stackProfile = await git.connect();
 
   req.log.info({ repoId: repo.id, stackProfile }, "Stack profile saved");
   res.json(DetectRepositoryStackResponse.parse(stackProfile));

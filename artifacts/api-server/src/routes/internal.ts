@@ -7,6 +7,7 @@ import { dispatchPendingProfiles } from "../services/uiStyleService.js";
 import { runJiraRetention } from "../services/jiraExt/installations.js";
 import { dispatchQueuedIndexes } from "../services/graphifyService.js";
 import { dispatchPendingSetups } from "../services/repoSetup.js";
+import { dispatchDependencyReads } from "../services/dependencyInventoryService.js";
 import { dispatchQueuedExtractions } from "../services/domainExtractService.js";
 import { CHECK_BUDGET_MS, readModelReport, runModelCheck } from "../services/modelUpdate.js";
 import { readSecurityDataReport, runSecurityDataStep } from "../services/securityData/job.js";
@@ -48,6 +49,8 @@ const MODEL_CHECK_DEADLINE_MS = 240_000;
  * chunks are at most 30 s, so the last one ends inside the 300 s limit.
  */
 const SECURITY_DATA_DEADLINE_MS = 240_000;
+/** Step 8b starts no dependency read after this point in the tick. */
+const DEPENDENCY_DEADLINE_MS = 120_000;
 
 /**
  * Constant-time-ish bearer check against CRON_SECRET. Vercel Cron sends
@@ -296,6 +299,24 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     logger.warn({ err }, "Repository setup tick failed");
   }
 
+  // 8b. Read dependency inventories (SD-1b).
+  //
+  // Beside step 8 because this is the other thing a repository gets after it
+  // is connected: a repository never read is due, as is one asked for on
+  // demand and one whose latest snapshot is over a week old. Never in the
+  // connect request, so connecting never waits on it. A few per tick, each
+  // under its own claim, and nothing started after DEPENDENCY_DEADLINE_MS so
+  // the steps below keep their time.
+  let dependencyReads: number[] = [];
+  if (Date.now() - tickStarted < DEPENDENCY_DEADLINE_MS) {
+    try {
+      dependencyReads = await dispatchDependencyReads(tickStarted + DEPENDENCY_DEADLINE_MS);
+      if (dependencyReads.length > 0) logger.info({ dependencyReads }, "dependency inventory tick");
+    } catch (err) {
+      logger.warn({ err }, "Dependency inventory tick failed");
+    }
+  }
+
   // 9. Run one queued domain extraction (0052, PR 2b).
   //
   // One per tick, and last. An extraction is a single large model call on the
@@ -364,6 +385,7 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     jiraLinksRevoked: jiraRetention.links,
     indexesStarted: indexesStarted.length,
     setupsActed: setupsActed.length,
+    dependencyReads: dependencyReads.length,
     modelsChanged: modelCheck?.changes ?? 0,
     securityDataLoaded: securityData?.loaded.length ?? 0,
     securityDataFailed: securityData?.failed.length ?? 0,

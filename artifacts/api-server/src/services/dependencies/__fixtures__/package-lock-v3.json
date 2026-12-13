@@ -1,0 +1,28 @@
+{
+  "name": "mono",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "mono",
+      "workspaces": ["packages/a"],
+      "dependencies": { "react": "^18.2.0" },
+      "devDependencies": { "typescript": "~5.4.0" }
+    },
+    "packages/a": {
+      "name": "@mono/a",
+      "version": "0.1.0",
+      "dependencies": { "express": "^4.18.0" }
+    },
+    "node_modules/@mono/a": { "resolved": "packages/a", "link": true },
+    "node_modules/react": { "version": "18.2.0", "resolved": "https://registry.npmjs.org/react/-/react-18.2.0.tgz" },
+    "node_modules/loose-envify": { "version": "1.4.0" },
+    "node_modules/typescript": { "version": "5.4.5", "dev": true },
+    "node_modules/express": { "version": "4.18.2" },
+    "node_modules/express/node_modules/debug": { "version": "2.6.9" },
+    "node_modules/@babel/core": { "version": "7.24.0" },
+    "node_modules/string-width-cjs": { "name": "string-width", "version": "4.2.3" },
+    "node_modules/from-git": { "version": "1.0.0", "resolved": "git+ssh://git@github.com/o/r.git#abc" }
+  }
+}

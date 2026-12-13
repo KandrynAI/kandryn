@@ -14,4 +14,5 @@ export const StackProfileBackend = {
   dotnet: "dotnet",
   "java-spring": "java-spring",
   python: "python",
+  go: "go",
 } as const;

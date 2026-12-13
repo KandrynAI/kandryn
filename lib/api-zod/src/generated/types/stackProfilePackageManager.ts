@@ -16,4 +16,5 @@ export const StackProfilePackageManager = {
   gradle: "gradle",
   nuget: "nuget",
   pip: "pip",
+  go: "go",
 } as const;

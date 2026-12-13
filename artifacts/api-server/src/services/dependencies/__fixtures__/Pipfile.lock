@@ -1,0 +1,11 @@
+{
+  "_meta": { "requires": { "python_version": "3.11" }, "sources": [] },
+  "default": {
+    "flask": { "hashes": [], "version": "==3.0.2" },
+    "Werkzeug": { "version": "==3.0.1" },
+    "editable-thing": { "editable": true, "path": "." }
+  },
+  "develop": {
+    "pytest": { "version": "==8.0.0" }
+  }
+}

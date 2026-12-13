@@ -71,6 +71,11 @@ export type FailureCode =
   // The local vulnerability data (SD-1a): a source never loaded, or older than its limit.
   | "security_data_unavailable"
   | "security_data_stale"
+  // The dependency inventory (SD-1b): why a snapshot is failed or partial as a whole.
+  | "dependency_read_failed"
+  | "dependency_tree_unreadable"
+  | "dependency_tree_truncated"
+  | "dependency_read_interrupted"
   | "unknown";
 
 export interface FailureCopy {
@@ -270,6 +275,22 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "Vulnerability data is older than usual. Recent advisories may be missing.",
     action: "Kandryn retries automatically.",
   },
+  dependency_read_failed: {
+    sentence: "The dependency files could not be read.",
+    action: "Kandryn tries again on its next refresh, or read them again now.",
+  },
+  dependency_tree_unreadable: {
+    sentence: "The repository's file list could not be read, so its dependencies are unknown.",
+    action: "Check the repository's access token in Settings, then read the dependencies again.",
+  },
+  dependency_tree_truncated: {
+    sentence: "The repository has more files than the provider lists at once, so some dependency files may be missing.",
+    action: "The dependencies that were found are shown. Nothing needs to be done.",
+  },
+  dependency_read_interrupted: {
+    sentence: "A dependency read stopped before it finished.",
+    action: "Kandryn tries again on its next refresh.",
+  },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",
     action: RERUN,
@@ -287,6 +308,23 @@ export function describeFailure(code: unknown): FailureCopy {
   const c: FailureCode = isFailureCode(code) ? code : "unknown";
   return { code: c, ...FAILURE_COPY[c] };
 }
+
+/**
+ * Why one dependency file was not read in full (SD-1b), keyed on the reason
+ * code stored in `dependency_snapshots.manifests`. Never provider text.
+ */
+export const DEPENDENCY_MANIFEST_COPY: Record<
+  "not_found" | "too_large" | "read_failed" | "parse_failed" | "manifest_unsupported" | "unresolved" | "over_cap",
+  string
+> = {
+  not_found: "This file was listed but could not be found when it was read.",
+  too_large: "This file is larger than 10 MB and was not read.",
+  read_failed: "This file could not be read from the repository.",
+  parse_failed: "This file could not be understood, so its dependencies are unknown.",
+  manifest_unsupported: "Kandryn cannot read this kind of dependency file yet.",
+  unresolved: "Some versions in this file are set elsewhere, such as a parent or a shared file, and were not read.",
+  over_cap: "This file lists more dependencies than Kandryn stores; the rest were not read.",
+};
 
 /**
  * Why one file of a suggestion did not apply (0058), as a reviewer reads it.

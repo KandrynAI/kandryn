@@ -1,3 +1,5 @@
+import type { StackVersions } from "../services/dependencies/types.js";
+
 export type StackProfile = {
   frontend: string;
   backend: string;
@@ -5,6 +7,12 @@ export type StackProfile = {
   language: string;
   testFramework: string;
   packageManager: string;
+  /**
+   * Runtime and framework versions from the dependency inventory (SD-1b).
+   * Optional: detection never writes it, and a profile from before SD-1b has
+   * none. Every existing reader ignores it.
+   */
+  versions?: StackVersions;
 };
 
 /** Reads a file's text by repo path; returns null when unavailable/binary. */
@@ -41,6 +49,8 @@ const MAX_CONTENT_CHARS = 20_000;
  */
 export async function detectStack(filePaths: string[], readFile?: ReadFile): Promise<StackProfile> {
   const has = (pattern: string) => filePaths.some((f) => f.toLowerCase().includes(pattern));
+  // A Go module is named exactly go.mod; a substring test would also match "algo.mod".
+  const hasGoMod = filePaths.some((f) => f === "go.mod" || f.endsWith("/go.mod"));
 
   // Gather signal-file contents (best-effort; missing/binary files are skipped).
   let content = "";
@@ -120,7 +130,9 @@ export async function detectStack(filePaths: string[], readFile?: ReadFile): Pro
           ? "java-spring"
           : has("requirements.txt")
             ? "python"
-            : "nodejs",
+            : hasGoMod
+              ? "go"
+              : "nodejs",
 
     database,
 
@@ -130,7 +142,9 @@ export async function detectStack(filePaths: string[], readFile?: ReadFile): Pro
         ? "java"
         : has("requirements.txt")
           ? "python"
-          : has("tsconfig.json")
+          : hasGoMod
+            ? "go"
+            : has("tsconfig.json")
             ? "typescript"
             : "javascript",
 
@@ -144,7 +158,9 @@ export async function detectStack(filePaths: string[], readFile?: ReadFile): Pro
           ? "gradle"
           : has("requirements.txt")
             ? "pip"
-            : has("yarn.lock")
+            : hasGoMod
+              ? "go"
+              : has("yarn.lock")
               ? "yarn"
               : "npm",
   };

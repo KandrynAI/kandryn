@@ -15,4 +15,5 @@ export const StackProfileLanguage = {
   csharp: "csharp",
   java: "java",
   python: "python",
+  go: "go",
 } as const;

@@ -27,6 +27,7 @@ export const StackProfileBackend = {
   dotnet: "dotnet",
   "java-spring": "java-spring",
   python: "python",
+  go: "go",
 } as const;
 
 export type StackProfileDatabase =
@@ -50,6 +51,7 @@ export const StackProfileLanguage = {
   csharp: "csharp",
   java: "java",
   python: "python",
+  go: "go",
 } as const;
 
 export type StackProfileTestFramework =
@@ -76,6 +78,7 @@ export const StackProfilePackageManager = {
   gradle: "gradle",
   nuget: "nuget",
   pip: "pip",
+  go: "go",
 } as const;
 
 export interface StackProfile {
