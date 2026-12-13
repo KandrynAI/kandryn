@@ -1,6 +1,7 @@
 import type { StackProfile } from "./detector.js";
 import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import { buildStackAwarePrompt } from "../services/stackPromptBuilder.js";
+import { buildSecurityRulesBlock } from "../services/securityRules.js";
 
 type Task = {
   title: string;
@@ -88,6 +89,14 @@ A correct edit (note the \`search\` includes the signature line for uniqueness, 
 
 Respond ONLY with the JSON object, no additional text.`;
 
+// The security rules (SEC-2), shared with the Aegis scanner through one list.
+// After the stack section, before the task, identical for both agents. Only
+// the two generation prompts carry it: the planner, ranking, review and test
+// prompts are built elsewhere and never call this.
+function securitySection(): string {
+  return `${buildSecurityRulesBlock()}\n\n`;
+}
+
 function taskSection(task: Task): string {
   const context = task.contextPack?.trim() ? `${task.contextPack.trim()}\n\n` : "";
   const style = task.styleGuide?.trim() ? `${task.styleGuide.trim()}\n\n` : "";
@@ -106,7 +115,7 @@ export function buildPrompt(task: Task, codeContext: string, stack: StackProfile
 
   return `You are an expert software engineer specializing in ${stack.language}.
 
-${stackSection}${taskSection(task)}
+${stackSection}${securitySection()}${taskSection(task)}
 
 ## Code Context
 \`\`\`
@@ -138,7 +147,7 @@ export function buildPlanPrompt(task: Task, plan: ChangePlan, planContext: strin
 
   return `You are an expert software engineer specializing in ${stack.language}.
 
-${stackSection}${taskSection(task)}
+${stackSection}${securitySection()}${taskSection(task)}
 
 ## Change plan — implement EVERY file below
 ${planList}

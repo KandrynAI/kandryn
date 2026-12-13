@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
 import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
+import { scannerChecklist } from "./securityRules.js";
 import type {
   AegisScanResult,
   AegisFinding,
@@ -140,7 +141,7 @@ function extractJson(raw: string): unknown {
   return JSON.parse(cleaned);
 }
 
-const PER_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: AegisScanFile): string => `
+export const PER_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: AegisScanFile): string => `
 You are Aegis, a senior application security engineer.
 Your role is to scan ONE committed file for security vulnerabilities.
 
@@ -154,16 +155,7 @@ ${file.code.slice(0, 8000)}
 \`\`\`
 
 Perform a thorough security review of THIS FILE ONLY. Check for:
-- Injection vulnerabilities (SQL, NoSQL, command, LDAP, XPath)
-- Authentication and authorisation flaws
-- Hardcoded secrets, API keys, or credentials
-- Insecure data exposure or logging of sensitive values
-- Cryptographic weaknesses (weak algorithms, improper key handling)
-- Input validation failures
-- Dependency on vulnerable patterns
-- SSRF, XXE, or deserialization issues
-- Missing rate limiting on sensitive endpoints
-- OWASP Top 10 (2021) categories
+${scannerChecklist()}
 
 Be specific — reference actual variable names, function names, and
 line-level observations from the code above.
