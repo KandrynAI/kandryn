@@ -72,3 +72,53 @@ export function withAgentFailure(agent: string, code: FailureCode | null): SQL {
       SELECT jsonb_build_object('agent', ${agent}::text, 'code', ${code}::text) WHERE ${code}::text IS NOT NULL
     ) t)`;
 }
+
+/**
+ * Claim the security scan (SEC-1). The same conditional UPDATE as the review's:
+ * Postgres re-checks the WHERE clause when two requests race, so exactly one
+ * updates the row and only that one scans. The route used to read the status
+ * and then write "running" unconditionally.
+ *
+ * The claim's time is kept in `runs.security_scan` as `claimedAt`, merged into
+ * the stored result rather than replacing it: on "Scan again" the previous
+ * result is what the new findings are matched against so no tracker ticket is
+ * filed twice, and it is what the run keeps if the new scan fails. Readers gate
+ * on `security_scan_status = 'done'`.
+ *
+ * - `again` false: a finished scan is not taken (the route serves it).
+ * - `again` true: a finished scan is taken, unless its blocked gate was
+ *   overridden. An override is a recorded decision on the findings it was
+ *   shown; a new scan would leave that record describing a result the run no
+ *   longer has.
+ * - A claim younger than five minutes is never taken; an older one, or a
+ *   "running" row with no time (from before the time was kept), may be.
+ * - A first scan sets the gate to pending; while a previous result exists the
+ *   gate it set stands until the new result replaces it.
+ *
+ * RETURNING gives the row as claimed: `security_scan` still holds the previous
+ * result (plus `claimedAt`) on a scan again.
+ */
+export function claimSecuritySql(
+  runId: number,
+  userId: string,
+  again: boolean,
+  claimedAt: string,
+  staleBefore: string,
+): SQL {
+  return sql`UPDATE runs SET security_scan_status = 'running',
+      security_gate = CASE WHEN security_scan->>'gateDecision' IS NOT NULL
+                           THEN security_gate ELSE 'pending' END,
+      security_scan = CASE WHEN jsonb_typeof(security_scan) = 'object'
+                           THEN security_scan || jsonb_build_object('claimedAt', ${claimedAt}::text)
+                           ELSE jsonb_build_object('claimedAt', ${claimedAt}::text) END
+    WHERE id = ${runId} AND user_id = ${userId}
+      AND committed_suggestion_id IS NOT NULL
+      AND (${again}::boolean
+           OR NOT (security_scan_status IS NOT DISTINCT FROM 'done' AND security_scan IS NOT NULL))
+      AND NOT (security_scan_status IS NOT DISTINCT FROM 'done'
+               AND security_gate IS NOT DISTINCT FROM 'approved'
+               AND security_scan->>'gateDecision' IS NOT DISTINCT FROM 'blocked')
+      AND NOT (security_scan_status IS NOT DISTINCT FROM 'running'
+               AND COALESCE(security_scan->>'claimedAt', '') >= ${staleBefore})
+    RETURNING security_scan AS "securityScan", security_gate AS "securityGate"`;
+}

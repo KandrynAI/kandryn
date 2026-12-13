@@ -4,9 +4,14 @@ import { logger } from "../lib/logger.js";
 import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import { scannerChecklist } from "./securityRules.js";
+import { labelFinding, parseLineRef, prepareScanFile, type PreparedScanFile } from "./aegisRegions.js";
+import { gateSummary } from "../../../../shared/types/aegisCounts.js";
+import type { DiffHunk } from "../../../../shared/types/codeSuggestion.js";
 import type {
   AegisScanResult,
   AegisFinding,
+  AegisObservation,
+  AegisPartialFile,
   SecuritySeverity,
   OwaspCategory,
 } from "../../../../shared/types/aegisResult.js";
@@ -16,6 +21,15 @@ export interface AegisScanFile {
   filePath: string;
   code: string;
   language?: string;
+  /** How the change touched the file (SEC-1). Absent reads as an edit. */
+  op?: "create" | "edit";
+  /** The stored diff, which says which lines the change added (SEC-1). */
+  diff?: DiffHunk[] | null;
+}
+
+/** A file with what the scanner will be shown of it. */
+export interface PreparedAegisFile extends AegisScanFile {
+  prepared: PreparedScanFile;
 }
 
 export interface AegisInput {
@@ -117,21 +131,40 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+// lineRef: the runtime prompt asks for a number (SEC-1), the baseline prompt
+// for a string such as "L42". Both are read; the server decides what is usable.
+const LineRefSchema = z.union([z.string(), z.number()]).nullish();
+
 const FindingSchema = z.object({
   id: z.string().optional(),
+  // "info" is still accepted, because the baseline prompt still offers it and
+  // a model may return it anyway; the parser moves it to observations.
   severity: z.enum(["critical", "high", "medium", "low", "info"]),
   owasp: z.string().default("Other"),
   title: z.string().min(1),
   detail: z.string().default(""),
-  lineRef: z.string().optional(),
+  lineRef: LineRefSchema,
   remediation: z.string().default(""),
   cveRef: z.string().optional(),
+});
+const ObservationSchema = z.object({
+  title: z.string().min(1),
+  detail: z.string().default(""),
+  lineRef: LineRefSchema,
 });
 const ScanSchema = z.object({
   summary: z.string().default(""),
   findings: z.array(FindingSchema).default([]),
+  // A malformed observations list must not cost the file its scan: an
+  // unscanned file blocks the gate, and observations never gate.
+  observations: z.array(ObservationSchema).default([]).catch([]),
   gateReason: z.string().default(""),
 });
+
+function lineRefText(raw: string | number | null | undefined): string | undefined {
+  if (raw == null) return undefined;
+  return typeof raw === "number" ? `L${raw}` : raw;
+}
 
 function extractJson(raw: string): unknown {
   const cleaned = raw
@@ -141,7 +174,12 @@ function extractJson(raw: string): unknown {
   return JSON.parse(cleaned);
 }
 
-export const PER_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: AegisScanFile): string => `
+/**
+ * The whole-file prompt every scan used before SEC-1, kept byte for byte for
+ * the baseline scan (securityRules.test.ts pins it), whose findings must stay
+ * comparable with older baseline scans. The runtime scan uses PER_FILE_PROMPT.
+ */
+const WHOLE_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: AegisScanFile): string => `
 You are Aegis, a senior application security engineer.
 Your role is to scan ONE committed file for security vulnerabilities.
 
@@ -192,6 +230,86 @@ Rules:
 `;
 
 /**
+ * How the code is laid out for the scanner, said once in the prompt. The
+ * scanner is shown line numbers so its lineRef can be checked against what it
+ * was sent; it is never asked which findings the change introduced.
+ */
+const LAYOUT_NOTE =
+  "Each line starts with its line number in the committed file. A + after the number marks a line this change added or modified. " +
+  "A line with no number and a - was removed by this change; it is shown for context only.";
+
+function codeHeading(file: PreparedAegisFile): string {
+  if (file.prepared.mode === "whole") {
+    return file.prepared.op === "create"
+      ? `Committed code (a new file, shown whole). ${LAYOUT_NOTE}`
+      : `Committed code (the whole file). ${LAYOUT_NOTE}`;
+  }
+  return (
+    `Committed code (the parts of the file around the change, each with up to 40 unchanged lines either side; ` +
+    `a line reading ... separates parts). ${LAYOUT_NOTE}`
+  );
+}
+
+/**
+ * The runtime scan's prompt (SEC-1): the change itself, numbered and marked,
+ * instead of the file's first 8,000 characters. The checklist is the shared
+ * one (SEC-2), unchanged. INFO is no longer offered; notes that are not
+ * vulnerabilities have their own list, which is never counted.
+ */
+export const PER_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: PreparedAegisFile): string => `
+You are Aegis, a senior application security engineer.
+Your role is to scan ONE committed file for security vulnerabilities.
+
+Work item: ${item.itemTitle}
+File: ${file.filePath}
+Stack: ${item.stackDesc ?? "unknown"}
+
+${codeHeading(file)}
+\`\`\`${file.language ?? ""}
+${file.prepared.text}
+\`\`\`
+
+Perform a thorough security review of THIS FILE ONLY. Check for:
+${scannerChecklist()}
+
+Be specific — reference actual variable names, function names, and
+line-level observations from the code above.
+
+Severity definitions:
+  CRITICAL: exploitable immediately, critical data exposure or RCE
+  HIGH:     significant risk, likely to be exploited
+  MEDIUM:   moderate risk, requires specific conditions
+  LOW:      minor risk, defence-in-depth improvement
+
+Return ONLY a JSON object. No preamble. No markdown.
+
+{
+  "summary": "1-2 sentences on this file's security posture.",
+  "findings": [
+    {
+      "severity": "critical|high|medium|low",
+      "owasp": "A03:Injection",
+      "title": "Max 8 words describing the issue",
+      "detail": "2-3 sentences. Reference specific code.",
+      "lineRef": 42,
+      "remediation": "1-2 sentences. Concrete fix.",
+      "cveRef": "CVE-XXXX-XXXX (only if genuinely applicable)"
+    }
+  ],
+  "observations": [
+    { "title": "Max 8 words", "detail": "1-2 sentences.", "lineRef": 42 }
+  ]
+}
+
+Rules:
+- If no vulnerabilities: return an empty findings array.
+- lineRef is required on every finding: the number at the start of the line the issue is on.
+- Something worth noting that is not a vulnerability goes in observations, never in findings. Omit observations if there are none.
+- cveRef: omit the field entirely if not applicable (do not guess CVEs).
+- Return valid JSON only. No trailing commas.
+`;
+
+/**
  * The baseline variant of the per-file prompt.
  *
  * The runtime prompt frames the file as "ONE committed file" under a named work
@@ -202,7 +320,7 @@ Rules:
  * the two paths remain directly comparable.
  */
 export function baselineFilePrompt(file: AegisScanFile, stackDesc?: string): string {
-  return PER_FILE_PROMPT({ itemTitle: BASELINE_ITEM_TITLE, stackDesc }, file).replace(
+  return WHOLE_FILE_PROMPT({ itemTitle: BASELINE_ITEM_TITLE, stackDesc }, file).replace(
     "Your role is to scan ONE committed file for security vulnerabilities.",
     "Your role is to scan ONE file of an existing codebase for security vulnerabilities.",
   ).replace("Committed code:", "Source:");
@@ -237,14 +355,22 @@ function lineRefPath(lineRef: string | undefined): string | null {
 export interface PerFileScan {
   filePath: string;
   summary: string;
+  /** Never "info": the parser moves those to observations. */
   findings: Array<Omit<AegisFinding, "id">>;
+  observations?: AegisObservation[];
+  /**
+   * The same informational notes in their original shape, for the baseline
+   * scan, which keeps storing them as it always has (they stop counting there
+   * at read time). The runtime scan uses `observations`.
+   */
+  infoNotes?: Array<Omit<AegisFinding, "id">>;
 }
 
 /** Scan a single file. Throws (→ counted as unscanned) on error/timeout/parse-fail. */
 async function scanOneFile(
   client: Anthropic,
   item: { itemTitle: string; stackDesc?: string },
-  file: AegisScanFile,
+  file: PreparedAegisFile,
   model: string,
 ): Promise<PerFileScan> {
   const response = await withTimeout(
@@ -289,25 +415,50 @@ export function parseFileScan(raw: string, filePath: string): PerFileScan {
   // filePath is assigned from the scanned file — never model-tagged — so a
   // finding can never be attached to a neighbouring file. lineRef is only
   // checked to log how reliably the model references its own file.
+  //
+  // An "info" finding is an observation whatever the prompt offered (SEC-1):
+  // it is never counted and never gates, so it never sits among findings.
   let mismatches = 0;
-  const findings = parsed.findings.map((f) => {
-    const refPath = lineRefPath(f.lineRef);
+  const findings: PerFileScan["findings"] = [];
+  const observations: AegisObservation[] = [];
+  const infoNotes: Array<Omit<AegisFinding, "id">> = [];
+  for (const f of parsed.findings) {
+    const lineRef = lineRefText(f.lineRef);
+    if (f.severity === "info") {
+      observations.push({ filePath, title: f.title, detail: f.detail, ...(lineRef ? { lineRef } : {}) });
+      infoNotes.push({
+        severity: "info",
+        owasp: f.owasp as OwaspCategory,
+        filePath,
+        title: f.title,
+        detail: f.detail,
+        lineRef,
+        remediation: f.remediation,
+        cveRef: f.cveRef,
+      });
+      continue;
+    }
+    const refPath = lineRefPath(lineRef);
     if (refPath && refPath !== filePath && !filePath.endsWith(refPath)) mismatches++;
-    return {
+    findings.push({
       severity: f.severity as SecuritySeverity,
       owasp: f.owasp as OwaspCategory,
       filePath,
       title: f.title,
       detail: f.detail,
-      lineRef: f.lineRef,
+      lineRef,
       remediation: f.remediation,
       cveRef: f.cveRef,
-    };
-  });
+    });
+  }
+  for (const o of parsed.observations) {
+    const lineRef = lineRefText(o.lineRef);
+    observations.push({ filePath, title: o.title, detail: o.detail, ...(lineRef ? { lineRef } : {}) });
+  }
   if (mismatches > 0) {
     logger.warn({ filePath, mismatches, total: findings.length }, "Aegis lineRef path disagreed with the scanned file");
   }
-  return { filePath, summary: parsed.summary, findings };
+  return { filePath, summary: parsed.summary, findings, observations, infoNotes };
 }
 
 /**
@@ -327,13 +478,18 @@ export async function runAegisScan(
   creds: { anthropicApiKey?: string },
   // The per-file scanner is injectable so the fail-closed gate can be unit-tested
   // without the model. Defaults to a real scan on the resolved model.
-  deps?: { scanFile?: (file: AegisScanFile, model: string) => Promise<PerFileScan> },
+  deps?: { scanFile?: (file: PreparedAegisFile, model: string) => Promise<PerFileScan> },
 ): Promise<AegisScanResult> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
   const item = { itemTitle: input.itemTitle, stackDesc: input.stackDesc };
   const scanFile =
-    deps?.scanFile ?? ((f: AegisScanFile, model: string) => scanOneFile(client, item, f, model));
+    deps?.scanFile ?? ((f: PreparedAegisFile, model: string) => scanOneFile(client, item, f, model));
   const filesTotal = input.files.length;
+  // What each file's scanner is shown, decided once, before any call (SEC-1).
+  const files: PreparedAegisFile[] = input.files.map((f) => ({
+    ...f,
+    prepared: prepareScanFile({ filePath: f.filePath, op: f.op ?? "edit", content: f.code, diff: f.diff }),
+  }));
 
   // Deterministic fault injection for exercising the fail-closed gate on a real
   // run (default OFF — unset in production). When AEGIS_FORCE_FAIL_PATH is set,
@@ -343,7 +499,7 @@ export async function runAegisScan(
   const forceFailPath = process.env.AEGIS_FORCE_FAIL_PATH?.trim();
   const runScan =
     (model: string) =>
-    (f: AegisScanFile): Promise<PerFileScan> =>
+    (f: PreparedAegisFile): Promise<PerFileScan> =>
       forceFailPath && f.filePath.includes(forceFailPath)
         ? Promise.reject(new Error(`AEGIS_FORCE_FAIL_PATH matched "${f.filePath}" — forced scan failure (test hook).`))
         : scanFile(f, model);
@@ -355,7 +511,7 @@ export async function runAegisScan(
   const [defaultModel, zdrModel] = await Promise.all([getModel("aegis"), getModel("aegis_zdr")]);
   let model = defaultModel;
   let modelFallbackReason: string | null = null;
-  let results = await mapWithConcurrency(input.files, SCAN_CONCURRENCY, runScan(model));
+  let results = await mapWithConcurrency(files, SCAN_CONCURRENCY, runScan(model));
 
   // Retention is an organisation-wide setting, so a Covered Model is out of
   // reach for every file or for none. Falling back only on a clean sweep keeps
@@ -373,7 +529,7 @@ export async function runAegisScan(
     modelFallbackReason =
       `Aegis's default model requires 30-day data retention, which this Anthropic organisation does not have. ` +
       `Scanned with its zero-retention fallback model instead.`;
-    results = await mapWithConcurrency(input.files, SCAN_CONCURRENCY, runScan(model));
+    results = await mapWithConcurrency(files, SCAN_CONCURRENCY, runScan(model));
 
     if (retentionBlocked(results)) {
       throw new AegisModelUnavailableError(
@@ -390,12 +546,27 @@ export async function runAegisScan(
   const refusedFiles: string[] = [];
   const summaries: string[] = [];
   const rawFindings: Array<Omit<AegisFinding, "id">> = [];
+  const observations: AegisObservation[] = [];
+  const partialFiles: AegisPartialFile[] = [];
   results.forEach((r, i) => {
-    const path = input.files[i].filePath;
+    const path = files[i].filePath;
+    const prepared = files[i].prepared;
     if (r.status === "fulfilled") {
       scannedFiles.push(path);
       if (r.value.summary) summaries.push(`${path}: ${r.value.summary}`);
-      rawFindings.push(...r.value.findings);
+      // The label is the server's: a line the scanner names is checked against
+      // what it was sent, then placed against the stored diff (SEC-1). A line
+      // it was not sent is no usable location, so it is dropped from lineRef.
+      for (const f of r.value.findings) {
+        const line = parseLineRef(f.lineRef);
+        const origin = labelFinding(prepared, line);
+        const usable = line != null && origin !== "unknown";
+        const { lineRef: _raw, ...rest } = f;
+        rawFindings.push({ ...rest, ...(usable ? { line, lineRef: `L${line}` } : {}), origin });
+      }
+      observations.push(...(r.value.observations ?? []));
+      // Partly scanned still counts as scanned for the gate (decision 3).
+      if (prepared.partial) partialFiles.push(prepared.partial);
     } else {
       unscannedFiles.push(path);
       if (r.reason instanceof AegisRefusalError) refusedFiles.push(path);
@@ -403,15 +574,21 @@ export async function runAegisScan(
     }
   });
 
-  // Stable, sequential ids across the union of findings.
-  const findings: AegisFinding[] = rawFindings.map((f, i) => ({ id: `aegis-${String(i + 1).padStart(3, "0")}`, ...f }));
+  // Stable, sequential ids across the union of findings. Informational notes
+  // never reach here (the parser moves them), so every count below is of
+  // findings that count.
+  const findings: AegisFinding[] = rawFindings
+    .filter((f) => f.severity !== "info")
+    .map((f, i) => ({ id: `aegis-${String(i + 1).padStart(3, "0")}`, ...f }));
 
   const criticalCount = findings.filter((f) => f.severity === "critical").length;
   const highCount = findings.filter((f) => f.severity === "high").length;
   const mediumCount = findings.filter((f) => f.severity === "medium").length;
   const lowCount = findings.filter((f) => f.severity === "low").length;
 
-  // FAIL CLOSED: unscanned files block regardless of findings.
+  // FAIL CLOSED: unscanned files block regardless of findings. The decision
+  // reads every critical or high finding in the file, wherever it is: SEC-1
+  // changed what is counted and shown, never what blocks.
   const blockedByCoverage = unscannedFiles.length > 0;
   const blockedByFindings = criticalCount > 0 || highCount > 0;
   const gateDecision: "approved" | "blocked" = blockedByCoverage || blockedByFindings ? "blocked" : "approved";
@@ -422,13 +599,13 @@ export async function runAegisScan(
       : "";
   const gateReason = blockedByCoverage
     ? `Could not scan ${unscannedFiles.length} of ${filesTotal} file(s): ${unscannedFiles.join(", ")}.${refusedNote} Gate blocked (fail-closed).`
-    : blockedByFindings
-      ? `${criticalCount} critical, ${highCount} high finding(s) across ${scannedFiles.length} file(s).`
-      : `${findings.length} finding(s) across ${scannedFiles.length} file(s), none critical/high.`;
+    : gateSummary({ findings, gateDecision, gateReason: "", partialFiles });
 
   return {
     summary: summaries.join("\n") || "No security-relevant findings.",
     findings,
+    observations,
+    partialFiles,
     criticalCount,
     highCount,
     mediumCount,
@@ -443,4 +620,41 @@ export async function runAegisScan(
     modelFallbackReason,
     generatedAt: new Date().toISOString(),
   };
+}
+
+/** What a finding carries from the tracker and remediation, kept across a scan again. */
+const CARRIED = ["plmTicketUrl", "plmTicketKey", "pushedToBoard", "remediationRunId", "remediationStatus"] as const;
+
+function owaspId(o: string | undefined): string {
+  return (o ?? "").split(":")[0].trim().toUpperCase();
+}
+
+/**
+ * A scan again must not file a second tracker ticket for a finding that
+ * already has one (SEC-1). Before SEC-1 a finished scan could not be run
+ * again, which was the only thing keeping tickets single; this is what does it
+ * now. Each new finding takes the ticket and remediation fields of a previous
+ * finding in the same file with the same OWASP category, at a line within 3
+ * of it or, when either has no line, with the same title. Each previous
+ * finding is used once. Pure; returns new objects.
+ */
+export function carryForwardFindings(previous: readonly AegisFinding[], next: readonly AegisFinding[]): AegisFinding[] {
+  const used = new Set<number>();
+  const prevLine = (f: AegisFinding): number | null => f.line ?? parseLineRef(f.lineRef);
+  return next.map((f) => {
+    const line = f.line ?? null;
+    const title = f.title.trim().toLowerCase();
+    const i = previous.findIndex((p, k) => {
+      if (used.has(k) || p.filePath !== f.filePath || owaspId(p.owasp) !== owaspId(f.owasp)) return false;
+      if (!CARRIED.some((key) => p[key] != null)) return false;
+      const pl = prevLine(p);
+      if (line != null && pl != null) return Math.abs(line - pl) <= 3;
+      return p.title.trim().toLowerCase() === title;
+    });
+    if (i < 0) return { ...f };
+    used.add(i);
+    const carried: Partial<AegisFinding> = {};
+    for (const key of CARRIED) if (previous[i][key] != null) Object.assign(carried, { [key]: previous[i][key] });
+    return { ...f, ...carried };
+  });
 }

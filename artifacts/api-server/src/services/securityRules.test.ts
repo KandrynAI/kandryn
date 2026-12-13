@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PER_FILE_PROMPT, baselineFilePrompt } from "./aegisService.js";
+import { PER_FILE_PROMPT, baselineFilePrompt, type PreparedAegisFile } from "./aegisService.js";
+import { prepareScanFile } from "./aegisRegions.js";
+import { computeFileDiff } from "./diffService.js";
 import {
   SECURITY_RULES,
   SECURITY_RULES_HEADING,
@@ -28,8 +30,29 @@ const fixture = (name: string) => readFileSync(join(here, "__fixtures__", name),
 const FILE = { filePath: "src/routes/payments.ts", code: "export const x = 1;\n", language: "typescript" };
 const ITEM = { itemTitle: "Add refund endpoint", stackDesc: "TypeScript · Express" };
 
-test("the scanner prompt is byte-for-byte what it was before SEC-2", () => {
-  assert.equal(PER_FILE_PROMPT(ITEM, FILE), fixture("aegisScannerPrompt.txt"));
+// SEC-1 changed the runtime prompt on purpose (the change, numbered, instead
+// of the file's first 8,000 characters; no INFO; an observations list), so it
+// is re-pinned here from this input. The checklist inside it is held to the
+// baseline fixture's, which did not move.
+const BEFORE = "export const x = 0;\nexport const y = 2;\n";
+const PREPARED: PreparedAegisFile = {
+  ...FILE,
+  op: "edit",
+  prepared: prepareScanFile({
+    filePath: FILE.filePath,
+    op: "edit",
+    content: "export const x = 1;\nexport const y = 2;\n",
+    diff: computeFileDiff(BEFORE, "export const x = 1;\nexport const y = 2;\n").hunks,
+  }),
+};
+
+test("the scanner prompt is byte-for-byte the pinned SEC-1 prompt", () => {
+  assert.equal(PER_FILE_PROMPT(ITEM, PREPARED), fixture("aegisScannerPrompt.txt"));
+});
+
+test("the runtime scanner's checklist is the baseline's, character for character", () => {
+  const block = (p: string) => p.slice(p.indexOf("Check for:"), p.indexOf("Be specific"));
+  assert.equal(block(PER_FILE_PROMPT(ITEM, PREPARED)), block(fixture("aegisBaselinePrompt.txt")));
 });
 
 test("the baseline scanner prompt is byte-for-byte what it was before SEC-2", () => {
@@ -37,7 +60,7 @@ test("the baseline scanner prompt is byte-for-byte what it was before SEC-2", ()
 });
 
 test("the scanner checklist is rendered from the shared list, not a copy", () => {
-  assert.ok(PER_FILE_PROMPT(ITEM, FILE).includes(`Check for:\n${scannerChecklist()}\n\nBe specific`));
+  assert.ok(PER_FILE_PROMPT(ITEM, PREPARED).includes(`Check for:\n${scannerChecklist()}\n\nBe specific`));
   const src = readFileSync(join(here, "aegisService.ts"), "utf8");
   for (const r of SECURITY_RULES) assert.ok(!src.includes(r.scanner), `aegisService.ts still holds "${r.scanner}"`);
 });

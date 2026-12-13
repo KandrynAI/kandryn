@@ -20,6 +20,7 @@ import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
 import { anyBehaviorPreparing } from "@/lib/behaviorTable";
 import { isJiraItem, veriaCoverageNote } from "@/lib/acceptanceCriteria";
+import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originLabel, partialLines } from "@/lib/securityScanView";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { useAuth } from "@clerk/react";
 import { useTeam } from "@/context/TeamContext";
@@ -460,15 +461,18 @@ export default function RunDetailPage() {
     }
   };
 
-  const onAegis = async () => {
+  const onAegis = async (again = false) => {
     setAegisLoading(true);
     try {
-      await runAegisScan(runId);
+      await runAegisScan(runId, again);
       toast({ title: "Aegis scan complete." });
       await load(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 202) {
         toast({ title: "Aegis is already scanning." });
+      } else if (err instanceof ApiError && err.status === 409 && again) {
+        // The server's own sentence: an overridden gate is not scanned again.
+        toast({ title: err.message, variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 409) {
         toast({ title: "Commit a suggestion before running Aegis.", variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 424) {
@@ -1163,6 +1167,14 @@ const SEV_BADGE: Record<string, { bg: string; fg: string }> = {
 
 type FindingLocalState = { pushed?: boolean; runId?: number; status?: string };
 
+// The origin tag says it in words; the colour only reinforces it. A finding
+// with no usable location counts as new, and is a caution, so amber.
+const ORIGIN_COLOR: Record<"introduced" | "existing" | "unknown", string> = {
+  introduced: "var(--c-blue)",
+  existing: "var(--c-ink-4)",
+  unknown: "var(--c-amber)",
+};
+
 function AegisFindingRow({
   f, last, selectable, selected, onToggle, remediating, state, defaultIssueType, onPush, onRemediate, navigate,
 }: {
@@ -1193,7 +1205,14 @@ function AegisFindingRow({
       <span style={{ alignSelf: "start", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", padding: "2px 6px", borderRadius: 3, background: sev.bg, color: sev.fg, textAlign: "center" }}>{f.severity}</span>
       <span style={{ alignSelf: "start", fontFamily: "var(--mono)", fontSize: 12, color: "var(--c-ink-4)" }}>{(f.owasp || "").split(":")[0] || "—"}</span>
       <div>
-        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ink)" }}>{f.title}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--c-ink)" }}>{f.title}</span>
+          {originLabel(f.origin) && (
+            <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 3, border: "1px solid currentColor", color: ORIGIN_COLOR[f.origin ?? "introduced"] }}>
+              {originLabel(f.origin)}
+            </span>
+          )}
+        </div>
         <div style={{ fontSize: 12, color: "var(--c-ink-3)", lineHeight: 1.5, marginTop: 3 }}>{f.detail}</div>
         {(f.filePath || f.lineRef) && (
           <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--c-ink-4)", marginTop: 4 }} title={f.filePath}>
@@ -1270,7 +1289,7 @@ function AegisFindingRow({
 function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
   run: Run;
   runId: number;
-  onScan: () => void;
+  onScan: (again?: boolean) => void;
   scanning: boolean;
   navigate: (to: string) => void;
   onChanged: () => void;
@@ -1310,7 +1329,10 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
   }, [runId, status]);
   useEffect(loadOverrides, [loadOverrides]);
 
-  const findings = scan?.findings ?? [];
+  // New findings first, then any from before findings were placed, then those
+  // already in the file (SEC-1). Informational notes arrive as observations.
+  const findings = orderFindings(scan?.findings ?? []);
+  const observations = scan?.observations ?? [];
   const selectableIds = findings
     .filter((f) => f.severity !== "info" && !(f.pushedToBoard || f.plmTicketKey || findingStates[f.id]?.pushed))
     .map((f) => f.id);
@@ -1394,7 +1416,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
     return (
       <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
         {header(
-          <button className="bm-ghost" onClick={onScan} disabled={scanning}>
+          <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
             {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><ShieldAlert size={14} />Run Aegis security scan</>}
           </button>,
         )}
@@ -1421,7 +1443,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
         {header(
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Aegis scan failed.</span>
-            <button className="bm-ghost" onClick={onScan} disabled={scanning}>
+            <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
               {scanning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
             </button>
           </span>,
@@ -1436,9 +1458,16 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
   const unscanned = scan.unscannedFiles ?? [];
   const filesTotal = scan.filesTotal ?? scan.filesScanned ?? undefined;
   const coverage = filesTotal != null ? `${scan.filesScanned ?? 0}/${filesTotal} file(s) scanned` : null;
+  const partial = partialLines(scan);
   return (
     <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
-      {header()}
+      {header(
+        canScanAgain(run) ? (
+          <button className="bm-ghost" onClick={() => onScan(true)} disabled={scanning}>
+            {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><RotateCcw size={12} />Scan again</>}
+          </button>
+        ) : undefined,
+      )}
 
       {blocked ? (
         <div style={{ background: "var(--c-red-bg)", border: "2px solid var(--c-red)", padding: "12px 16px", borderRadius: 4, marginBottom: 14, animation: "bmrise 0.3s ease-out both" }}>
@@ -1452,7 +1481,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
           </div>
           {unscanned.length > 0 && (
             <div style={{ fontSize: 12, color: "var(--c-red)", marginTop: 8, borderTop: "1px solid var(--c-red)", paddingTop: 6 }}>
-              <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed. Re-run Aegis to retry:
+              <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed. Use Scan again to retry:
               <div style={{ fontFamily: "var(--mono)", fontSize: 11, marginTop: 3 }}>{unscanned.join(", ")}</div>
             </div>
           )}
@@ -1465,7 +1494,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
       ) : (
         <div style={{ background: "var(--c-green-bg)", border: "1px solid var(--c-green)", padding: "10px 14px", borderRadius: 4, marginBottom: 14, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <ShieldCheck size={14} style={{ color: "var(--c-green)" }} />
-          <span style={{ fontSize: 13, color: "var(--c-green)" }}>Security gate approved · {scan.findings.length} finding(s)</span>
+          <span style={{ fontSize: 13, color: "var(--c-green)" }}>{scan.gateReason}</span>
           {coverage && <span style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--c-green)", marginLeft: "auto" }}>{coverage}</span>}
         </div>
       )}
@@ -1486,6 +1515,12 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
         </div>
       )}
 
+      {/* A partly scanned file counts as scanned for the gate; what was left
+          out is said here, in amber, with its lines (SEC-1). */}
+      {partial.map((line) => (
+        <div key={line} style={{ fontSize: 12, color: "var(--c-amber)", marginTop: -6, marginBottom: 10 }}>{line}</div>
+      ))}
+
       {findings.length > 0 && (
         <>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 10, borderBottom: "1px solid var(--c-border)", marginBottom: 8 }}>
@@ -1496,7 +1531,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
                 disabled={selectableIds.length === 0}
               />
               <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                Aegis findings · {findings.length} finding{findings.length === 1 ? "" : "s"}
+                Aegis findings · {findingsHeader(findings)}
               </span>
             </label>
             {selected.size > 0 && (
@@ -1523,6 +1558,23 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
             />
           ))}
         </>
+      )}
+
+      {observations.length > 0 && (
+        <details style={{ marginTop: 10 }}>
+          <summary style={{ cursor: "pointer", fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+            {observationsTitle(observations.length)}
+          </summary>
+          {observations.map((o, i) => (
+            <div key={`${o.filePath}-${i}`} style={{ padding: "8px 0", borderBottom: i === observations.length - 1 ? "none" : "1px solid var(--c-border)" }}>
+              <div style={{ fontSize: 13, color: "var(--c-ink-2)" }}>{o.title}</div>
+              {o.detail && <div style={{ fontSize: 12, color: "var(--c-ink-3)", lineHeight: 1.5, marginTop: 3 }}>{o.detail}</div>}
+              <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--c-ink-4)", marginTop: 4 }} title={o.filePath}>
+                {o.filePath.split("/").pop() ?? o.filePath}
+              </div>
+            </div>
+          ))}
+        </details>
       )}
 
       {/* Deliberately the last thing in the section, below every finding and

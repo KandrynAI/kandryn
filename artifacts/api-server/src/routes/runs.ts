@@ -9,7 +9,7 @@ import { loadRunPlanDTO } from "../services/planningService.js";
 import { GitService } from "../services/gitService.js";
 import { getConfigs } from "../services/configService.js";
 import { runVeriaReview, buildVeriaRemediationDraft, VeriaError } from "../services/veriaService.js";
-import { AegisModelUnavailableError, runAegisScan } from "../services/aegisService.js";
+import { AegisModelUnavailableError, carryForwardFindings, runAegisScan } from "../services/aegisService.js";
 import {
   createAegisPlmTicket,
   ensureFindingTask,
@@ -24,6 +24,8 @@ import { suggestionPrimaryFile, loadFilesForSuggestions, loadSuggestionFiles } f
 import { syncProject } from "../services/syncService.js";
 import type { PlmProvider } from "../services/plmWrite.js";
 import type { AegisScanResult } from "../../../../shared/types/aegisResult.js";
+import type { DiffHunk } from "../../../../shared/types/codeSuggestion.js";
+import { gateSummary, normalizeAegisScan, originLabel } from "../../../../shared/types/aegisCounts.js";
 import { runNarratia } from "../services/narratiaService.js";
 import { pushAsMarkdown, pushToConfluence, pushToNotion } from "../services/narratiaPushService.js";
 import type { RunbookTarget } from "../../../../shared/types/narratiaResult.js";
@@ -46,6 +48,7 @@ import {
 import {
   claimReviewSql,
   claimRunbookSql,
+  claimSecuritySql,
   NARRATIA_AGENT,
   REVIEW_CLAIM_STALE_MS,
   VERIA_AGENT,
@@ -62,6 +65,9 @@ const IdParam = z.object({ id: z.coerce.number().int().positive() });
 const WorkItemIdParam = z.object({ id: z.coerce.number().int().positive() });
 
 const MAX_SCHEDULE_DAYS = 30;
+
+/** POST /runs/:id/security. `again` replaces a finished scan ("Scan again", SEC-1). */
+const SecurityScanBody = z.object({ again: z.boolean().optional() });
 const MAX_PENDING_SCHEDULED = 20;
 
 const CreateRunBody = z.object({
@@ -1306,27 +1312,62 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
     res.status(409).json({ error: "Aegis requires a committed run. Commit a suggestion first." });
     return;
   }
-  if (run.securityScanStatus === "done" && run.securityScan) {
-    res.status(200).json({ scan: run.securityScan });
-    return;
-  }
-  if (run.securityScanStatus === "running") {
-    res.status(202).json({ message: "Aegis is already scanning." });
+  // "Scan again" (SEC-1): a finished scan is replaced only when asked for.
+  const again = SecurityScanBody.safeParse(req.body ?? {}).data?.again === true;
+  if (again && run.securityGate === "approved" && run.securityScan?.gateDecision === "blocked") {
+    res.status(409).json({
+      error: "This security gate was overridden. The override stands on the findings it was given, so this run cannot be scanned again.",
+    });
     return;
   }
 
-  // Mark running before the AI call (prevents double-dispatch).
-  await db
-    .update(runsTable)
-    .set({ securityScanStatus: "running", securityGate: "pending" })
-    .where(eq(runsTable.id, runId));
+  // Claim before any model call: one conditional UPDATE, so of two requests
+  // racing here exactly one scans (SEC-1; the review's claim pattern). The row
+  // it returns still holds the previous result on a scan again.
+  const claimedAt = new Date();
+  const staleBefore = new Date(claimedAt.getTime() - REVIEW_CLAIM_STALE_MS);
+  const claim = await db.execute(
+    claimSecuritySql(runId, req.userId, again, claimedAt.toISOString(), staleBefore.toISOString()),
+  );
+  const claimRows = (Array.isArray(claim) ? claim : (claim as { rows?: unknown[] }).rows ?? []) as Array<{
+    securityScan: (AegisScanResult & { claimedAt?: string }) | null;
+    securityGate: "approved" | "blocked" | "pending" | null;
+  }>;
+  if (claimRows.length !== 1) {
+    const [now] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
+    if (now?.securityScanStatus === "done" && now.securityScan) {
+      res.status(200).json({ scan: normalizeAegisScan(now.securityScan) });
+      return;
+    }
+    res.status(202).json({ message: "Aegis is already scanning." });
+    return;
+  }
+  // The previous result, without the claim's time; null on a first scan.
+  const previous: AegisScanResult | null = (() => {
+    const stored = claimRows[0].securityScan;
+    if (!stored || typeof stored.gateDecision !== "string") return null;
+    const { claimedAt: _c, ...rest } = stored;
+    return rest as AegisScanResult;
+  })();
+  const previousGate = claimRows[0].securityGate;
+  // A scan that did not finish: a first scan leaves no result and no gate, as
+  // before; a scan again keeps the previous result and its gate.
+  const scanFailed = () =>
+    db
+      .update(runsTable)
+      .set(
+        previous
+          ? { securityScanStatus: "done", securityScan: previous, securityGate: previousGate }
+          : { securityScanStatus: "failed", securityScan: null, securityGate: null },
+      )
+      .where(eq(runsTable.id, runId));
 
   const [suggestion] = await db
     .select()
     .from(suggestionsTable)
     .where(eq(suggestionsTable.id, run.committedSuggestionId));
   if (!suggestion) {
-    await db.update(runsTable).set({ securityScanStatus: "failed" }).where(eq(runsTable.id, runId));
+    await scanFailed();
     res.status(404).json({ error: "Committed suggestion record not found." });
     return;
   }
@@ -1350,22 +1391,29 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   const creds = await resolveGitCreds(req.userId);
   const agentKey = await resolveModelKey(req.userId, "anthropic");
   if (!agentKey.key) {
-    await db.update(runsTable).set({ securityScanStatus: "failed", securityGate: null }).where(eq(runsTable.id, runId));
+    await scanFailed();
     res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
     return;
   }
 
   // Every changed file is scanned independently (fail-closed gate). Deletions
-  // have no content to scan and are excluded from coverage.
+  // have no content to scan and are excluded from coverage. Non-code files are
+  // scanned too. The op and the stored diff say which lines the change added,
+  // which is what the scanner is shown and what each finding is placed against.
   const scanFiles = (await loadSuggestionFiles(suggestion.id))
     .filter((f) => f.op !== "delete" && f.content)
-    .map((f) => ({ filePath: f.filePath, code: f.content }));
+    .map((f) => ({
+      filePath: f.filePath,
+      code: f.content,
+      op: f.op === "create" ? ("create" as const) : ("edit" as const),
+      diff: (f.diff ?? null) as DiffHunk[] | null,
+    }));
 
   const aegisEmitter = createRunEmitter({ runId, userId: run.userId, projectId: run.projectId });
   const aegisStart = Date.now();
   aegisEmitter.emit({ agent: "aegis", type: "stage.started", data: { stage: "security" } });
   try {
-    const scan = await runAegisScan(
+    const fresh = await runAegisScan(
       {
         itemTitle: workItem?.title ?? "Untitled work item",
         itemType: workItem?.itemType ?? workItem?.type ?? "task",
@@ -1375,6 +1423,11 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       },
       { anthropicApiKey: agentKey.key },
     );
+    // On a scan again, findings that already have a ticket or a remediation
+    // run keep them, so the loop below files no ticket twice.
+    const scan: AegisScanResult = previous
+      ? { ...fresh, findings: carryForwardFindings(normalizeAegisScan(previous).findings, fresh.findings) }
+      : fresh;
 
     // File PLM tickets for High/Critical findings (best-effort; never fatal).
     const canFilePlm =
@@ -1385,6 +1438,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       const issueTypePref = await getAegisIssueTypePref(req.userId, project.teamId);
       for (const finding of scan.findings) {
         if (finding.severity !== "critical" && finding.severity !== "high") continue;
+        if (finding.plmTicketKey) continue;
         const ticket = await createAegisPlmTicket({
           finding,
           parentExternalId: workItem.externalId as string,
@@ -1452,14 +1506,15 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
 
     // Post the GitHub commit status check (the stop-gate signal). An unscanned
     // file blocks and its paths go in the check output — never a silent pass.
+    // Re-posted on a scan again, so the pull request reads the newest result.
     if (repo && repo.url && run.commitHash) {
       const unscannedNames = scan.unscannedFiles.map((p) => p.split("/").pop()).join(", ");
+      // Worded from the gate decision the scan made (SEC-1): new findings and
+      // findings already in the file, never informational notes.
       const gateDesc =
-        scan.gateDecision === "blocked"
-          ? scan.unscannedFiles.length > 0
-            ? `Blocked: could not scan ${scan.unscannedFiles.length}/${scan.filesTotal} file(s): ${unscannedNames}`
-            : `Blocked: ${scan.highCount} high, ${scan.criticalCount} critical across ${scan.filesScanned} file(s)`
-          : `Approved: ${scan.filesScanned}/${scan.filesTotal} file(s) scanned, ${scan.findings.length} finding(s)`;
+        scan.gateDecision === "blocked" && scan.unscannedFiles.length > 0
+          ? `Blocked: could not scan ${scan.unscannedFiles.length}/${scan.filesTotal} file(s): ${unscannedNames}`
+          : gateSummary(scan);
       const posted = await postSecurityStatus({
         repoUrl: repo.url,
         commitHash: run.commitHash,
@@ -1490,6 +1545,9 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       entityId: run.id,
       metadata: {
         gateDecision: scan.gateDecision,
+        // A scan again replaces a decision; the one it replaced is kept here.
+        ...(previous ? { rescan: true, previousGateDecision: previous.gateDecision, previousGate } : {}),
+        partiallyScannedFiles: (scan.partialFiles ?? []).map((p) => p.filePath),
         criticalCount: scan.criticalCount,
         highCount: scan.highCount,
         filesScanned: scan.filesScanned,
@@ -1501,7 +1559,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(200).json({ scan });
+    res.status(200).json({ scan: normalizeAegisScan(scan) });
   } catch (err) {
     // A model the organisation cannot reach is a configuration problem, not a
     // security judgement. Writing a blocked gate here would post a red check to
@@ -1510,7 +1568,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
     // 424 above, and deliberately no gate state and no status check.
     if (err instanceof AegisModelUnavailableError) {
       req.log.warn({ runId }, "Aegis unavailable: models are retention-gated for this organisation");
-      await db.update(runsTable).set({ securityScanStatus: "failed", securityGate: null }).where(eq(runsTable.id, runId));
+      await scanFailed();
       // No gate event: the scan never started, so there is no decision to
       // record. Same reasoning as the deliberate absence of a status check.
       aegisEmitter.emit({
@@ -1527,7 +1585,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       return;
     }
     req.log.error({ err }, "Aegis scan failed");
-    await db.update(runsTable).set({ securityScanStatus: "failed", securityGate: null }).where(eq(runsTable.id, runId));
+    await scanFailed();
     aegisEmitter.emit({
       agent: "aegis",
       type: "stage.failed",
@@ -1644,7 +1702,12 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     if (f.type === "gap" || f.type === "risk") veriaFindings.push(`${f.type.toUpperCase()}: ${f.title} — ${f.detail}`);
   });
   const aegisFindings: string[] =
-    run.securityScan?.findings?.map((f) => `${f.severity.toUpperCase()} (${f.owasp}): ${f.title}${f.plmTicketKey ? ` → ${f.plmTicketKey}` : ""}`) ?? [];
+    // Informational notes are not findings (SEC-1); each finding says whether
+    // the change introduced it or it was already in the file.
+    (run.securityScan ? normalizeAegisScan(run.securityScan).findings : []).map((f) => {
+      const where = originLabel(f.origin);
+      return `${f.severity.toUpperCase()} (${f.owasp}): ${f.title}${where ? ` [${where.toLowerCase()}]` : ""}${f.plmTicketKey ? ` → ${f.plmTicketKey}` : ""}`;
+    });
   const testCases = (suggestion.testCases ?? []).map((t) => ({
     title: t.title,
     given: t.given,
@@ -1799,6 +1862,13 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
   }
   if (!run.securityScan) {
     res.status(409).json({ error: "No security scan found on this run." });
+    return;
+  }
+  // A scan again replaces the stored findings when it finishes (SEC-1); a
+  // ticket filed against them in the meantime would be written to a result
+  // that is about to be replaced.
+  if (run.securityScanStatus === "running") {
+    res.status(409).json({ error: "A security scan is running on this run. Try again when it finishes." });
     return;
   }
   const scan = run.securityScan as AegisScanResult;

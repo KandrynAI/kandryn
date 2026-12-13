@@ -299,6 +299,7 @@ function ScanSummary({ scanId, repoId }: { scanId: number; repoId: number }) {
 
   const findings = useMemo(() => data?.findings ?? [], [data]);
   const pushable = findings.filter((f) => f.status === "open");
+  const counted = findings.filter((f) => f.severity !== "info").length;
 
   if (!data) return <div className="text-muted-foreground text-sm">Loading…</div>;
   const { scan } = data;
@@ -401,7 +402,8 @@ function ScanSummary({ scanId, repoId }: { scanId: number; repoId: number }) {
         <>
           <div className="mb-2 flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--c-border)" }}>
             <span className="text-[11px] uppercase tracking-wide" style={{ color: "var(--c-ink-4)" }}>
-              {findings.length} finding{findings.length === 1 ? "" : "s"}
+              {/* Informational notes are listed but never counted (SEC-1). */}
+              {counted} finding{counted === 1 ? "" : "s"}
             </span>
             {data.canScan && selected.size > 0 && (
               <Button variant="outline" size="sm" onClick={push} disabled={pushing}>

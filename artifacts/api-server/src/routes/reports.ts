@@ -1,5 +1,6 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { and, asc, desc, eq, gte, inArray, isNotNull, like, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, like, ne, sql } from "drizzle-orm";
+import { countFindings, normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
 import {
   db,
   runsTable,
@@ -210,8 +211,9 @@ router.get("/reports/summary", async (req, res): Promise<void> => {
   const owaspSev = new Map<string, { critical: number; high: number; medium: number; low: number }>();
   let securityFindingsTotal = 0;
   for (const r of runs) {
-    const scan = r.securityScan;
-    if (!scan?.findings) continue;
+    if (!r.securityScan?.findings) continue;
+    // Informational notes are not findings (SEC-1), on scans of every era.
+    const scan = normalizeAegisScan(r.securityScan);
     for (const f of scan.findings) {
       securityFindingsTotal++;
       const cat = f.owasp || "Other";
@@ -932,16 +934,24 @@ router.get("/reports/security-posture", async (req, res): Promise<void> => {
       : [],
   );
 
-  const severities = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  // Informational notes are not findings and are not counted (SEC-1). New
+  // (introduced, or with no usable location) and already-in-the-file are
+  // reported apart; scans from before findings were placed are "unlabelled".
+  const severities = { critical: 0, high: 0, medium: 0, low: 0 };
+  const byOrigin = { new: 0, existing: 0, unlabelled: 0 };
   const findingsAt: { at: number; n: number }[] = [];
   for (const r of runs) {
-    const findings = r.securityScan?.findings ?? [];
+    const findings = r.securityScan?.findings ? normalizeAegisScan(r.securityScan).findings : [];
     findingsAt.push({ at: r.createdAt.getTime(), n: findings.length });
     for (const f of findings) {
       if (f.severity in severities) severities[f.severity as keyof typeof severities]++;
     }
+    const c = countFindings(findings);
+    byOrigin.new += c.new.total;
+    byOrigin.existing += c.existing.total;
+    byOrigin.unlabelled += c.unlabelled.total;
   }
-  const total = severities.critical + severities.high + severities.medium + severities.low + severities.info;
+  const total = severities.critical + severities.high + severities.medium + severities.low;
   const gateBlocked = blockedRuns.length;
   const overridden = blockedRuns.filter((r) => overriddenRunIds.has(r.id)).length;
 
@@ -989,12 +999,14 @@ router.get("/reports/security-posture", async (req, res): Promise<void> => {
     ? await db
         .select({ status: baselineFindingsTable.status, count: sql<number>`count(*)::int` })
         .from(baselineFindingsTable)
-        .where(inArray(baselineFindingsTable.scanId, latest.map((b) => b.id)))
+        // Informational notes are stored but never counted (SEC-1).
+        .where(and(inArray(baselineFindingsTable.scanId, latest.map((b) => b.id)), ne(baselineFindingsTable.severity, "info")))
         .groupBy(baselineFindingsTable.status)
     : [];
 
   res.json({
     severities,
+    byOrigin,
     gateBlocked,
     total,
     scannedRuns: runs.length,
@@ -1470,7 +1482,8 @@ router.get("/reports/admin/baseline-scans", async (req, res): Promise<void> => {
           count: sql<number>`count(*)::int`,
         })
         .from(baselineFindingsTable)
-        .where(inArray(baselineFindingsTable.scanId, scanIds))
+        // Informational notes are stored but never counted (SEC-1).
+        .where(and(inArray(baselineFindingsTable.scanId, scanIds), ne(baselineFindingsTable.severity, "info")))
         .groupBy(baselineFindingsTable.scanId, baselineFindingsTable.status)
     : [];
   const byScan = new Map<number, { open: number; acknowledged: number; pushed: number }>();

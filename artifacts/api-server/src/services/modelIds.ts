@@ -175,8 +175,15 @@ export const MODEL_DEFAULTS: Readonly<Record<ModelPurpose, ModelDefault>> = {
   aegis_zdr: anthropic(AEGIS_ZDR_MODEL, false),
 };
 
-/** The purposes whose model must never move to a newer one on its own. */
-export const NEVER_AUTO_UPDATE: ReadonlySet<ModelPurpose> = new Set(["aegis_zdr"]);
+/**
+ * The purposes whose model must never move to a newer one on its own, whatever
+ * their settings row says. Both security purposes (SEC-1): a scan's findings
+ * are compared with earlier scans and with the baseline scan, and a model that
+ * changed underneath them would make that comparison mean nothing. Before
+ * SEC-1 only the zero-retention one was locked; the default was merely seeded
+ * with auto-update off, which a settings row could turn back on.
+ */
+export const NEVER_AUTO_UPDATE: ReadonlySet<ModelPurpose> = new Set(["aegis", "aegis_zdr"]);
 
 /** The ids in use, for the health output an admin reads in logs. No network call. */
 export function modelIdsInUse(): Record<string, string> {

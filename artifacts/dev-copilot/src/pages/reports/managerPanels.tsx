@@ -472,7 +472,6 @@ const SEV_ROWS: { key: keyof SecuritySeverities; label: string; color: string }[
   { key: "high", label: "High", color: SEV_COLOR.High },
   { key: "medium", label: "Medium", color: SEV_COLOR.Medium },
   { key: "low", label: "Low", color: SEV_COLOR.Low },
-  { key: "info", label: "Info", color: "var(--c-ink-4)" },
 ];
 
 export function SecurityPosturePanel({ days, projectId }: { days: number; projectId?: number }) {
@@ -494,6 +493,12 @@ export function SecurityPosturePanel({ days, projectId }: { days: number; projec
               <b style={{ color: data.gateBlocked > 0 ? "var(--c-red)" : "var(--c-ink)" }}>{data.gateBlocked}</b> gate-blocked run{data.gateBlocked === 1 ? "" : "s"}
               <span style={{ color: "var(--c-ink-4)" }}> · {data.total} findings across {data.scannedRuns} scanned run{data.scannedRuns === 1 ? "" : "s"}</span>
             </div>
+            {data.byOrigin && data.total > 0 && (
+              <div style={{ marginTop: 4, fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>
+                {data.byOrigin.new} new · {data.byOrigin.existing} already in the file
+                {data.byOrigin.unlabelled > 0 ? ` · ${data.byOrigin.unlabelled} from scans before findings were placed` : ""}
+              </div>
+            )}
             <TrendBars points={data.trend.map((t) => ({ label: t.label, value: t.count }))} color={SEV_COLOR.High} format={(v) => `${v} findings`} />
 
             {/* Override rate (0034). A block that was waved through is still a

@@ -38,3 +38,15 @@ CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/mockupClaim.ts
 CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/behaviorClaim.ts
 CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/reviewClaim.ts
 ```
+
+`securityClaim.ts` covers the security scan's claim (SEC-1,
+`claimSecuritySql`). Its time is merged into `runs.security_scan` as
+`claimedAt`, so the previous result survives the claim and is returned by it
+(that is what a scan again matches tickets against). It checks a fresh claim
+refuses, a stale one is taken, a finished scan refuses without `again`, an
+overridden gate refuses even with it, and two racing claims make one winner.
+Check 2c plants the unconditional UPDATE and expects both racers to win.
+
+```sh
+CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/preview-verify/securityClaim.ts
+```

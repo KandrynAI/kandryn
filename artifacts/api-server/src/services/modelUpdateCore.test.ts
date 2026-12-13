@@ -12,6 +12,7 @@ import {
   updateCandidates,
   type SettingRow,
 } from "./modelUpdateCore.js";
+import { NEVER_AUTO_UPDATE } from "./modelIds.js";
 
 // Exempt from modelIds.guard.test.ts: the family rule is a rule about the SHAPE
 // of real ids, and testing it needs ids written out.
@@ -142,6 +143,31 @@ test("update is off when the row says so, and never runs for the zero-retention 
   assert.equal(zdr.to, null);
   assert.equal(zdr.status, "ok");
   assert.equal(calls, 0);
+});
+
+test("neither security purpose ever auto-updates, whatever its settings row says (SEC-1)", async () => {
+  assert.ok(NEVER_AUTO_UPDATE.has("aegis"));
+  assert.ok(NEVER_AUTO_UPDATE.has("aegis_zdr"));
+  for (const purpose of ["aegis", "aegis_zdr"] as const) {
+    let calls = 0;
+    const out = await checkPurpose(
+      row({ purpose, modelId: "claude-fable-5", family: "fable", autoUpdate: true }),
+      LISTED,
+      async () => { calls++; return true; },
+      { neverAutoUpdate: NEVER_AUTO_UPDATE.has(purpose) },
+    );
+    assert.equal(out.to, null, purpose);
+    assert.equal(out.reason, null, purpose);
+    assert.equal(calls, 0, purpose);
+  }
+  // Without the lock the same row would move, so the lock is what holds it.
+  const unlocked = await checkPurpose(
+    row({ purpose: "aegis", modelId: "claude-fable-5", family: "fable", autoUpdate: true }),
+    LISTED,
+    async () => true,
+    { neverAutoUpdate: false },
+  );
+  assert.notEqual(unlocked.to, null);
 });
 
 test("the zero-retention purpose still fails over within its fallbacks", async () => {

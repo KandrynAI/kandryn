@@ -14,6 +14,7 @@ import { resolveGitCreds } from "./gitToken.js";
 import { postSecurityStatus } from "./securityStatus.js";
 import { canAdminister } from "./resourceAdmin.js";
 import { logger } from "../lib/logger.js";
+import { normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
 
 /**
  * Override a blocked Aegis security gate.
@@ -177,7 +178,9 @@ export async function overrideSecurityGate(
 
   // Freeze the findings now. runs.security_scan is overwritten on re-scan, so a
   // reference would not survive; this snapshot is the record.
-  const scan = run.securityScan;
+  // Read the way the admin was shown it (SEC-1): informational notes are not
+  // findings, and the gate reason is worded from the counts.
+  const scan = run.securityScan ? normalizeAegisScan(run.securityScan) : null;
   const blocking: PersistedAegisFinding[] = (scan?.findings ?? []).filter(
     (f) => f.severity === "critical" || f.severity === "high",
   );

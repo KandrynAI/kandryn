@@ -68,6 +68,10 @@ export interface PersistedAegisFinding {
   pushedToBoard?: boolean;
   remediationRunId?: number;
   remediationStatus?: "pending" | "running" | "committed" | "failed";
+  /** SEC-1: the checked line, and where the finding sits relative to the change
+   *  (decided by the server). Absent on scans from before SEC-1. */
+  line?: number;
+  origin?: "introduced" | "existing" | "unknown";
 }
 export interface PersistedAegisScanResult {
   summary: string;
@@ -84,6 +88,10 @@ export interface PersistedAegisScanResult {
   unscannedFiles?: string[];
   filesTotal?: number;
   filesScanned?: number;
+  /** SEC-1: notes that are not vulnerabilities (older scans kept them as
+   *  "info" findings), and files whose changed parts did not all fit. */
+  observations?: Array<{ filePath: string; title: string; detail: string; lineRef?: string }>;
+  partialFiles?: Array<{ filePath: string; unsentRanges: Array<[number, number]> }>;
   generatedAt: string;
 }
 

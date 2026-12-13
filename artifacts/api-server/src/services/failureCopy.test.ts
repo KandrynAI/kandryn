@@ -329,3 +329,31 @@ test("describePathRepair tolerates old and malformed details", () => {
   const text = JSON.stringify(describePathRepair({ originalPath: "a", chosenPath: "b", pathCandidates: ["c"] }, "missing_file"));
   assert.doesNotMatch(text, /Claude|OpenAI|Anthropic|GPT|\u2014/i);
 });
+
+test("a run's stored security scan leaves the server normalized: info is an observation, the claim time is dropped (SEC-1)", () => {
+  const stored = {
+    summary: "",
+    findings: [
+      { id: "aegis-001", severity: "info", owasp: "Other", filePath: "a.css", title: "Uses a variable", detail: "", remediation: "" },
+      { id: "aegis-002", severity: "info", owasp: "Other", filePath: "a.css", title: "Uses a token", detail: "", remediation: "" },
+    ],
+    criticalCount: 0,
+    highCount: 0,
+    mediumCount: 0,
+    lowCount: 0,
+    gateDecision: "approved",
+    gateReason: "2 finding(s) across 1 file(s), none critical/high.",
+    claimedAt: "2026-12-01T00:00:00Z",
+    generatedAt: "2026-12-01T00:00:00Z",
+  };
+  const out = publicRun({ error: null, agentFailures: null, securityScan: stored }) as unknown as {
+    securityScan: { findings: unknown[]; observations: unknown[]; gateReason: string; claimedAt?: string };
+  };
+  assert.equal(out.securityScan.findings.length, 0);
+  assert.equal(out.securityScan.observations.length, 2);
+  assert.equal(out.securityScan.gateReason, "Approved: no new findings.");
+  assert.equal(out.securityScan.claimedAt, undefined);
+  assert.equal(stored.findings.length, 2, "the stored row is not rewritten");
+  // A run with no scan is untouched.
+  assert.equal("securityScan" in publicRun({ error: null, agentFailures: null }), false);
+});

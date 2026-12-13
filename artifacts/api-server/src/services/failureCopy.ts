@@ -14,6 +14,8 @@
  */
 
 import type { ApplyReason } from "../../../../shared/types/codeSuggestion.js";
+import type { AegisScanResult } from "../../../../shared/types/aegisResult.js";
+import { normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
 
 export type FailureCode =
   // Agent-level (one agent produced nothing, or its change did not apply).
@@ -501,6 +503,11 @@ export function publicAgentFailures(value: unknown, keySource?: string | null): 
  * A run row with its error text replaced (B6). `error` keeps its name and type
  * so every existing reader keeps working, but now holds the fixed sentence;
  * `failure` adds the code and the action; `agentFailures` loses `message`.
+ *
+ * A stored security scan leaves through here too, read through
+ * normalizeAegisScan (SEC-1): informational notes become observations and stop
+ * counting, on scans of every era. The stored row is never rewritten, and the
+ * claim's time a running scan keeps beside its previous result is dropped.
  */
 export function publicRun<T extends { error?: string | null; agentFailures?: unknown; agentKeySource?: string | null }>(
   run: T,
@@ -510,8 +517,17 @@ export function publicRun<T extends { error?: string | null; agentFailures?: unk
   agentFailures: PublicAgentFailure[] | null;
 } {
   const failure = run.error ? describeFailure(forKeySource(classifyRunError(run.error), run.agentKeySource)) : null;
+  const stored = (run as { securityScan?: unknown }).securityScan;
+  const securityScan =
+    stored && typeof stored === "object" && Array.isArray((stored as AegisScanResult).findings)
+      ? (() => {
+          const { claimedAt: _c, ...rest } = stored as AegisScanResult & { claimedAt?: string };
+          return { securityScan: normalizeAegisScan(rest as AegisScanResult) };
+        })()
+      : {};
   return {
     ...run,
+    ...securityScan,
     error: failure ? failure.sentence : null,
     failure,
     agentFailures: publicAgentFailures(run.agentFailures, run.agentKeySource),

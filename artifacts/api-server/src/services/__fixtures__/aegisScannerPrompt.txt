@@ -6,10 +6,11 @@ Work item: Add refund endpoint
 File: src/routes/payments.ts
 Stack: TypeScript · Express
 
-Committed code:
+Committed code (the whole file). Each line starts with its line number in the committed file. A + after the number marks a line this change added or modified. A line with no number and a - was removed by this change; it is shown for context only.
 ```typescript
-export const x = 1;
-
+  - export const x = 0;
+1 + export const x = 1;
+2   export const y = 2;
 ```
 
 Perform a thorough security review of THIS FILE ONLY. Check for:
@@ -32,7 +33,6 @@ Severity definitions:
   HIGH:     significant risk, likely to be exploited
   MEDIUM:   moderate risk, requires specific conditions
   LOW:      minor risk, defence-in-depth improvement
-  INFO:     observation, not a vulnerability
 
 Return ONLY a JSON object. No preamble. No markdown.
 
@@ -40,19 +40,23 @@ Return ONLY a JSON object. No preamble. No markdown.
   "summary": "1-2 sentences on this file's security posture.",
   "findings": [
     {
-      "severity": "critical|high|medium|low|info",
+      "severity": "critical|high|medium|low",
       "owasp": "A03:Injection",
       "title": "Max 8 words describing the issue",
       "detail": "2-3 sentences. Reference specific code.",
-      "lineRef": "L42",
+      "lineRef": 42,
       "remediation": "1-2 sentences. Concrete fix.",
       "cveRef": "CVE-XXXX-XXXX (only if genuinely applicable)"
     }
+  ],
+  "observations": [
+    { "title": "Max 8 words", "detail": "1-2 sentences.", "lineRef": 42 }
   ]
 }
 
 Rules:
 - If no vulnerabilities: return an empty findings array.
-- lineRef is a line number within THIS file (e.g. "L42"); omit if unknown.
+- lineRef is required on every finding: the number at the start of the line the issue is on.
+- Something worth noting that is not a vulnerability goes in observations, never in findings. Omit observations if there are none.
 - cveRef: omit the field entirely if not applicable (do not guess CVEs).
 - Return valid JSON only. No trailing commas.

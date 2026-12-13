@@ -513,6 +513,10 @@ export interface AegisFinding {
   title: string;
   detail: string;
   lineRef?: string;
+  /** The checked line number (SEC-1). */
+  line?: number;
+  /** Where the finding sits relative to the change, decided by the server (SEC-1). Absent on older scans. */
+  origin?: 'introduced' | 'existing' | 'unknown';
   remediation: string;
   cveRef?: string;
   plmTicketUrl?: string;
@@ -520,6 +524,13 @@ export interface AegisFinding {
   pushedToBoard?: boolean;
   remediationRunId?: number;
   remediationStatus?: 'pending' | 'running' | 'committed' | 'failed';
+}
+
+export interface AegisObservation {
+  filePath: string;
+  title: string;
+  detail: string;
+  lineRef?: string;
 }
 
 export interface AegisScanResult {
@@ -540,11 +551,20 @@ export interface AegisScanResult {
   model?: string;
   /** Why the default model was not used. Null/absent on the normal path. */
   modelFallbackReason?: string | null;
+  /** Notes that are not vulnerabilities; never counted (SEC-1). */
+  observations?: AegisObservation[];
+  /** Files whose changed parts did not all fit the scan (SEC-1). */
+  partialFiles?: Array<{ filePath: string; unsentRanges: Array<[number, number]> }>;
   generatedAt: string;
 }
 
-export function runAegisScan(runId: number): Promise<{ scan: AegisScanResult }> {
-  return request<{ scan: AegisScanResult }>(`/api/runs/${runId}/security`, { method: 'POST' });
+/** Start the scan, or with `again` replace a finished one ("Scan again", SEC-1). */
+export function runAegisScan(runId: number, again = false): Promise<{ scan: AegisScanResult }> {
+  return request<{ scan: AegisScanResult }>(`/api/runs/${runId}/security`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(again ? { again: true } : {}),
+  });
 }
 
 /** A recorded override of a blocked Aegis gate (0034). */
@@ -1325,7 +1345,10 @@ export function fetchPlanningCost(days: number, projectId?: number): Promise<Pla
 }
 
 export interface SecurityPosture {
-  severities: { critical: number; high: number; medium: number; low: number; info: number };
+  /** Informational notes are not findings and are not counted (SEC-1). */
+  severities: { critical: number; high: number; medium: number; low: number };
+  /** New (introduced, or with no usable location), already in the file, and from scans before findings were placed. */
+  byOrigin?: { new: number; existing: number; unlabelled: number };
   /** Runs Aegis DECIDED to block — not runs whose gate is currently blocked, so
    *  an override never makes a past block disappear from the report. */
   gateBlocked: number;

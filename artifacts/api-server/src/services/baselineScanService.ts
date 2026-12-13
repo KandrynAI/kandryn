@@ -436,7 +436,9 @@ export async function collectBaselineScan(scan: BaselineScan): Promise<boolean> 
       try {
         const parsed = parseFileScan(raw, filePath);
         scanned++;
-        for (const f of parsed.findings) {
+        // Informational notes are stored as they always were; they stop
+        // counting where findings are counted (SEC-1), not here.
+        for (const f of [...parsed.findings, ...(parsed.infoNotes ?? [])]) {
           rows.push({
             scanId: scan.id,
             severity: f.severity,
