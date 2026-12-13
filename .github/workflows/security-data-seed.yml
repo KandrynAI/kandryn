@@ -1,0 +1,51 @@
+# First load of Kandryn's local vulnerability data (SD-1a).
+#
+# Started by hand only: there is no push, pull_request or schedule trigger, so
+# it never runs on its own. The daily refresh is dispatcher step 11, inside the
+# app; this workflow exists because npm's bulk export (224 MB) must never be
+# downloaded inside a Vercel function.
+#
+# Steps for a person: docs/security-data-first-load.md.
+#
+# The database URL comes from the SECURITY_DATA_DATABASE_URL repository secret.
+# GitHub masks it in the log, and the seed script never prints it.
+name: Security data first load
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "What to load (all is the normal choice)"
+        type: choice
+        default: all
+        options: [all, npm, NuGet, Maven, PyPI, Go, kev, eol, epss]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-data-seed
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter "@workspace/api-server..."
+      - name: Load
+        working-directory: artifacts/api-server
+        env:
+          DATABASE_URL: ${{ secrets.SECURITY_DATA_DATABASE_URL }}
+          SEED_SOURCE: ${{ inputs.source }}
+          LOG_LEVEL: warn
+        run: pnpm exec tsx scripts/security-data/seed.ts "$SEED_SOURCE"

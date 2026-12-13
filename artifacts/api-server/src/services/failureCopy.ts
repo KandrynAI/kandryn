@@ -68,6 +68,9 @@ export type FailureCode =
   // Scan again on a security gate (SEC-1 follow-up): refused, never a failure of a run.
   | "scan_again_overridden"
   | "scan_again_blocked"
+  // The local vulnerability data (SD-1a): a source never loaded, or older than its limit.
+  | "security_data_unavailable"
+  | "security_data_stale"
   | "unknown";
 
 export interface FailureCopy {
@@ -258,6 +261,14 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   scan_again_blocked: {
     sentence: "A critical or high finding blocks this security gate, so this run cannot be scanned again.",
     action: "Fix the finding in a new run, or record an override with a reason if you are allowed to.",
+  },
+  security_data_unavailable: {
+    sentence: "Dependency results could not be checked: vulnerability data has not loaded.",
+    action: "Kandryn retries automatically.",
+  },
+  security_data_stale: {
+    sentence: "Vulnerability data is older than usual. Recent advisories may be missing.",
+    action: "Kandryn retries automatically.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

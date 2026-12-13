@@ -9,6 +9,7 @@ import { dispatchQueuedIndexes } from "../services/graphifyService.js";
 import { dispatchPendingSetups } from "../services/repoSetup.js";
 import { dispatchQueuedExtractions } from "../services/domainExtractService.js";
 import { CHECK_BUDGET_MS, readModelReport, runModelCheck } from "../services/modelUpdate.js";
+import { readSecurityDataReport, runSecurityDataStep } from "../services/securityData/job.js";
 import { collectReview, listReviewsAwaitingCollection } from "../services/reviewScanService.js";
 import { listScansAwaitingCollection, collectBaselineScan } from "../services/baselineScanService.js";
 import { runRetentionCleanup, verifyAllChains } from "../services/auditService.js";
@@ -42,6 +43,11 @@ const BASELINE_STUCK_MINUTES = 10;
  * a margin under the 300 s function limit for a smoke test already in flight.
  */
 const MODEL_CHECK_DEADLINE_MS = 240_000;
+/**
+ * The point in a tick after which step 11 starts no security data work. Its
+ * chunks are at most 30 s, so the last one ends inside the 300 s limit.
+ */
+const SECURITY_DATA_DEADLINE_MS = 240_000;
 
 /**
  * Constant-time-ish bearer check against CRON_SECRET. Vercel Cron sends
@@ -79,6 +85,8 @@ function authorized(header: string | undefined): boolean {
  *   8. Act on connect-time setup choices still outstanding (0048).
  *   9. Run one queued domain extraction (0052).
  *   10. The model check (0055): at most daily, or at once for a flagged purpose.
+ *   11. Refresh the local vulnerability data (0059): each source at most daily,
+ *       chunked, carried across ticks.
  */
 async function dispatchHandler(req: Request, res: Response): Promise<void> {
   if (!authorized(req.header("authorization"))) {
@@ -322,6 +330,25 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     }
   }
 
+  // 11. The security data refresh (0059, SD-1a).
+  //
+  // Keeps Kandryn's own copy of public vulnerability data current. Each source
+  // is claimed on its own and is due at most once a day; work is chunked and
+  // stops starting at the deadline, so whatever a busy tick cannot reach
+  // resumes on the next one from its cursor. It touches no run, scan or gate,
+  // and nothing reads the data yet.
+  let securityData: Awaited<ReturnType<typeof runSecurityDataStep>> | null = null;
+  if (Date.now() - tickStarted < SECURITY_DATA_DEADLINE_MS) {
+    try {
+      securityData = await runSecurityDataStep(tickStarted + SECURITY_DATA_DEADLINE_MS);
+      if (securityData.loaded.length + securityData.carried.length + securityData.failed.length > 0) {
+        logger.info({ ...securityData }, "security data tick");
+      }
+    } catch (err) {
+      logger.warn({ err }, "Security data tick failed");
+    }
+  }
+
   res.json({
     swept: sweptCount,
     dispatched: ids.length - held,
@@ -338,6 +365,8 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     indexesStarted: indexesStarted.length,
     setupsActed: setupsActed.length,
     modelsChanged: modelCheck?.changes ?? 0,
+    securityDataLoaded: securityData?.loaded.length ?? 0,
+    securityDataFailed: securityData?.failed.length ?? 0,
   });
 }
 
@@ -385,6 +414,19 @@ router.get("/internal/model-settings", async (req: Request, res: Response): Prom
     return;
   }
   res.json(await readModelReport());
+});
+
+/**
+ * The local vulnerability data, per source (0059), for the platform operator.
+ * Same CRON_SECRET guard as model-settings; no UI. Error codes are failureCopy
+ * codes: raw errors are only ever in the server log.
+ */
+router.get("/internal/security-data", async (req: Request, res: Response): Promise<void> => {
+  if (!authorized(req.header("authorization"))) {
+    res.sendStatus(401);
+    return;
+  }
+  res.json(await readSecurityDataReport());
 });
 router.post("/internal/audit-cleanup", auditCleanupHandler);
 
