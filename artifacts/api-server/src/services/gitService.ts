@@ -6,6 +6,14 @@ import { detectStack, type StackProfile } from "../stack/detector.js";
 import { logger } from "../lib/logger.js";
 import { queryGraph } from "./graphifyService.js";
 import { githubTree } from "./repoPaths.js";
+import {
+  azureReadFile,
+  githubFetchFileContent,
+  githubReadFile,
+  type FileRead,
+  type GithubContentsData,
+  type GithubFileApi,
+} from "./fileRead.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 
 // ---------------------------------------------------------------------------
@@ -57,6 +65,8 @@ interface GitProviderClient {
   fetchFilePaths(): Promise<string[]>;
   fetchFileTree(): Promise<RepoTree>;
   fetchFileContent(path: string): Promise<string>;
+  /** One file, or why it could not be read (SD-1b). Never throws. */
+  readFile(path: string): Promise<FileRead>;
   fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null>;
   createBranch(branchName: string, fromRef: string): Promise<void>;
   getDefaultBranchSha(): Promise<string>;
@@ -129,21 +139,31 @@ class GitHubClient implements GitProviderClient {
     return githubTree(data);
   }
 
-  async fetchFileContent(path: string): Promise<string> {
-    const { data } = await this.octokit.repos.getContent({
-      owner: this.owner,
-      repo: this.repo,
-      path,
-      ref: this.defaultBranch,
-    });
+  /** The contents and blob calls `fileRead.ts` decides over. */
+  private fileApi(): GithubFileApi {
+    return {
+      getContent: async (path) =>
+        (
+          await this.octokit.repos.getContent({
+            owner: this.owner,
+            repo: this.repo,
+            path,
+            ref: this.defaultBranch,
+          })
+        ).data as GithubContentsData,
+      getBlob: async (sha) =>
+        (await this.octokit.git.getBlob({ owner: this.owner, repo: this.repo, file_sha: sha })).data,
+    };
+  }
 
-    if (Array.isArray(data) || data.type !== "file") return "";
-    const content = (data as { content?: string; encoding?: string }).content ?? "";
-    const encoding = (data as { encoding?: string }).encoding ?? "base64";
-    if (encoding === "base64") {
-      return Buffer.from(content.replace(/\n/g, ""), "base64").toString("utf8");
-    }
-    return content;
+  async fetchFileContent(path: string): Promise<string> {
+    // A file over GitHub's 1 MB inline limit is read through the blob route,
+    // up to FILE_READ_CAP_BYTES; it used to come back as "" (SD-1b).
+    return githubFetchFileContent(this.fileApi(), path);
+  }
+
+  async readFile(path: string): Promise<FileRead> {
+    return githubReadFile(this.fileApi(), path);
   }
 
   /** Fetch a file's content and its blob SHA (null if the path is missing). */
@@ -366,6 +386,12 @@ class AzureReposClient implements GitProviderClient {
     });
     if (!res.ok) return "";
     return res.text();
+  }
+
+  async readFile(path: string): Promise<FileRead> {
+    // Unlike fetchFileContent, a failure is reported rather than read as "".
+    const url = `${this.baseUrl}/items?path=/${path}&versionDescriptor.version=${this.defaultBranch}&api-version=7.1&$format=text`;
+    return azureReadFile(() => fetch(url, { headers: { Authorization: this.authHeader } }));
   }
 
   async fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null> {
@@ -638,6 +664,11 @@ export class GitService {
 
   private async getFileContent(filePath: string): Promise<string> {
     return this.client.fetchFileContent(filePath);
+  }
+
+  /** One file, or why it could not be read: not found, too large or read failed (SD-1b). */
+  async readFile(path: string): Promise<FileRead> {
+    return this.client.readFile(path);
   }
 
   /** Fetch a file's content + blob SHA (null if missing) — Phase 1 edit apply. */
