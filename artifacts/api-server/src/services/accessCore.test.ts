@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { administersProject, decideProjectAccess, projectCapabilities, repositoryCapabilities, runCapabilities } from "./accessCore.js";
+import { administersProject, decideProjectAccess, projectCapabilities, repositoryCapabilities, runCapabilities, worksOnProject } from "./accessCore.js";
 
 /**
  * The shared read rule (TA-1). Every combination of visibility, workspace and
@@ -53,41 +53,52 @@ test("the role comes from the project's workspace, never the active one", () => 
   assert.deepEqual(access, { role: "member", isCreator: false, shared: true });
 });
 
-test("capabilities: settings are an admin's of the project's workspace (TA-3)", () => {
+test("capabilities: delivery work is every member's, settings an admin's (TA-3, TA-4)", () => {
   const project = shared("creator");
   const member = decideProjectAccess(project, "mem", "member")!;
   assert.deepEqual(projectCapabilities(member), {
-    sync: false,
-    createWorkItem: false,
+    sync: true,
+    createWorkItem: true,
+    editWorkItems: true,
     actOnWorkItems: false,
     editProject: false,
     connectRepository: false,
   });
-  // The creator who is a member keeps their work-item actions (TA-4/TA-5 move
-  // those) but no longer sets the project's settings.
+  // The creator who is a member keeps running their items until TA-5, and
+  // no longer sets the project's settings.
   const creator = decideProjectAccess(project, "creator", "member")!;
   assert.deepEqual(projectCapabilities(creator), {
     sync: true,
     createWorkItem: true,
+    editWorkItems: true,
     actOnWorkItems: true,
     editProject: false,
     connectRepository: false,
   });
-  // An admin of the project's workspace sets them, whatever workspace is active:
-  // the role passed in is the one in the PROJECT's workspace.
+  // An admin of the project's workspace does both, whatever workspace is
+  // active: the role passed in is the one in the PROJECT's workspace.
   const admin = decideProjectAccess(project, "adm", "admin")!;
   assert.deepEqual(projectCapabilities(admin), {
-    sync: false,
-    createWorkItem: false,
+    sync: true,
+    createWorkItem: true,
+    editWorkItems: true,
     actOnWorkItems: false,
     editProject: true,
     connectRepository: true,
   });
-  // A project that is not shared: its creator.
+  // A project that is not shared: its creator, for everything.
   const own = decideProjectAccess(personal("creator", A), "creator", null)!;
   assert.equal(projectCapabilities(own).editProject, true);
+  assert.equal(projectCapabilities(own).editWorkItems, true);
   assert.equal(administersProject(own), true);
   assert.equal(administersProject(member), false);
+});
+
+test("delivery work: members and admins of the project's workspace, or the creator of an unshared one", () => {
+  assert.equal(worksOnProject({ shared: true, role: "member", isCreator: false }), true);
+  assert.equal(worksOnProject({ shared: true, role: "admin", isCreator: false }), true);
+  assert.equal(worksOnProject({ shared: false, role: "creator", isCreator: true }), true);
+  assert.equal(worksOnProject({ shared: false, role: "creator", isCreator: false }), false);
 });
 
 test("run capabilities mirror the run routes", () => {

@@ -386,6 +386,8 @@ export interface SyncSummary {
   updated: number;
   unchanged: number;
   conflicts: number;
+  /** Items edited in Kandryn while the sync ran: kept as edited (TA-4). */
+  deferred?: number;
 }
 
 export function syncProject(projectId: number): Promise<SyncSummary> {

@@ -10,6 +10,9 @@
 export interface ProjectCapabilities {
   sync: boolean;
   createWorkItem: boolean;
+  /** Edit, close, break down and push items (TA-4): every member of a shared project's workspace. */
+  editWorkItems: boolean;
+  /** Run, schedule and retry: the item owner's until TA-5. */
   actOnWorkItems: boolean;
   editProject: boolean;
   connectRepository: boolean;
@@ -39,7 +42,7 @@ function readFlags<T extends { [K in keyof T]: boolean }>(keys: (keyof T)[], giv
 
 export function projectCaps(p: { capabilities?: Partialish<ProjectCapabilities> } | null | undefined): ProjectCapabilities {
   return readFlags<ProjectCapabilities>(
-    ["sync", "createWorkItem", "actOnWorkItems", "editProject", "connectRepository"],
+    ["sync", "createWorkItem", "editWorkItems", "actOnWorkItems", "editProject", "connectRepository"],
     p?.capabilities,
   );
 }

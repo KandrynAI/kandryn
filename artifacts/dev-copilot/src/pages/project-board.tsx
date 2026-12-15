@@ -157,7 +157,7 @@ export default function ProjectBoard() {
       const s = await syncProject(projectId);
       toast({
         title: "Sync complete",
-        description: `${s.created} added, ${s.updated} updated, ${s.unchanged} unchanged${s.conflicts ? `, ${s.conflicts} run(s) canceled` : ""}.`,
+        description: `${s.created} added, ${s.updated} updated, ${s.unchanged} unchanged${s.conflicts ? `, ${s.conflicts} run(s) canceled` : ""}${s.deferred ? `, ${s.deferred} kept as edited during the sync` : ""}.`,
       });
       const it = await fetchProjectWorkItems(projectId);
       setItems(it);
@@ -328,6 +328,7 @@ export default function ProjectBoard() {
                     waitsOn={waitsOnByItem.get(it.id) ?? []}
                     activeRun={runByWorkItem.get(it.id)}
                     canAct={caps.actOnWorkItems}
+                    canEdit={caps.editWorkItems}
                     onOpen={() => setSelectedItem(it)}
                     onRun={() => openRun(it, false)}
                     onSchedule={() => openRun(it, true)}
@@ -431,6 +432,7 @@ function WorkItemCard({
   waitsOn,
   activeRun,
   canAct,
+  canEdit,
   onOpen,
   onRun,
   onSchedule,
@@ -442,8 +444,10 @@ function WorkItemCard({
   /** Keys of unmet blockers; empty when this item is clear to run. */
   waitsOn: string[];
   activeRun: Run | undefined;
-  /** Run, schedule, retry and break down are the item owner's today (TA-1). */
+  /** Run, schedule and retry are the item owner's until TA-5. */
   canAct: boolean;
+  /** Break down is project work, open to every member (TA-4). */
+  canEdit: boolean;
   onOpen: () => void;
   onRun: () => void;
   onSchedule: () => void;
@@ -452,7 +456,7 @@ function WorkItemCard({
 }) {
   // Epics group their children — they aren't run directly, but can be broken down.
   const runnable = item.itemType !== "epic" && canAct;
-  const breakable = (item.itemType === "epic" || item.itemType === "story") && canAct;
+  const breakable = (item.itemType === "epic" || item.itemType === "story") && canEdit;
   const typeClass = `bm-type bm-type-${item.itemType}`;
   // Buttons stop propagation so they don't also open the detail panel.
   const stop = (fn: () => void) => (e: React.MouseEvent) => {

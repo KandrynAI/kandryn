@@ -31,6 +31,8 @@ const ACTION_LABELS: Record<string, string> = {
   "team_credential.set": "Team credential saved",
   "team_credential.deleted": "Team credential deleted",
   "team_credential.moved": "Connection moved to the workspace",
+  "work_item.created": "Work item created",
+  "work_item.updated": "Work item edited",
   "work_item.pushed_to_plm": "Work item created in the tracker",
   "work_item.closed_in_plm": "Work item closed in the tracker",
   "work_item.broken_down": "Work item broken down",

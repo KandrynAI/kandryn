@@ -12,6 +12,7 @@ import {
   GetTaskResponse,
   UpdateTaskResponse,
 } from "@workspace/api-zod";
+import { requireProjectAdmin } from "../services/settingsAccess.js";
 const router: IRouter = Router();
 
 // ---------------------------------------------------------------------------
@@ -128,9 +129,21 @@ router.delete("/tasks/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: params.error.message });
     return;
   }
+  const [owned] = await db
+    .select({ id: tasksTable.id, projectId: tasksTable.projectId })
+    .from(tasksTable)
+    .where(and(eq(tasksTable.id, params.data.id), eq(tasksTable.userId, req.userId)));
+  if (!owned) {
+    res.status(404).json({ error: "Task not found" });
+    return;
+  }
+  // Deleting a project's work item is an admin's decision (TA-4): its row
+  // carries the creator's id, and a creator who is a member of a shared
+  // project's workspace, or who has left it, may not delete it.
+  if (owned.projectId != null && !(await requireProjectAdmin(req.userId, res, owned.projectId, "Task not found"))) return;
   const [task] = await db
     .delete(tasksTable)
-    .where(and(eq(tasksTable.id, params.data.id), eq(tasksTable.userId, req.userId)))
+    .where(and(eq(tasksTable.id, owned.id), eq(tasksTable.userId, req.userId)))
     .returning();
   if (!task) {
     res.status(404).json({ error: "Task not found" });

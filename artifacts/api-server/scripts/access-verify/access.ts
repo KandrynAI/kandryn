@@ -371,18 +371,21 @@ async function main() {
     check("member's repository page offers no edit", memberRepo.text.includes(`"capabilities":{"edit":false,"rebuildGraph":false}`));
     const projectPage = await call(U.memA, "GET", `/projects/${A.project.id}`);
     check(
-      "member's project payload: role member, no write capability",
+      // TA-4 opened a shared project's daily work to its members; runs and
+      // settings stay closed (workitems-verify checks the routes themselves).
+      "member's project payload: role member, work items open, runs and settings closed",
       projectPage.text.includes(`"role":"member"`) &&
         projectPage.text.includes(
-          `"capabilities":{"sync":false,"createWorkItem":false,"actOnWorkItems":false,"editProject":false,"connectRepository":false}`,
+          `"capabilities":{"sync":true,"createWorkItem":true,"editWorkItems":true,"actOnWorkItems":false,"editProject":false,"connectRepository":false}`,
         ),
     );
     const list = await call(U.memA, "GET", "/projects");
     check("member's project list has A's project and counts by project", list.text.includes(`${P}alpha"`) && /"open":1/.test(list.text));
     const listRow = (JSON.parse(list.text) as Array<{ id: number; capabilities?: Record<string, boolean> }>).find((p) => p.id === A.project.id);
     check(
-      "member's project list row carries capabilities, all off",
-      listRow?.capabilities != null && Object.values(listRow.capabilities).every((v) => v === false),
+      "member's project list row: work items on, runs and settings off",
+      listRow?.capabilities != null &&
+        Object.entries(listRow.capabilities).every(([k, v]) => v === ["sync", "createWorkItem", "editWorkItems"].includes(k)),
     );
     const creatorList = await call(U.adminA, "GET", "/projects");
     const creatorRow = (JSON.parse(creatorList.text) as Array<{ id: number; capabilities?: Record<string, boolean> }>).find((p) => p.id === A.project.id);

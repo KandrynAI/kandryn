@@ -14,6 +14,11 @@
  * - own:           the caller's own account or workspace, not a project
  *                  (credentials, invites, legacy tasks, their own run history).
  * - project-read:  reads a project or something inside it, behind the shared check.
+ * - project-work:  a project's daily delivery work (TA-4): sync, and create,
+ *                  edit, close, break down and push work items. Every member
+ *                  of a shared project's workspace, or the creator of one that
+ *                  is not shared. Each calls one of WORK_CHECK_CALLS
+ *                  (projectWork.guard.test.ts) and reads items by project.
  * - project-write: changes a project's data or spends a credential on it. Each
  *                  keeps the check it had before TA-1; later PRs move them.
  * - admin:         a workspace admin's collection (requireAdmin or its equivalent),
@@ -21,7 +26,7 @@
  *                  integration, model, repository or project setting. Each
  *                  calls one of ADMIN_CHECK_CALLS (adminRoutes.guard.test.ts).
  */
-export type RouteClass = "public" | "internal" | "own" | "project-read" | "project-write" | "admin";
+export type RouteClass = "public" | "internal" | "own" | "project-read" | "project-work" | "project-write" | "admin";
 
 export const ROUTE_ACCESS: Record<string, RouteClass> = {
   // --- public ---
@@ -116,6 +121,13 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /review-scans/:id": "project-read",
   "GET /reports/confidence-distribution": "project-read",
 
+  // --- project work: every member of the project's workspace (TA-4) ---
+  "POST /projects/:id/sync": "project-work",
+  "POST /projects/:id/work-items": "project-work",
+  "PATCH /work-items/:id": "project-work",
+  "POST /work-items/:id/breakdown": "project-work",
+  "POST /work-items/:id/push-to-plm": "project-work",
+
   // --- project writes: unchanged checks ---
   // Three GETs are here, not under project-read, because each calls a tracker
   // or a repository host with someone's credentials (TA-1 rule 1e).
@@ -123,11 +135,6 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   // The two scan pre-flights read the repository host to count files.
   "GET /repositories/:repoId/baseline/estimate": "project-write",
   "GET /repositories/:repoId/review/estimate": "project-write",
-  "POST /projects/:id/sync": "project-write",
-  "POST /projects/:id/work-items": "project-write",
-  "PATCH /work-items/:id": "project-write",
-  "POST /work-items/:id/breakdown": "project-write",
-  "POST /work-items/:id/push-to-plm": "project-write",
   "POST /work-items/:id/runs": "project-write",
   "POST /work-items/:id/sequence-check": "project-write",
   "POST /work-items/:id/sequence-check/:checkId/impact": "project-write",
@@ -222,6 +229,9 @@ export const SHARED_CHECK_CALLS = [
   "readableProjectCondition(",
   "readableProjectIds(",
 ] as const;
+
+/** The check a project-work route must make (projectWork.guard.test.ts). */
+export const WORK_CHECK_CALLS = ["requireProjectWork(", "requireWorkItemWork("] as const;
 
 /** The checks an admin route must make (adminRoutes.guard.test.ts). */
 export const ADMIN_CHECK_CALLS = [

@@ -18,6 +18,7 @@ import {
   wantsIndex,
 } from "../../../../shared/types/repoSetup.js";
 import { requireProjectAdmin, requireWorkspaceAdmin } from "../services/settingsAccess.js";
+import { requireProjectWork } from "../services/projectWork.js";
 import { ensureUserHasTeam } from "../services/teamService.js";
 import { projectAccess, readableProjectCondition } from "../services/access.js";
 import { decideProjectAccess, projectCapabilities } from "../services/accessCore.js";
@@ -654,25 +655,15 @@ router.post("/projects/:id/sync", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [proj] = await db
-    .select({ id: projectsTable.id })
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!proj) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Any member of the project's workspace (TA-4); the project's own tracker
+  // connection is used whoever presses Sync.
+  const access = await requireProjectWork(req.userId, res, params.data.id);
+  if (!access) return;
   try {
-    const summary = await syncProject(req.userId, params.data.id);
-    audit.log({
-      userId: req.userId,
-      teamId: req.teamId ?? null,
-      action: "project.synced",
-      entityType: "project",
-      entityId: params.data.id,
-      metadata: { itemsSynced: summary.created + summary.updated, ...summary },
-      ipAddress: audit.getIp(req),
-      userAgent: req.headers["user-agent"],
+    const summary = await syncProject(req.userId, access.project.id);
+    audit.outbound(req, access.project, "project.synced", { type: "project", id: access.project.id }, {
+      itemsSynced: summary.created + summary.updated,
+      ...summary,
     });
     res.json(summary);
   } catch (err) {
@@ -732,14 +723,10 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid submission" });
     return;
   }
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!project) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Any member of the project's workspace (TA-4).
+  const access = await requireProjectWork(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
 
   const { itemType, title, description, acceptanceCriteria, parentId, priority, pushToPlm } = parsed.data;
 
@@ -750,11 +737,8 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
       .select()
       .from(tasksTable)
       .where(
-        and(
-          eq(tasksTable.id, parentId),
-          eq(tasksTable.userId, req.userId),
-          eq(tasksTable.projectId, project.id),
-        ),
+        // By project, whoever synced the parent (TA-4).
+        and(eq(tasksTable.id, parentId), eq(tasksTable.projectId, project.id)),
       );
     if (!parent) {
       res.status(422).json({ error: "Parent work item not found in this project." });
@@ -790,11 +774,13 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
   }
 
   // Mirror the item onto the project's repository (resolved via project_id, 0020).
-  const ownedRepo = await getProjectRepository(project.id, req.userId);
+  const ownedRepo = await getProjectRepository(project.id, project.userId);
   const [item] = await db
     .insert(tasksTable)
     .values({
-      userId: req.userId,
+      // The project creator's id, the owner every path reads items by (TA-4).
+      // Who created it is the audit entry below.
+      userId: project.userId,
       projectId: project.id,
       repositoryId: ownedRepo?.id ?? null,
       externalId,
@@ -814,6 +800,7 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
     .returning();
 
   req.log.info({ workItemId: item.id, projectId: project.id, pushToPlm }, "Work item created");
+  audit.outbound(req, project, "work_item.created", { type: "work_item", id: item.id }, { itemType, pushToPlm });
   if (pushToPlm) {
     audit.outbound(req, project, "work_item.pushed_to_plm", { type: "work_item", id: item.id }, { externalId });
   }

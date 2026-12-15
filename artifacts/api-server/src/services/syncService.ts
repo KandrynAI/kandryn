@@ -1,4 +1,5 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db, projectsTable, tasksTable, runsTable, workItemLinksTable } from "@workspace/db";
 import { PlmError, normalizeJiraDomain, trackerRefusal } from "./plmProjects.js";
 import { resolveProjectCredential } from "./projectCredentials.js";
@@ -28,6 +29,12 @@ export interface SyncSummary {
   updated: number;
   unchanged: number;
   conflicts: number;
+  /**
+   * Items someone changed in Kandryn (or another sync wrote) after this sync
+   * read them (TA-4). Left exactly as that change made them; the next sync
+   * compares them again under the usual rules.
+   */
+  deferred: number;
 }
 
 type BmStatus = "open" | "in-progress" | "review" | "done";
@@ -340,17 +347,24 @@ async function fetchAdoItems(
 
 // ---- Sync engine ------------------------------------------------------------
 
-export async function syncProject(userId: string, projectId: number): Promise<SyncSummary> {
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.userId, userId)));
+/**
+ * Pull the project's tracker tree into its work items.
+ *
+ * `actorUserId` is who pressed Sync; the caller has already decided they may
+ * (routes/projects.ts, `requireProjectWork`). Items are read and written BY
+ * PROJECT (TA-4): a member's sync updates the same rows an admin's created,
+ * and a new row carries the project creator's id, the owner every other path
+ * reads by, never the actor's. Who synced is the audit log's to record.
+ */
+export async function syncProject(actorUserId: string, projectId: number): Promise<SyncSummary> {
+  const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, projectId));
   if (!project) throw new PlmError("Project not found.", "not_connected");
+  const ownerUserId = project.userId;
   if (!project.plmProjectKey) throw new PlmError("This project has no PLM project bound.", "not_connected");
 
   // Fetch the PLM tree (project-scoped), with the project's own tracker
   // connection (TA-3): the workspace's on a shared project, never the actor's.
-  const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId });
+  const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId: actorUserId });
   if (tracker.refusal) throw trackerRefusal(tracker.refusal);
   let fetched: FetchResult;
   if (project.plmProvider === "jira") {
@@ -360,14 +374,12 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
   }
   const { items, links } = fetched;
 
-  // Existing items for this project, indexed by external id.
-  const existing = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.userId, userId)));
+  // Existing items for this project, indexed by external id. By project, not
+  // by who synced them (TA-4).
+  const existing = await db.select().from(tasksTable).where(eq(tasksTable.projectId, projectId));
   const byExternal = new Map(existing.filter((t) => t.externalId).map((t) => [t.externalId as string, t]));
 
-  const summary: SyncSummary = { created: 0, updated: 0, unchanged: 0, conflicts: 0 };
+  const summary: SyncSummary = { created: 0, updated: 0, unchanged: 0, conflicts: 0, deferred: 0 };
   const source = project.plmProvider;
 
   // Pass 1: upsert every item.
@@ -388,7 +400,7 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
       const [inserted] = await db
         .insert(tasksTable)
         .values({
-          userId,
+          userId: ownerUserId,
           projectId,
           externalId: item.externalId,
           source,
@@ -418,11 +430,7 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
         .select()
         .from(tasksTable)
         .where(
-          and(
-            eq(tasksTable.projectId, projectId),
-            eq(tasksTable.userId, userId),
-            eq(tasksTable.externalId, item.externalId),
-          ),
+          and(eq(tasksTable.projectId, projectId), eq(tasksTable.externalId, item.externalId)),
         );
       if (!raced) {
         summary.unchanged++;
@@ -464,7 +472,10 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
       continue;
     }
 
-    // PLM is source of truth for status/title/description (§4.4).
+    // PLM is source of truth for status/title/description (§4.4). The write
+    // is conditional on the row still holding what this sync read (TA-4): an
+    // edit in Kandryn, or another sync, that landed in between matches
+    // nothing here and is kept, not overwritten from a stale read.
     const [updated] = await db
       .update(tasksTable)
       .set({
@@ -481,8 +492,12 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
         plmUpdatedAt: item.plmUpdatedAt,
         plmRank: item.rank,
       })
-      .where(eq(tasksTable.id, prior.id))
+      .where(and(eq(tasksTable.id, prior.id), ...unchangedSince(prior)))
       .returning();
+    if (!updated) {
+      summary.deferred++;
+      continue;
+    }
     byExternal.set(item.externalId, updated);
     summary.updated++;
 
@@ -515,7 +530,7 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
   // every endpoint is resolvable. Non-fatal by contract — the board is the
   // point of a sync, and losing the order check is the lesser harm.
   try {
-    await reconcileTrackerLinks({ userId, projectId, teamId: project.teamId, links, byExternal });
+    await reconcileTrackerLinks({ userId: ownerUserId, projectId, teamId: project.teamId, links, byExternal });
   } catch (err) {
     logger.warn({ projectId, err }, "Tracker link reconciliation failed — board synced without updated links");
   }
@@ -523,6 +538,26 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
   await db.update(projectsTable).set({ lastSyncedAt: new Date() }).where(eq(projectsTable.id, projectId));
   logger.info({ projectId, ...summary }, "Project sync complete");
   return summary;
+}
+
+/**
+ * The fields a person can edit in Kandryn (PATCH /work-items/:id) and a sync
+ * overwrites, each still equal to what the sync read. Compared with IS NOT
+ * DISTINCT FROM so a null matches a null. Values, not a timestamp: there is
+ * no clock to disagree, and a microsecond column never compares equal to a
+ * millisecond JavaScript date.
+ */
+function unchangedSince(prior: typeof tasksTable.$inferSelect): SQL[] {
+  const same = (col: AnyPgColumn, v: unknown) => sql`${col} IS NOT DISTINCT FROM ${v}`;
+  return [
+    same(tasksTable.title, prior.title),
+    same(tasksTable.description, prior.description),
+    same(tasksTable.acceptanceCriteria, prior.acceptanceCriteria),
+    same(tasksTable.acceptanceCriteriaSource, prior.acceptanceCriteriaSource),
+    same(tasksTable.priority, prior.priority),
+    same(tasksTable.status, prior.status),
+    same(tasksTable.itemType, prior.itemType),
+  ];
 }
 
 /**

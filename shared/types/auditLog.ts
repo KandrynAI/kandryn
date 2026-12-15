@@ -112,6 +112,9 @@ export const AUDIT_ACTIONS = [
   // Outbound actions that spend a project's connection (TA-3): who asked.
   // Recorded where nothing else names the person who acted. Run actions are
   // owner-only until TA-5, so the run row already names them.
+  // A work item created or edited in Kandryn, naming who did it (TA-4).
+  'work_item.created',
+  'work_item.updated',
   'work_item.pushed_to_plm',
   'work_item.closed_in_plm',
   'work_item.broken_down',

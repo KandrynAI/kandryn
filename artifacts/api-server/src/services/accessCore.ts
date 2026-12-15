@@ -70,6 +70,17 @@ export function administersProject(access: Pick<ProjectAccessDecision, "shared" 
   return access.shared ? access.role === "admin" : access.isCreator;
 }
 
+/**
+ * Who does the project's daily delivery work (TA-4): sync, create, edit,
+ * close, break down and push work items. Every member of a shared project's
+ * workspace, admins included; the creator of a project that is not shared.
+ * That is exactly who may read it, so a caller with an access decision passes;
+ * the function exists so the rule has one name and one test.
+ */
+export function worksOnProject(access: Pick<ProjectAccessDecision, "shared" | "role" | "isCreator">): boolean {
+  return access.shared ? access.role === "admin" || access.role === "member" : access.isCreator;
+}
+
 /** The caller as the existing write routes see them: their ACTIVE workspace and role. */
 export interface ActiveActor {
   userId: string;
@@ -82,14 +93,19 @@ export interface ActiveActor {
  * make today. Each line names its route so a later PR changes both together.
  */
 export interface ProjectCapabilities {
-  /** POST /projects/:id/sync — `projects.user_id = caller`. */
+  /** POST /projects/:id/sync — anyone who works on the project (TA-4). */
   sync: boolean;
-  /** POST /projects/:id/work-items — `projects.user_id = caller`. */
+  /** POST /projects/:id/work-items — anyone who works on the project (TA-4). */
   createWorkItem: boolean;
   /**
-   * Run, schedule, break down, edit, push to the tracker, run-order check:
-   * every work-item route filters `tasks.user_id = caller`, and only the
-   * creator can sync or create items today, so that is the creator.
+   * Edit, close, break down and push a work item to the tracker: anyone who
+   * works on the project (TA-4), `worksOnProject`.
+   */
+  editWorkItems: boolean;
+  /**
+   * Run, schedule, retry and the run-order check before a run: the run routes
+   * still filter `tasks.user_id = caller`, and every item in a project carries
+   * the project creator's id, so that is the creator until TA-5.
    */
   actOnWorkItems: boolean;
   /**
@@ -106,9 +122,11 @@ export function projectCapabilities(
 ): ProjectCapabilities {
   const creator = access.isCreator;
   const administers = administersProject(access);
+  const works = worksOnProject(access);
   return {
-    sync: creator,
-    createWorkItem: creator,
+    sync: works,
+    createWorkItem: works,
+    editWorkItems: works,
     actOnWorkItems: creator,
     editProject: administers,
     connectRepository: administers,
