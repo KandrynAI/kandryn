@@ -1642,6 +1642,8 @@ const ACCESS_CHANGE_ACTIONS = [
   "member.removed",
   "member.role_changed",
   "invite.canceled",
+  "invite.resent",
+  "invite.link_copied",
   "team.updated",
   "project.updated",
   "run.override_committed",

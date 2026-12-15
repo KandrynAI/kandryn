@@ -3,7 +3,7 @@ import { useTeam } from "@/context/TeamContext";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { X, Check, Loader2 } from "lucide-react";
+import { X, Check, Loader2, Copy, Send } from "lucide-react";
 import { SecretInput, StatusPill, isSecret, tone, GREEN, RED } from "@/components/settings/credentials";
 import {
   fetchTeamIntegrations,
@@ -12,6 +12,8 @@ import {
   fetchInvites,
   createTeamInvite,
   cancelInvite,
+  resendInvite,
+  fetchInviteLink,
   removeTeamMember,
   updateMemberRole,
   updateTeamSettings,
@@ -20,6 +22,8 @@ import {
   type TeamMemberRow,
   type TeamInviteRow,
 } from "@/services/api";
+import { failureOrMessage } from "@/lib/runFailures";
+import { inviteActions, inviteSendToast, inviteStatusLabel } from "@/lib/inviteFlow";
 
 const CRED_GROUPS: { label: string; note: string; testKey: string; fields: { key: string; label: string }[] }[] = [
   // The two groups 0046 moved up from Personal. Agent credentials decide spend,
@@ -252,7 +256,9 @@ export default function TeamTab() {
   const { toast } = useToast();
   const [integrations, setIntegrations] = useState<TeamIntegrationRow[]>([]);
   const [members, setMembers] = useState<TeamMemberRow[]>([]);
-  const [invites, setInvites] = useState<TeamInviteRow[]>([]);
+  const [invites, setInvites] = useState<TeamInviteRow[] | null>(null);
+  const [invitesError, setInvitesError] = useState(false);
+  const [inviteBusy, setInviteBusy] = useState<number | null>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
   const [sending, setSending] = useState(false);
@@ -275,7 +281,10 @@ export default function TeamTab() {
   };
   const loadInvites = () => {
     if (teamId == null || !isAdmin) return;
-    fetchInvites(teamId).then(setInvites).catch(() => {});
+    setInvitesError(false);
+    fetchInvites(teamId)
+      .then(setInvites)
+      .catch(() => setInvitesError(true));
   };
 
   useEffect(() => {
@@ -293,18 +302,62 @@ export default function TeamTab() {
     if (!email.trim()) return;
     setSending(true);
     try {
-      await createTeamInvite(teamId, email.trim(), role);
-      toast({ title: `Invite sent to ${email.trim()}` });
+      const result = await createTeamInvite(teamId, email.trim(), role);
+      // Saved either way; "Invite sent" only when the email actually went out.
+      const t = inviteSendToast(email.trim(), result, false);
+      toast({ title: t.title, description: t.description });
       setEmail("");
       loadInvites();
     } catch (err) {
       toast({
         title: err instanceof ApiError && err.status === 409 ? "Could not invite" : "Invite failed",
-        description: err instanceof ApiError ? err.message : undefined,
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : undefined,
         variant: "destructive",
       });
     } finally {
       setSending(false);
+    }
+  };
+
+  const resend = async (inv: TeamInviteRow) => {
+    setInviteBusy(inv.id);
+    try {
+      const result = await resendInvite(teamId, inv.id);
+      const t = inviteSendToast(inv.email, result, true);
+      toast({ title: t.title, description: t.description });
+      loadInvites();
+    } catch (err) {
+      toast({
+        title: "Could not resend the invite",
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : undefined,
+        variant: "destructive",
+      });
+      loadInvites();
+    } finally {
+      setInviteBusy(null);
+    }
+  };
+
+  const copyLink = async (inv: TeamInviteRow) => {
+    setInviteBusy(inv.id);
+    try {
+      const { url } = await fetchInviteLink(teamId, inv.id);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast({ title: "Invite link copied", description: `Send it to ${inv.email} only. Anyone with the link can see the invite.` });
+      } catch {
+        // Clipboard blocked (permissions, an insecure context): let the admin copy it by hand.
+        window.prompt("Copy this invite link", url);
+      }
+    } catch (err) {
+      toast({
+        title: "Could not copy the invite link",
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : undefined,
+        variant: "destructive",
+      });
+      loadInvites();
+    } finally {
+      setInviteBusy(null);
     }
   };
 
@@ -523,19 +576,52 @@ export default function TeamTab() {
             </Button>
           </div>
 
-          {invites.length > 0 && (
+          {invites === null && !invitesError && (
+            <div className="mt-3 text-xs text-muted-foreground">Loading invites…</div>
+          )}
+          {invitesError && (
+            <div className="mt-3 text-xs text-muted-foreground">
+              Invites could not be loaded.{" "}
+              <button className="underline" onClick={loadInvites}>Try again</button>
+            </div>
+          )}
+          {invites !== null && invites.length === 0 && (
+            <div className="mt-3 text-xs text-muted-foreground">No invites yet.</div>
+          )}
+          {invites !== null && invites.length > 0 && (
             <div className="mt-3 rounded-md border bg-card overflow-hidden">
-              {invites.map((inv) => (
-                <div key={inv.id} className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0 text-xs">
-                  <span className="min-w-0 flex-1 truncate">{inv.email}</span>
-                  <span className="uppercase text-muted-foreground">{inv.role}</span>
-                  {inv.acceptedAt ? (
-                    <span className="inline-flex items-center gap-1 text-[var(--c-green)]"><Check className="h-3.5 w-3.5" /> Accepted</span>
-                  ) : (
-                    <>
-                      <span className="text-muted-foreground">Expires {new Date(inv.expiresAt).toLocaleDateString()}</span>
+              {invites.map((inv) => {
+                const actions = inviteActions(inv.status);
+                const busy = inviteBusy === inv.id;
+                return (
+                  <div key={inv.id} className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0 text-xs">
+                    <span className="min-w-0 flex-1 truncate">{inv.email}</span>
+                    <span className="uppercase text-muted-foreground">{inv.role}</span>
+                    {inv.status === "accepted" ? (
+                      <span className="inline-flex items-center gap-1 text-[var(--c-green)]"><Check className="h-3.5 w-3.5" /> {inviteStatusLabel(inv.status)}</span>
+                    ) : inv.status === "expired" ? (
+                      <span className="text-[var(--c-amber)]">{inviteStatusLabel(inv.status)}</span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {inviteStatusLabel(inv.status)} · expires {new Date(inv.expiresAt).toLocaleDateString()}
+                      </span>
+                    )}
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                    {actions.copyLink && (
+                      <button title="Copy invite link" aria-label="Copy invite link" disabled={busy} className="text-muted-foreground hover:text-foreground" onClick={() => copyLink(inv)}>
+                        <Copy className="h-4 w-4" />
+                      </button>
+                    )}
+                    {actions.resend && (
+                      <button title="Resend invite email" aria-label="Resend invite email" disabled={busy} className="text-muted-foreground hover:text-foreground" onClick={() => resend(inv)}>
+                        <Send className="h-4 w-4" />
+                      </button>
+                    )}
+                    {actions.cancel && (
                       <button
                         title="Cancel invite"
+                        aria-label="Cancel invite"
+                        disabled={busy}
                         className="text-muted-foreground hover:text-destructive"
                         onClick={async () => {
                           try {
@@ -546,10 +632,10 @@ export default function TeamTab() {
                       >
                         <X className="h-4 w-4" />
                       </button>
-                    </>
-                  )}
-                </div>
-              ))}
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

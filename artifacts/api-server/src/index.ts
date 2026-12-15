@@ -4,6 +4,10 @@ validateEnv();
 
 import app from "./app.js";
 import { logger } from "./lib/logger.js";
+import { logSecurityEnvGaps } from "./lib/env.js";
+import { isEncryptionEnabled } from "./services/configCrypto.js";
+
+logSecurityEnvGaps(isEncryptionEnabled());
 
 const port = Number(process.env["PORT"]);
 

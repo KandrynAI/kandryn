@@ -30,8 +30,13 @@ router.post("/contact", async (req, res) => {
     return t && t.length > 0 ? t : null;
   };
 
+  // Nothing is stored for a contact submission, so an email that did not go
+  // out is a lead nobody will ever see. Success is answered only when the mail
+  // service took it; otherwise the visitor is asked to try again (the site
+  // already shows its own retry wording for any non-2xx).
+  let sent = false;
   try {
-    await sendContactEmail({
+    sent = await sendContactEmail({
       type: d.type,
       name: d.name.trim(),
       email: d.email.trim(),
@@ -44,6 +49,12 @@ router.post("/contact", async (req, res) => {
     req.log.error({ err }, "Contact email failed");
     return res
       .status(502)
+      .json({ error: "We could not send your message just now. Please try again shortly." });
+  }
+  if (!sent) {
+    req.log.error("Contact email not sent: the mail service is not configured");
+    return res
+      .status(503)
       .json({ error: "We could not send your message just now. Please try again shortly." });
   }
 

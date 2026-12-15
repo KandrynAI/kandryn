@@ -37,14 +37,15 @@ router.use(internalRouter);
 // the caller is Atlassian holding a Forge invocation token, not a browser
 // holding a Clerk session — forgeAuth inside the router is their only gate.
 router.use(extJiraRouter);
+// Health checks: public, so an uptime monitor can reach them without a
+// session. Status only ({status:"ok"}): no versions, hosts, counts or
+// configuration. health.test.ts holds both the order and the body.
+router.use(healthRouter);
 
-// All routes below require authentication (including health checks)
+// All routes below require authentication
 router.use(requireAuth);
 // Attach the caller's team + role to every authenticated request (0017).
 router.use(attachTeam);
-
-router.use(healthRouter);
-router.get("/health", (_req, res) => res.json({ status: "ok" }));
 
 router.use(teamsRouter);
 

@@ -145,9 +145,12 @@ export async function saveConfigs(
   userId: string,
   entries: Partial<Record<ConfigKey, string>>,
 ): Promise<void> {
-  for (const [key, value] of Object.entries(entries) as [ConfigKey, string][]) {
-    if (!value || value.trim() === "") continue;
-    const encrypted = encryptSecret(value.trim());
+  // Encrypt every value BEFORE the first write: with no key, encryptSecret
+  // throws, and a batch must not be left half stored.
+  const rows = (Object.entries(entries) as [ConfigKey, string][])
+    .filter(([, value]) => value && value.trim() !== "")
+    .map(([key, value]) => ({ key, encrypted: encryptSecret(value.trim()) }));
+  for (const { key, encrypted } of rows) {
     await db
       .insert(integrationConfigsTable)
       .values({ userId, key, value: encrypted })

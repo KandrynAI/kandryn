@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   db,
   teamsTable,
@@ -11,6 +11,15 @@ import {
 import { PLAN_LIMITS, type TeamPlan, type TeamRole } from "../../../../shared/types/team.js";
 import { getConfig, getConfigs, type ConfigKey } from "./configService.js";
 import { encryptSecret, decryptSecret } from "./configCrypto.js";
+import {
+  acceptRefusal,
+  inviteStatus,
+  normalizeEmail,
+  emailMatches,
+  INVITE_TTL_MS,
+  type InviteRefusalCode,
+  type InviteStatus,
+} from "./inviteCore.js";
 
 export class TeamError extends Error {
   constructor(
@@ -22,7 +31,19 @@ export class TeamError extends Error {
   }
 }
 
-/** The user's primary team membership (earliest joined), with the team row. */
+/**
+ * The user's active workspace: the one they joined MOST RECENTLY, with the
+ * team row.
+ *
+ * It was the earliest joined, which meant a person who accepted an invite kept
+ * seeing whichever workspace they had before (often an empty one the old
+ * sign-up flow made for them), with no way to reach the one they had just
+ * joined. There is no switcher yet, so the most recent join is the best
+ * statement of intent there is: nobody can create a workspace once they belong
+ * to one (create and bootstrap both refuse), so every later membership came
+ * from an invite they chose to accept. `id` breaks a tie in `joined_at`, so the
+ * answer is stable. No schema change.
+ */
 export async function getTeamForUser(
   userId: string,
 ): Promise<{ team: Team; role: TeamRole } | null> {
@@ -31,7 +52,7 @@ export async function getTeamForUser(
     .from(teamMembersTable)
     .innerJoin(teamsTable, eq(teamMembersTable.teamId, teamsTable.id))
     .where(eq(teamMembersTable.userId, userId))
-    .orderBy(asc(teamMembersTable.joinedAt))
+    .orderBy(desc(teamMembersTable.joinedAt), desc(teamMembersTable.id))
     .limit(1);
   return row ? { team: row.team, role: row.role } : null;
 }
@@ -82,7 +103,7 @@ export async function ensureUserHasTeam(userId: string, displayName?: string): P
       .from(teamMembersTable)
       .innerJoin(teamsTable, eq(teamMembersTable.teamId, teamsTable.id))
       .where(eq(teamMembersTable.userId, userId))
-      .orderBy(asc(teamMembersTable.joinedAt))
+      .orderBy(desc(teamMembersTable.joinedAt), desc(teamMembersTable.id))
       .limit(1);
     if (row) return row.team;
 
@@ -118,12 +139,23 @@ export async function createInvite(
   if (role === "admin" && adminCount >= limits.admins) throw new TeamError("Admin limit reached for this plan.", 409);
   if (role === "member" && memberCount >= limits.members) throw new TeamError("Member limit reached for this plan.", 409);
 
-  const token = crypto.randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+  // The unique key is (team_id, email) as typed, so "Ana@x.com" and
+  // "ana@x.com" would be two invites to one person. Checked here, without
+  // regard to case, and new invites are stored normalised.
+  const normalized = normalizeEmail(email);
+  const [dup] = await db
+    .select({ id: teamInvitesTable.id })
+    .from(teamInvitesTable)
+    .where(and(eq(teamInvitesTable.teamId, teamId), sql`lower(${teamInvitesTable.email}) = ${normalized}`))
+    .limit(1);
+  if (dup) throw new TeamError("This email has already been invited. Resend the invite from the list instead.", 409);
+
+  const token = newInviteToken();
+  const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
   try {
     const [invite] = await db
       .insert(teamInvitesTable)
-      .values({ teamId, invitedBy, email, role, token, expiresAt })
+      .values({ teamId, invitedBy, email: normalized, role, token, expiresAt })
       .returning();
     return invite;
   } catch (err) {
@@ -133,21 +165,156 @@ export async function createInvite(
   }
 }
 
-export async function acceptInvite(token: string, userId: string) {
-  const [invite] = await db.select().from(teamInvitesTable).where(eq(teamInvitesTable.token, token));
-  if (!invite) throw new TeamError("Invite not found.", 404);
-  if (invite.acceptedAt) throw new TeamError("Invite already accepted.", 409);
-  if (new Date(invite.expiresAt) < new Date()) throw new TeamError("Invite has expired.", 410);
+function newInviteToken(): string {
+  return crypto.randomBytes(32).toString("hex");
+}
 
-  const [existing] = await db
-    .select({ id: teamMembersTable.id })
-    .from(teamMembersTable)
-    .where(and(eq(teamMembersTable.teamId, invite.teamId), eq(teamMembersTable.userId, userId)));
-  if (existing) throw new TeamError("You are already a member of this team.", 409);
+/** A refusal to accept an invite. `code` keys the wording in failureCopy. */
+export class InviteRefusal extends Error {
+  constructor(public code: InviteRefusalCode) {
+    super(code);
+    this.name = "InviteRefusal";
+  }
+}
 
-  await db.insert(teamMembersTable).values({ teamId: invite.teamId, userId, role: invite.role });
-  await db.update(teamInvitesTable).set({ acceptedAt: new Date() }).where(eq(teamInvitesTable.id, invite.id));
-  return invite;
+/**
+ * Accept an invite, by its token (the emailed link) or by its id (an invite
+ * shown to a signed-in person because it was sent to their verified email).
+ *
+ * Either way the verified-email check is the same, and acceptance is single
+ * use: the invite row is locked, re-checked and claimed with a conditional
+ * UPDATE inside one transaction, so two concurrent accepts give one membership.
+ */
+export async function acceptInvite(
+  ref: { token: string } | { id: number },
+  userId: string,
+  verifiedEmails: readonly string[],
+  now: Date = new Date(),
+): Promise<{ teamId: number; role: TeamRole; teamName: string }> {
+  return db.transaction(async (tx) => {
+    const where = "token" in ref ? eq(teamInvitesTable.token, ref.token) : eq(teamInvitesTable.id, ref.id);
+    const [invite] = await tx.select().from(teamInvitesTable).where(where).for("update");
+
+    const refusal = acceptRefusal(invite ?? null, verifiedEmails, now);
+    if (refusal || !invite) throw new InviteRefusal(refusal ?? "invite_not_found");
+
+    const [existing] = await tx
+      .select({ id: teamMembersTable.id })
+      .from(teamMembersTable)
+      .where(and(eq(teamMembersTable.teamId, invite.teamId), eq(teamMembersTable.userId, userId)));
+    if (existing) throw new InviteRefusal("invite_already_member");
+
+    const [claimed] = await tx
+      .update(teamInvitesTable)
+      .set({ acceptedAt: now })
+      .where(and(eq(teamInvitesTable.id, invite.id), isNull(teamInvitesTable.acceptedAt)))
+      .returning({ id: teamInvitesTable.id });
+    if (!claimed) throw new InviteRefusal("invite_used");
+
+    await tx.insert(teamMembersTable).values({ teamId: invite.teamId, userId, role: invite.role });
+    const [team] = await tx.select({ name: teamsTable.name }).from(teamsTable).where(eq(teamsTable.id, invite.teamId));
+    return { teamId: invite.teamId, role: invite.role, teamName: team?.name ?? "" };
+  });
+}
+
+/** What the accept page may show about an invite whose token it holds. Never the token or the email. */
+export async function lookupInvite(
+  token: string,
+  verifiedEmailList: readonly string[],
+  now: Date = new Date(),
+): Promise<{ teamName: string; role: TeamRole; status: InviteStatus; emailMatches: boolean } | null> {
+  const [row] = await db
+    .select({ invite: teamInvitesTable, teamName: teamsTable.name })
+    .from(teamInvitesTable)
+    .innerJoin(teamsTable, eq(teamsTable.id, teamInvitesTable.teamId))
+    .where(eq(teamInvitesTable.token, token));
+  if (!row) return null;
+  return {
+    teamName: row.teamName,
+    role: row.invite.role,
+    status: inviteStatus(row.invite, now),
+    emailMatches: emailMatches(row.invite.email, verifiedEmailList),
+  };
+}
+
+/**
+ * Pending invites sent to any of these (verified) addresses, for a signed-in
+ * person who has not opened the emailed link. Carries the invite id, never the
+ * token: accepting by id re-checks the same verified email.
+ */
+export async function pendingInvitesFor(
+  verifiedEmailList: readonly string[],
+  now: Date = new Date(),
+): Promise<Array<{ id: number; teamName: string; role: TeamRole; expiresAt: Date }>> {
+  const emails = [...new Set(verifiedEmailList.map(normalizeEmail))];
+  if (emails.length === 0) return [];
+  const rows = await db
+    .select({
+      id: teamInvitesTable.id,
+      teamName: teamsTable.name,
+      role: teamInvitesTable.role,
+      expiresAt: teamInvitesTable.expiresAt,
+    })
+    .from(teamInvitesTable)
+    .innerJoin(teamsTable, eq(teamsTable.id, teamInvitesTable.teamId))
+    .where(
+      and(
+        inArray(sql<string>`lower(${teamInvitesTable.email})`, emails),
+        isNull(teamInvitesTable.acceptedAt),
+        gt(teamInvitesTable.expiresAt, now),
+      ),
+    )
+    .orderBy(desc(teamInvitesTable.id));
+  return rows;
+}
+
+/** An invite as an admin's list shows it: no token. */
+export function publicInvite(
+  row: { id: number; email: string; role: TeamRole; expiresAt: Date; acceptedAt: Date | null },
+  now: Date = new Date(),
+) {
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    expiresAt: row.expiresAt,
+    acceptedAt: row.acceptedAt,
+    status: inviteStatus(row, now),
+  };
+}
+
+/**
+ * One invite of one workspace, for the admin actions (copy link, resend).
+ * Scoped by team as well as id, so an admin of one workspace can never reach
+ * another workspace's invite: that reads as not found.
+ */
+export async function getTeamInvite(teamId: number, inviteId: number) {
+  const [invite] = await db
+    .select()
+    .from(teamInvitesTable)
+    .where(and(eq(teamInvitesTable.id, inviteId), eq(teamInvitesTable.teamId, teamId)));
+  return invite ?? null;
+}
+
+/**
+ * Make an unaccepted invite sendable again. A pending invite keeps its token
+ * and expiry, so a link already sent still works. An expired one gets a NEW
+ * token and a fresh seven days: the old link stays dead.
+ */
+export async function renewInviteIfExpired(
+  teamId: number,
+  inviteId: number,
+  now: Date = new Date(),
+) {
+  const invite = await getTeamInvite(teamId, inviteId);
+  if (!invite) return null;
+  if (inviteStatus(invite, now) !== "expired") return invite;
+  const [renewed] = await db
+    .update(teamInvitesTable)
+    .set({ token: newInviteToken(), expiresAt: new Date(now.getTime() + INVITE_TTL_MS) })
+    .where(and(eq(teamInvitesTable.id, inviteId), eq(teamInvitesTable.teamId, teamId), isNull(teamInvitesTable.acceptedAt)))
+    .returning();
+  return renewed ?? (await getTeamInvite(teamId, inviteId));
 }
 
 export async function getTeamMembers(teamId: number) {
@@ -202,6 +369,7 @@ export async function setTeamIntegration(
   value: string,
   setBy: string,
 ): Promise<void> {
+  // Throws CredentialEncryptionUnavailable with no key, before any write.
   const encrypted = encryptSecret(value);
   await db
     .insert(teamIntegrationsTable)

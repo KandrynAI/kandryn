@@ -1910,19 +1910,61 @@ export function bootstrapTeam(name?: string): Promise<{ team: TeamInfo }> {
   });
 }
 
-export function acceptTeamInvite(token: string): Promise<{ teamId: number; role: string }> {
-  return request<{ teamId: number; role: string }>('/api/invites/accept', {
+export type InviteStatus = 'pending' | 'accepted' | 'expired';
+
+/** Accept by the emailed token, or by the id of a pending invite for this account. */
+export function acceptTeamInvite(
+  ref: { token: string } | { inviteId: number },
+): Promise<{ teamId: number; role: string; teamName: string }> {
+  return request('/api/invites/accept', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(ref),
+  });
+}
+
+/** What the accept page may show for a token. Never the token or the invited email. */
+export interface InviteLookup {
+  teamName: string;
+  role: 'admin' | 'member';
+  status: InviteStatus;
+  /** Whether the invite was sent to one of this account's verified addresses. */
+  emailMatches: boolean;
+  emailVerified: boolean;
+}
+
+/** POST, so the token travels in the body and never in a URL. */
+export function lookupTeamInvite(token: string): Promise<InviteLookup> {
+  return request('/api/invites/lookup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   });
 }
 
+export interface PendingInvite {
+  id: number;
+  teamName: string;
+  role: 'admin' | 'member';
+  expiresAt: string;
+}
+
+export function fetchPendingInvites(): Promise<{ invites: PendingInvite[] }> {
+  return request('/api/invites/pending');
+}
+
+/** The answer to creating or resending an invite. `failure` is set when the email did not go out. */
+export interface InviteSendResult {
+  invite: TeamInviteRow;
+  emailSent: boolean;
+  failure: { sentence: string; action: string } | null;
+}
+
 export function createTeamInvite(
   teamId: number,
   email: string,
   role: 'admin' | 'member',
-): Promise<{ invite: { id: number; email: string; role: string } }> {
+): Promise<InviteSendResult> {
   return request(`/api/teams/${teamId}/invites`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1943,6 +1985,7 @@ export interface TeamInviteRow {
   role: 'admin' | 'member';
   expiresAt: string;
   acceptedAt: string | null;
+  status: InviteStatus;
 }
 
 export interface TeamIntegrationRow {
@@ -1960,6 +2003,15 @@ export function fetchTeamMembers(teamId: number): Promise<TeamMemberRow[]> {
 
 export function fetchInvites(teamId: number): Promise<TeamInviteRow[]> {
   return request<TeamInviteRow[]>(`/api/teams/${teamId}/invites`);
+}
+
+export function resendInvite(teamId: number, inviteId: number): Promise<InviteSendResult> {
+  return request(`/api/teams/${teamId}/invites/${inviteId}/resend`, { method: 'POST' });
+}
+
+/** The accept link, for an admin to send themselves. Audited on the server. */
+export function fetchInviteLink(teamId: number, inviteId: number): Promise<{ url: string }> {
+  return request(`/api/teams/${teamId}/invites/${inviteId}/link`, { method: 'POST' });
 }
 
 export function cancelInvite(teamId: number, inviteId: number): Promise<void> {

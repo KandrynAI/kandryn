@@ -387,6 +387,8 @@ const ACCESS_LABELS: Record<string, string> = {
   "member.removed": "Member removed",
   "member.role_changed": "Role changed",
   "invite.canceled": "Invite canceled",
+  "invite.resent": "Invite resent",
+  "invite.link_copied": "Invite link copied",
   "team.updated": "Team updated",
   "project.updated": "Project settings changed",
   "run.override_committed": "Committed past coherence gate",
@@ -406,6 +408,9 @@ function accessSummary(a: AccessChange): string {
   switch (a.action) {
     case "member.invited":
       return `${m.email ?? ""} as ${m.role ?? ""}`;
+    case "invite.resent":
+    case "invite.link_copied":
+      return String(m.email ?? "");
     case "member.role_changed":
       return `→ ${m.newRole ?? ""}`;
     case "member.removed":

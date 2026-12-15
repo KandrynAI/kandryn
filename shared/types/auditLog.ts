@@ -12,6 +12,8 @@ export const AUDIT_ACTIONS = [
   'member.removed',
   'member.role_changed',
   'invite.canceled',
+  'invite.resent',
+  'invite.link_copied',
 
   // Credentials
   'credential.set',

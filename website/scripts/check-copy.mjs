@@ -13,8 +13,8 @@
  *      by instruction, so the check is a ceiling rather than a ban: the count
  *      may not rise above the baseline recorded in the allowlist file.
  *
- * Reads files only. Makes no network call. No dependencies. Not wired into the
- * build: run it with `npm run check:copy`.
+ * Reads files only. Makes no network call. No dependencies. Runs on every
+ * production build (next.config.mjs), and on its own with `npm run check:copy`.
  *
  * Exit 0 = clean. Exit 1 = violations, printed with file, line and sentence.
  * Exit 2 = the check itself could not run (bad allowlist, missing baseline file).

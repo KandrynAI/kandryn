@@ -24,6 +24,8 @@ const ACTION_LABELS: Record<string, string> = {
   "member.removed": "Member removed",
   "member.role_changed": "Role changed",
   "invite.canceled": "Invite canceled",
+  "invite.resent": "Invite resent",
+  "invite.link_copied": "Invite link copied",
   "credential.set": "Credential saved",
   "credential.deleted": "Credential deleted",
   "team_credential.set": "Team credential saved",

@@ -41,7 +41,8 @@ import ReportsPage from "@/pages/ReportsPage";
 import HelpPage from "@/pages/HelpPage";
 import AcceptInvitePage from "@/pages/AcceptInvitePage";
 import TeamSetupPage from "@/pages/TeamSetupPage";
-import { fetchMyTeam } from "@/services/api";
+import { fetchMyTeam, fetchPendingInvites } from "@/services/api";
+import { afterAuthUrl, INVITE_RETURN_KEY, noWorkspaceDestination, signUpUrlFor } from "@/lib/inviteFlow";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -121,8 +122,26 @@ function LoadingScreen() {
   );
 }
 
+function readInviteReturn(): string | null {
+  try {
+    return sessionStorage.getItem(INVITE_RETURN_KEY);
+  } catch {
+    return null;
+  }
+}
+
 function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const clerkAppearance = getClerkAppearance(false);
+  // Where to go once through. An invite link survives sign-in, sign-up and an
+  // email verification step; everything else lands on the dashboard as before.
+  const after = afterAuthUrl(window.location.search, readInviteReturn(), window.location.origin, basePath);
+  if (after.invite) {
+    try {
+      sessionStorage.setItem(INVITE_RETURN_KEY, after.url);
+    } catch {
+      /* storage blocked: the query string still carries it */
+    }
+  }
   return (
     <div
       style={{
@@ -174,7 +193,8 @@ function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
               path={`${basePath}/sign-in`}
               appearance={clerkAppearance}
               signUpUrl={`${basePath}/sign-up`}
-              forceRedirectUrl={`${basePath}/dashboard`}
+              forceRedirectUrl={after.url}
+              signUpForceRedirectUrl={after.url}
             />
           ) : (
             <SignUp
@@ -182,11 +202,29 @@ function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
               path={`${basePath}/sign-up`}
               appearance={clerkAppearance}
               signInUrl={`${basePath}/sign-in`}
-              forceRedirectUrl={`${basePath}/dashboard`}
+              forceRedirectUrl={after.url}
+              signInForceRedirectUrl={after.url}
             />
           )}
 
-          {mode === "sign-in" && (
+          {mode === "sign-in" && after.invite && (
+            <p
+              style={{
+                color: "#74808f",
+                fontSize: 13,
+                marginTop: 20,
+                paddingTop: 18,
+                borderTop: "1px solid #d4dbe5",
+              }}
+            >
+              Invited to a workspace and new to Kandryn?{" "}
+              <a href={signUpUrlFor(after.url, basePath)} style={{ color: "#1a4fd6", fontWeight: 700, textDecoration: "none" }}>
+                Create your account
+              </a>
+            </p>
+          )}
+
+          {mode === "sign-in" && !after.invite && (
             <p
               style={{
                 color: "#74808f",
@@ -275,9 +313,11 @@ function useGitHubSync() {
 }
 
 /**
- * After sign-in, if the user has no team yet, send them to the workspace-setup
- * onboarding. /setup and /invite are matched as separate routes above, so this
- * only runs on in-shell pages.
+ * After sign-in, if the user has no team yet: to their pending invites when
+ * there are any (an invited teammate must see the invite, never the
+ * create-workspace page first), else to the workspace-setup onboarding.
+ * /setup and /invite are matched as separate routes above, so this only runs
+ * on in-shell pages.
  */
 function useEnsureTeam() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -287,8 +327,12 @@ function useEnsureTeam() {
     if (!isLoaded || !isSignedIn || checked.current) return;
     checked.current = true;
     fetchMyTeam()
-      .then((r) => {
-        if (r.team === null) navigate("/setup");
+      .then(async (r) => {
+        if (r.team !== null) return;
+        const pending = await fetchPendingInvites()
+          .then((p) => p.invites.length)
+          .catch(() => null);
+        navigate(noWorkspaceDestination(pending));
       })
       .catch(() => {
         // Non-fatal — teams API not reachable; stay on the current page.

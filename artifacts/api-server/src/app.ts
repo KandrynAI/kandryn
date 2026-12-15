@@ -12,6 +12,8 @@ import {
 } from "./middlewares/clerkProxyMiddleware.js";
 import router from "./routes/index.js";
 import { logger } from "./lib/logger.js";
+import { CredentialEncryptionUnavailable } from "./services/configCrypto.js";
+import { describeFailure } from "./services/failureCopy.js";
 
 const app: Express = express();
 
@@ -101,6 +103,16 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   if (isDuplicate) {
     logger.warn({ err, method: req.method, url: req.url }, "Unique constraint violation");
     res.status(409).json({ error: "A record with these details already exists." });
+    return;
+  }
+
+  // A credential save with no encryption key. Every credential write goes
+  // through encryptSecret, so this one branch covers each route that saves one.
+  // Nothing was written; the value is not in the error.
+  if (err instanceof CredentialEncryptionUnavailable) {
+    logger.error({ method: req.method, url: req.url }, "Credential not stored: CONFIG_ENCRYPTION_KEY is unset or invalid");
+    const failure = describeFailure("credentials_unprotected");
+    res.status(503).json({ error: failure.sentence, failure });
     return;
   }
 

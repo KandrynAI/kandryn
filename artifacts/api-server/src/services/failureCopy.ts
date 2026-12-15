@@ -71,6 +71,17 @@ export type FailureCode =
   // The local vulnerability data (SD-1a): a source never loaded, or older than its limit.
   | "security_data_unavailable"
   | "security_data_stale"
+  // Workspace invitations (a person joining, an admin sending): never part of a run.
+  | "invite_not_found"
+  | "invite_used"
+  | "invite_expired"
+  | "invite_email_unverified"
+  | "invite_email_mismatch"
+  | "invite_already_member"
+  | "invite_check_failed"
+  | "invite_email_failed"
+  // Saving a credential on a deployment that cannot encrypt it.
+  | "credentials_unprotected"
   | "unknown";
 
 export interface FailureCopy {
@@ -269,6 +280,42 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   security_data_stale: {
     sentence: "Vulnerability data is older than usual. Recent advisories may be missing.",
     action: "Kandryn retries automatically.",
+  },
+  invite_not_found: {
+    sentence: "This invite link is not valid.",
+    action: "Ask the person who invited you to send the invite again.",
+  },
+  invite_used: {
+    sentence: "This invite has already been used.",
+    action: "Sign in with the account that accepted it, or ask for a new invite.",
+  },
+  invite_expired: {
+    sentence: "This invite has expired.",
+    action: "Ask the person who invited you to send it again.",
+  },
+  invite_email_unverified: {
+    sentence: "Your account has no verified email address yet.",
+    action: "Verify your email address, then open the invite again.",
+  },
+  invite_email_mismatch: {
+    sentence: "This invite was sent to a different email address than the one on your account.",
+    action: "Sign in with the address the invite was sent to, or ask for an invite to this one.",
+  },
+  invite_already_member: {
+    sentence: "You are already a member of this workspace.",
+    action: "Go to your dashboard.",
+  },
+  invite_check_failed: {
+    sentence: "Kandryn could not check this invite just now.",
+    action: "Try again in a moment.",
+  },
+  invite_email_failed: {
+    sentence: "The invite was saved, but the email could not be sent.",
+    action: "Copy the invite link and send it yourself, or resend the email from the invite list.",
+  },
+  credentials_unprotected: {
+    sentence: "Credentials cannot be saved: this deployment is not set up to encrypt them.",
+    action: "Ask your Kandryn administrator to finish the encryption setup, then save again.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

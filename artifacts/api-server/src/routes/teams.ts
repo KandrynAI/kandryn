@@ -14,7 +14,16 @@ import {
   listTeamIntegrations,
   setTeamIntegration,
   TeamError,
+  InviteRefusal,
+  lookupInvite,
+  pendingInvitesFor,
+  publicInvite,
+  getTeamInvite,
+  renewInviteIfExpired,
 } from "../services/teamService.js";
+import { inviteStatus, inviteUrl, INVITE_REFUSAL_STATUS } from "../services/inviteCore.js";
+import { verifiedEmails } from "../services/userEmails.js";
+import { describeFailure } from "../services/failureCopy.js";
 import { requireAdmin } from "../middlewares/team.js";
 import { sendTeamInvite } from "../services/emailService.js";
 import * as audit from "../services/auditService.js";
@@ -63,9 +72,60 @@ const TEAM_CONFIG_KEYS = [
 const TeamIdParam = z.object({ teamId: z.coerce.number().int().positive() });
 const CreateTeamBody = z.object({ name: z.string().min(1).max(80) });
 const InviteBody = z.object({ email: z.string().email().max(200), role: z.enum(["admin", "member"]) });
-const AcceptBody = z.object({ token: z.string().min(1) });
+const AcceptBody = z.union([
+  z.object({ token: z.string().min(1).max(200) }),
+  z.object({ inviteId: z.number().int().positive() }),
+]);
+const LookupBody = z.object({ token: z.string().min(1).max(200) });
+const InviteParams = z.object({
+  teamId: z.coerce.number().int().positive(),
+  inviteId: z.coerce.number().int().positive(),
+});
 const RoleBody = z.object({ role: z.enum(["admin", "member"]) });
 const IntegrationBody = z.object({ key: z.enum(TEAM_CONFIG_KEYS), value: z.string().min(1).max(4000) });
+
+/** A refusal or failure in failureCopy's words: `{error: sentence, failure}`. */
+function sendFailure(res: import("express").Response, status: number, code: Parameters<typeof describeFailure>[0]): void {
+  const failure = describeFailure(code);
+  res.status(status).json({ error: failure.sentence, failure });
+}
+
+function appBaseUrl(): string {
+  return process.env.APP_BASE_URL ?? "https://app.kandryn.com";
+}
+
+/**
+ * The person's verified addresses, or null when the sign-in provider could not
+ * be asked. Null is a refusal, never an acceptance.
+ */
+async function emailsOrNull(req: import("express").Request): Promise<string[] | null> {
+  try {
+    return await verifiedEmails(req.userId);
+  } catch (err) {
+    req.log.warn({ err }, "Could not read the user's verified email addresses");
+    return null;
+  }
+}
+
+/**
+ * Send (or resend) an invite email. Never throws; answers whether it went out.
+ * The link is a credential: the error is logged, the link never is.
+ */
+async function deliverInvite(
+  req: import("express").Request,
+  email: string,
+  teamName: string,
+  token: string,
+): Promise<boolean> {
+  try {
+    return await sendTeamInvite(email, teamName, inviteUrl(appBaseUrl(), token));
+  } catch (err) {
+    // Only the status: a provider's error body is not ours to trust not to echo the message.
+    const reason = err instanceof Error ? (err.message.match(/^Resend responded \d+/)?.[0] ?? err.name) : "unknown";
+    req.log.warn({ reason }, "Invite email failed");
+    return false;
+  }
+}
 
 function toTeamErr(res: import("express").Response, err: unknown): boolean {
   if (err instanceof TeamError) {
@@ -189,28 +249,83 @@ router.post("/teams/bootstrap", async (req, res): Promise<void> => {
   res.status(201).json({ team });
 });
 
-// POST /invites/accept — accept an invite (must be signed in).
+// POST /invites/lookup — what the accept page may show for a token: the
+// workspace name, the role, the status, and whether the invite was sent to one
+// of the signed-in person's verified addresses. Never the token or the email.
+// The token travels in the body, not the URL, so no request log can carry it.
+router.post("/invites/lookup", async (req, res): Promise<void> => {
+  const parsed = LookupBody.safeParse(req.body);
+  if (!parsed.success) {
+    sendFailure(res, 404, "invite_not_found");
+    return;
+  }
+  const emails = await emailsOrNull(req);
+  try {
+    const found = await lookupInvite(parsed.data.token, emails ?? []);
+    if (!found) {
+      sendFailure(res, 404, "invite_not_found");
+      return;
+    }
+    res.json({ ...found, emailVerified: emails != null && emails.length > 0 });
+  } catch (err) {
+    // A query error can quote its parameters, and one of them is the token.
+    req.log.error({ code: (err as { cause?: { code?: string } })?.cause?.code ?? null }, "Invite lookup failed");
+    sendFailure(res, 500, "invite_check_failed");
+  }
+});
+
+// GET /invites/pending — invites sent to the signed-in person's verified
+// addresses that are still open. What a new teammate sees when they arrive
+// without the emailed link, instead of the create-workspace page.
+router.get("/invites/pending", async (req, res): Promise<void> => {
+  const emails = await emailsOrNull(req);
+  if (emails == null) {
+    sendFailure(res, 503, "invite_check_failed");
+    return;
+  }
+  res.json({ invites: await pendingInvitesFor(emails) });
+});
+
+// POST /invites/accept — accept an invite (must be signed in), by the emailed
+// token or by the id of a pending invite for the person's verified address.
+// Either way the verified email must equal the invited one, without regard to
+// case, and an invite is used once.
 router.post("/invites/accept", async (req, res): Promise<void> => {
   const parsed = AcceptBody.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "token is required." });
+    sendFailure(res, 404, "invite_not_found");
     return;
   }
+  const emails = await emailsOrNull(req);
+  if (emails == null) {
+    sendFailure(res, 503, "invite_check_failed");
+    return;
+  }
+  const ref = "token" in parsed.data ? { token: parsed.data.token } : { id: parsed.data.inviteId };
   try {
-    const invite = await acceptInvite(parsed.data.token, req.userId);
-    req.log.info({ teamId: invite.teamId }, "Invite accepted");
+    const joined = await acceptInvite(ref, req.userId, emails);
+    req.log.info({ teamId: joined.teamId }, "Invite accepted");
     audit.log({
       userId: req.userId,
-      teamId: invite.teamId,
+      teamId: joined.teamId,
       action: "member.joined",
-      metadata: { role: invite.role },
+      metadata: { role: joined.role },
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.json({ teamId: invite.teamId, role: invite.role });
+    res.json(joined);
   } catch (err) {
-    if (toTeamErr(res, err)) return;
-    throw err;
+    if (err instanceof InviteRefusal) {
+      sendFailure(res, INVITE_REFUSAL_STATUS[err.code], err.code);
+      return;
+    }
+    const code = (err as { cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code;
+    if (code === "23505") {
+      sendFailure(res, 409, "invite_already_member");
+      return;
+    }
+    req.log.error({ code: code ?? null }, "Invite accept failed");
+    sendFailure(res, 500, "invite_check_failed");
   }
 });
 
@@ -243,19 +358,22 @@ router.post("/teams/:teamId/invites", requireAdmin, async (req, res): Promise<vo
   try {
     const invite = await createInvite(params.data.teamId, req.userId, body.data.email, body.data.role);
     const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, params.data.teamId));
-    const base = process.env.APP_BASE_URL ?? "https://app.kandryn.com";
-    await sendTeamInvite(body.data.email, team?.name ?? "your team", `${base}/invite?token=${invite.token}`).catch(
-      (e) => req.log.warn({ err: e }, "Invite email failed"),
-    );
+    const emailSent = await deliverInvite(req, invite.email, team?.name ?? "your team", invite.token);
     audit.log({
       userId: req.userId,
       teamId: req.teamId ?? null,
       action: "member.invited",
-      metadata: { email: body.data.email, role: body.data.role },
+      metadata: { email: invite.email, role: body.data.role, emailSent },
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(201).json({ invite });
+    // The invite is saved either way. When the email did not go out the admin
+    // is told so in failureCopy's words, never "Invite sent".
+    res.status(201).json({
+      invite: publicInvite(invite),
+      emailSent,
+      failure: emailSent ? null : describeFailure("invite_email_failed"),
+    });
   } catch (err) {
     if (toTeamErr(res, err)) return;
     throw err;
@@ -269,7 +387,84 @@ router.get("/teams/:teamId/invites", requireAdmin, async (req, res): Promise<voi
     res.status(403).json({ error: "Not a member of this team." });
     return;
   }
-  res.json(await listInvites(params.data.teamId));
+  // Status is computed here so the screen and the server agree on "expired".
+  // The token is left out: copying a link is its own audited request.
+  const now = new Date();
+  res.json((await listInvites(params.data.teamId)).map((i) => publicInvite(i, now)));
+});
+
+// POST /teams/:teamId/invites/:inviteId/link — the accept link, for an admin
+// of THIS workspace to copy and send themselves. Audited. An invite of another
+// workspace reads as not found. An expired invite has no live link: resend it.
+router.post("/teams/:teamId/invites/:inviteId/link", requireAdmin, async (req, res): Promise<void> => {
+  const params = InviteParams.safeParse(req.params);
+  if (!params.success || req.teamId !== params.data.teamId) {
+    res.status(403).json({ error: "Not a member of this team." });
+    return;
+  }
+  const invite = await getTeamInvite(params.data.teamId, params.data.inviteId);
+  if (!invite) {
+    sendFailure(res, 404, "invite_not_found");
+    return;
+  }
+  const status = inviteStatus(invite, new Date());
+  if (status === "accepted") {
+    sendFailure(res, 409, "invite_used");
+    return;
+  }
+  if (status === "expired") {
+    sendFailure(res, 410, "invite_expired");
+    return;
+  }
+  audit.log({
+    userId: req.userId,
+    teamId: params.data.teamId,
+    action: "invite.link_copied",
+    metadata: { inviteId: invite.id, email: invite.email },
+    ipAddress: audit.getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+  res.json({ url: inviteUrl(appBaseUrl(), invite.token) });
+});
+
+// POST /teams/:teamId/invites/:inviteId/resend — send the email again. A
+// pending invite keeps its link; an expired one gets a new link and seven more
+// days. An accepted invite cannot be resent.
+router.post("/teams/:teamId/invites/:inviteId/resend", requireAdmin, async (req, res): Promise<void> => {
+  const params = InviteParams.safeParse(req.params);
+  if (!params.success || req.teamId !== params.data.teamId) {
+    res.status(403).json({ error: "Not a member of this team." });
+    return;
+  }
+  const current = await getTeamInvite(params.data.teamId, params.data.inviteId);
+  if (!current) {
+    sendFailure(res, 404, "invite_not_found");
+    return;
+  }
+  if (current.acceptedAt) {
+    sendFailure(res, 409, "invite_used");
+    return;
+  }
+  const invite = await renewInviteIfExpired(params.data.teamId, params.data.inviteId);
+  if (!invite || invite.acceptedAt) {
+    sendFailure(res, 409, "invite_used");
+    return;
+  }
+  const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, params.data.teamId));
+  const emailSent = await deliverInvite(req, invite.email, team?.name ?? "your team", invite.token);
+  audit.log({
+    userId: req.userId,
+    teamId: params.data.teamId,
+    action: "invite.resent",
+    metadata: { inviteId: invite.id, email: invite.email, emailSent, renewed: invite.token !== current.token },
+    ipAddress: audit.getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+  res.json({
+    invite: publicInvite(invite),
+    emailSent,
+    failure: emailSent ? null : describeFailure("invite_email_failed"),
+  });
 });
 
 // DELETE /teams/:teamId/invites/:inviteId — cancel a pending invite (admin).

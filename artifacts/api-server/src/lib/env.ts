@@ -25,7 +25,7 @@ const OPTIONAL_ENV: EnvSpec[] = [
   { name: "CRON_SECRET",       critical: false, description: "Bearer secret guarding /api/internal/dispatch-runs (scheduled runs won't dispatch without it)" },
   { name: "APP_BASE_URL",      critical: false, description: "Public app origin used in run-notification email links and commit-status URLs (default https://app.kandryn.com)" },
   { name: "ENABLE_DEMO_AGENTS",critical: false, description: "When 'true', adds mock AntiGravity/Copilot suggestions (default off)" },
-  { name: "CONFIG_ENCRYPTION_KEY", critical: false, description: "32-byte key (base64/hex) encrypting integration credentials at rest; when absent, credentials are stored plaintext" },
+  { name: "CONFIG_ENCRYPTION_KEY", critical: false, description: "32-byte key (base64/hex) encrypting integration credentials at rest; when absent or invalid, saving a credential is refused" },
   { name: "CORS_ALLOWED_ORIGINS", critical: false, description: "Comma-separated cross-origin browser allowlist (default: app.kandryn.com, kandryn.com, localhost dev). Add preview-deploy origins here." },
   // Project knowledge (0041). All three unset = the feature is simply off: the
   // routes answer 503 and nothing else changes. Only the NAMES appear in the
@@ -38,6 +38,37 @@ const OPTIONAL_ENV: EnvSpec[] = [
   // changes nothing about how a run executes or what it produces.
   { name: "RUN_EVENTS_ENABLED",       critical: false, description: "When 'false', the live run timeline records nothing (default on; run behaviour is identical either way)" },
 ];
+
+/**
+ * The two secrets a live host must have, by NAME only. Missing from the
+ * result means present (and, for the key, usable). Pure, so it can be tested.
+ * - CONFIG_ENCRYPTION_KEY: without a usable key no credential can be saved.
+ * - GRAPHIFY_SERVICE_SECRET: without it the indexing callback is refused, and
+ *   the indexing service refuses every request.
+ */
+export function securityEnvGaps(
+  env: Record<string, string | undefined>,
+  encryptionKeyUsable: boolean,
+): string[] {
+  const gaps: string[] = [];
+  if (!encryptionKeyUsable) gaps.push("CONFIG_ENCRYPTION_KEY");
+  if (!env.GRAPHIFY_SERVICE_SECRET?.trim()) gaps.push("GRAPHIFY_SERVICE_SECRET");
+  return gaps;
+}
+
+/**
+ * One clear line at startup when either secret is missing. Never refuses to
+ * start (a later change makes it a hard stop once production is confirmed to
+ * have both), and never prints a value.
+ */
+export function logSecurityEnvGaps(encryptionKeyUsable: boolean): void {
+  const gaps = securityEnvGaps(process.env, encryptionKeyUsable);
+  if (gaps.length === 0) return;
+  logger.error(
+    { missing: gaps },
+    `Security configuration incomplete: ${gaps.join(" and ")} ${gaps.length === 1 ? "is" : "are"} missing or invalid. Credentials cannot be saved without CONFIG_ENCRYPTION_KEY; indexing is refused without GRAPHIFY_SERVICE_SECRET.`,
+  );
+}
 
 /**
  * Validates all known environment variables at startup.
