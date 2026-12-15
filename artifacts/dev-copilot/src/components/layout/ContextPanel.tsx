@@ -6,6 +6,7 @@ import { useRepo } from "@/context/RepoContext";
 import { useConfig } from "@/context/ConfigContext";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProject } from "@/context/ActiveProjectContext";
+import { projectCaps } from "@/lib/capabilities";
 import {
   fetchProjectWorkItems,
   fetchRuns,
@@ -74,6 +75,7 @@ export function ContextPanel() {
 
   // Active project + project list come from the single shared source of truth.
   const { projects, activeProject } = useActiveProject();
+  const canConnectRepo = projectCaps(activeProject).connectRepository;
   const [counts, setCounts] = useState<Counts | null>(null);
   const [countsLoading, setCountsLoading] = useState(false);
 
@@ -397,7 +399,8 @@ export function ContextPanel() {
           ))}
         </div>
 
-        {/* REPOSITORY — resolved from the active project (0020). */}
+        {/* REPOSITORY — resolved from the active project (0020). Only a viewer
+            the server lets connect one is invited to (TA-1). */}
         <div className="cp-section" style={{ marginTop: 12 }}>
           <div className="cp-label">Repository</div>
           <div
@@ -406,13 +409,13 @@ export function ContextPanel() {
             onClick={
               projectRepo != null
                 ? () => navigate(repoHref(`/repositories/${projectRepo.id}`))
-                : activeProject
+                : activeProject && canConnectRepo
                   ? () => navigate(repoHref("/repositories"))
                   : undefined
             }
-            role={projectRepo != null || activeProject ? "button" : undefined}
+            role={projectRepo != null || (activeProject && canConnectRepo) ? "button" : undefined}
           >
-            {projectRepo?.name ?? (activeProject ? "Connect repository…" : "—")}
+            {projectRepo?.name ?? (activeProject ? (canConnectRepo ? "Connect repository…" : "No repository connected") : "—")}
           </div>
           <button className="cp-manage" onClick={() => navigate(repoHref("/repositories"))}>Manage</button>
         </div>

@@ -72,7 +72,11 @@ interface OverrideContext {
  * owner-or-team-member access rule as `GET /runs/:id`. Being a team admin does
  * not grant access to another team's run.
  */
-async function loadContext(runId: number, actor: OverrideActor): Promise<OverrideContext> {
+async function loadContext(
+  runId: number,
+  actor: OverrideActor,
+  opts: { readChecked?: boolean } = {},
+): Promise<OverrideContext> {
   const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
   if (!run) throw new RunError("Run not found", 404);
 
@@ -86,7 +90,7 @@ async function loadContext(runId: number, actor: OverrideActor): Promise<Overrid
         .where(eq(projectsTable.id, run.projectId))
     : [];
 
-  if (run.userId !== actor.userId) {
+  if (!opts.readChecked && run.userId !== actor.userId) {
     const isTeamProject = actor.teamId != null && proj?.teamId === actor.teamId;
     if (!isTeamProject) throw new RunError("Access denied.", 403);
   }
@@ -151,8 +155,18 @@ function evaluatePolicy(ctx: OverrideContext, actor: OverrideActor): OverridePol
 }
 
 /** Preflight for the UI. Readable by any team member; only admins get `canOverride`. */
-export async function getOverridePolicy(runId: number, actor: OverrideActor): Promise<OverridePolicy> {
-  return evaluatePolicy(await loadContext(runId, actor), actor);
+/**
+ * `readChecked`: the caller has already passed the shared read check on this
+ * run's project (TA-1, `access.runAccess`), so the context skips its own
+ * active-workspace read test. Who may OVERRIDE is still `evaluatePolicy`,
+ * unchanged, and the write path never passes it.
+ */
+export async function getOverridePolicy(
+  runId: number,
+  actor: OverrideActor,
+  opts: { readChecked?: boolean } = {},
+): Promise<OverridePolicy> {
+  return evaluatePolicy(await loadContext(runId, actor, opts), actor);
 }
 
 export async function overrideSecurityGate(

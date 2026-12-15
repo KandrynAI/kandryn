@@ -58,6 +58,8 @@ import { rowCount } from "../services/preview/detailClaim.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 import { publicBehaviorPreview, requestBehaviorTable } from "../services/preview/behaviorTableService.js";
 import { splitCriteria } from "../services/preview/behaviorTableCore.js";
+import { projectAccess, runAccess, workItemAccess } from "../services/access.js";
+import { runCapabilities } from "../services/accessCore.js";
 
 const router: IRouter = Router();
 
@@ -366,8 +368,29 @@ router.get("/runs", async (req, res): Promise<void> => {
     res.status(400).json({ error: query.error.issues[0]?.message ?? "Invalid query" });
     return;
   }
-  const conds = [eq(runsTable.userId, req.userId)];
-  if (query.data.projectId != null) conds.push(eq(runsTable.projectId, query.data.projectId));
+  // Scoped to a project, a work item or a parent run, the list is that
+  // project's runs, whoever started them, behind the shared check (TA-1).
+  // Unscoped, it is the caller's own history, as before.
+  const conds = [];
+  if (query.data.projectId != null) {
+    if (!(await projectAccess(req.userId, query.data.projectId))) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    conds.push(eq(runsTable.projectId, query.data.projectId));
+  } else if (query.data.workItemId != null) {
+    if (!(await workItemAccess(req.userId, query.data.workItemId))) {
+      res.json([]);
+      return;
+    }
+  } else if (query.data.parentRunId != null) {
+    if (!(await runAccess(req.userId, query.data.parentRunId))) {
+      res.json([]);
+      return;
+    }
+  } else {
+    conds.push(eq(runsTable.userId, req.userId));
+  }
   if (query.data.workItemId != null) conds.push(eq(runsTable.workItemId, query.data.workItemId));
   if (query.data.status) conds.push(eq(runsTable.status, query.data.status));
   if (query.data.trigger) conds.push(eq(runsTable.triggerContext, query.data.trigger));
@@ -394,22 +417,15 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid run id" });
     return;
   }
-  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, params.data.id));
-  if (!run) {
+  // The shared check on the run's project (TA-1): a member of a shared
+  // project's workspace, or the creator of one that is not shared. Anyone
+  // else is told the run does not exist.
+  const found = await runAccess(req.userId, params.data.id);
+  if (!found) {
     res.status(404).json({ error: "Run not found" });
     return;
   }
-  // Owner sees their own run; any team member sees runs on a team project (0017).
-  if (run.userId !== req.userId) {
-    const [project] = run.projectId
-      ? await db.select({ teamId: projectsTable.teamId }).from(projectsTable).where(eq(projectsTable.id, run.projectId))
-      : [undefined];
-    const isTeamProject = req.teamId != null && project?.teamId === req.teamId;
-    if (!isTeamProject) {
-      res.status(403).json({ error: "Access denied." });
-      return;
-    }
-  }
+  const { run, access } = found;
   // Only the current revision's suggestions (superseded ones from an earlier
   // plan revision are retained but not shown — Phase 2 PR3).
   const suggestions = await db
@@ -421,7 +437,7 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
   // Minimal work-item summary so the client can gate PLM actions (e.g. pushing
   // test cases) on the item's real PLM-link state instead of assuming it.
   const [item] = await db
-    .select({ externalId: tasksTable.externalId, source: tasksTable.source, acceptanceCriteria: tasksTable.acceptanceCriteria })
+    .select({ userId: tasksTable.userId, externalId: tasksTable.externalId, source: tasksTable.source, acceptanceCriteria: tasksTable.acceptanceCriteria })
     .from(tasksTable)
     .where(eq(tasksTable.id, run.workItemId));
   // Whether the item has acceptance criteria, as the behavior table numbers
@@ -451,6 +467,13 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     })),
     workItem: workItem ?? null,
     plan,
+    // What the server will accept from this caller on this run, from the same
+    // rules the run routes enforce, so the page shows no button it would refuse.
+    capabilities: runCapabilities(run, access.project, {
+      userId: req.userId,
+      teamId: req.teamId ?? null,
+      teamRole: req.teamRole ?? null,
+    }, item?.userId ?? null),
   });
 });
 
@@ -523,7 +546,7 @@ function safePreviewStatus(value: unknown): (typeof PREVIEW_STATUSES)[number] | 
 //
 // Polled with `?since_seq=N` while a run is active, and read once with
 // since_seq=0 to replay a finished one. Authorized exactly like GET /runs/:id:
-// owner, or a team member of a team project, else 403. `run_events` carries
+// the shared check on the run's project (TA-1), else 404. `run_events` carries
 // its own `user_id`, but the run's rule is the one that decides — a second
 // source of truth here could disagree with it.
 // ---------------------------------------------------------------------------
@@ -539,32 +562,12 @@ router.get("/runs/:id/events", async (req, res): Promise<void> => {
     return;
   }
 
-  const [run] = await db
-    .select({
-      id: runsTable.id,
-      userId: runsTable.userId,
-      projectId: runsTable.projectId,
-      status: runsTable.status,
-      startedAt: runsTable.startedAt,
-      finishedAt: runsTable.finishedAt,
-    })
-    .from(runsTable)
-    .where(eq(runsTable.id, params.data.id));
-  if (!run) {
+  const found = await runAccess(req.userId, params.data.id);
+  if (!found) {
     res.status(404).json({ error: "Run not found" });
     return;
   }
-  if (run.userId !== req.userId) {
-    const [project] = await db
-      .select({ teamId: projectsTable.teamId })
-      .from(projectsTable)
-      .where(eq(projectsTable.id, run.projectId));
-    const isTeamProject = req.teamId != null && project?.teamId === req.teamId;
-    if (!isTeamProject) {
-      res.status(403).json({ error: "Access denied." });
-      return;
-    }
-  }
+  const { run } = found;
 
   const sinceSeq = query.data.since_seq ?? 0;
   const limit = query.data.limit ?? RUN_EVENTS_DEFAULT_LIMIT;
@@ -2145,12 +2148,16 @@ router.get("/runs/:id/security/overrides", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid run id" });
     return;
   }
+  if (!(await runAccess(req.userId, params.data.id))) {
+    res.status(404).json({ error: "Run not found" });
+    return;
+  }
   try {
-    const policy = await getOverridePolicy(params.data.id, {
-      userId: req.userId,
-      teamId: req.teamId ?? null,
-      teamRole: req.teamRole ?? null,
-    });
+    const policy = await getOverridePolicy(
+      params.data.id,
+      { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
+      { readChecked: true },
+    );
     res.json({ overrides: await listOverridesForRun(params.data.id), policy });
   } catch (err) {
     if (err instanceof RunError) {

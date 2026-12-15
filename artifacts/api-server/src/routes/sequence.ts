@@ -6,6 +6,7 @@ import { analyzeWorkItem, projectRunOrder, resolvePolicy } from "../services/seq
 import { buildImpact } from "../services/sequenceImpactService.js";
 import { requireAdmin } from "../middlewares/team.js";
 import * as audit from "../services/auditService.js";
+import { projectAccess } from "../services/access.js";
 
 const router: IRouter = Router();
 
@@ -103,7 +104,12 @@ router.get("/projects/:id/run-order", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  res.json(await projectRunOrder(params.data.id, actorOf(req)));
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
+    res.status(404).json({ error: "Project not found" });
+    return;
+  }
+  res.json(await projectRunOrder(access.project.id));
 });
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,8 @@ interface WorkItemPanelProps {
   onClose: () => void;
   onRun: (item: WorkItem) => void;
   onSchedule: (item: WorkItem) => void;
+  /** Run and schedule are the item owner's today (TA-1); a member reads only. */
+  canAct: boolean;
 }
 
 // priority is stored as a string; map to the P-scale the panel shows.
@@ -69,7 +71,7 @@ export function WorkItemPanel(props: WorkItemPanelProps) {
   return <PanelInner {...props} item={props.item} />;
 }
 
-function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & { item: WorkItem }) {
+function PanelInner({ item, onClose, onRun, onSchedule, canAct }: WorkItemPanelProps & { item: WorkItem }) {
   const [, navigate] = useLocation();
 
   useEffect(() => {
@@ -226,7 +228,9 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
           )}
         </div>
 
-        {/* Footer — epics are too broad to run; break them into stories first. */}
+        {/* Footer — epics are too broad to run; break them into stories first.
+            A viewer who may not run the item gets no footer at all. */}
+        {canAct && (
         <div style={{ padding: "12px 16px", borderTop: "1px solid var(--c-border)", background: "var(--c-surface)", display: "flex", gap: 8, flexShrink: 0 }}>
           {item.itemType === "epic" ? (
             <span style={{ flex: 1, textAlign: "center", fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", padding: "9px 0" }}>
@@ -255,6 +259,7 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
             </>
           )}
         </div>
+        )}
       </aside>
     </div>
   );

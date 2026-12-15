@@ -2,6 +2,7 @@ import type { StackProfile } from '@/components/dc';
 import type { RunEventDTO } from '../../../../shared/types/runEvent';
 import type { RepoSetupChoice } from '../../../../shared/types/repoSetup';
 import type { ChangePreview, ChangePreviewStatus } from '../../../../shared/types/changePreview';
+import type { ProjectCapabilities, RepositoryCapabilities, RunCapabilities } from '@/lib/capabilities';
 
 /**
  * A timeline event (0044). Imported from shared/types rather than redeclared:
@@ -38,6 +39,8 @@ export interface Repository {
   needsVerification: boolean;
   stackProfile: StackProfile | null;
   createdAt: string;
+  /** What the viewer may do (TA-1). Present on GET /repositories/:id only. */
+  capabilities?: RepositoryCapabilities;
 }
 
 export interface DiffLine {
@@ -263,6 +266,10 @@ export interface Project {
   lastSyncedAt: string | null;
   createdAt: string;
   counts?: { open: number; running: number; review: number };
+  /** The viewer's role on this project (TA-1). Present on GET /projects/:id. */
+  role?: 'admin' | 'member' | 'creator';
+  /** What the viewer may do here (TA-1). Read through `projectCaps`. */
+  capabilities?: ProjectCapabilities;
 }
 
 export interface PlmProjectRef {
@@ -792,6 +799,8 @@ export interface RunDetail {
   workItem?: RunWorkItemSummary | null;
   /** The current change plan (Phase 2). Null when the run predates planning. */
   plan?: RunPlan | null;
+  /** What the viewer may do on this run (TA-1). Read through `runCaps`. */
+  capabilities?: RunCapabilities;
 }
 
 /**

@@ -179,7 +179,7 @@ async function main() {
   ({ proj, team } = await reset());
   A = await mkTask(proj.id, "PAY-A"); B = await mkTask(proj.id, "PAY-B");
   await link(proj.id, team.id, A.id, B.id);
-  const order = await projectRunOrder(proj.id, actor);
+  const order = await projectRunOrder(proj.id);
   t("run order: A in wave 1, B in wave 2",
     order.items.find((i) => i.itemKey === "PAY-A")?.wave === 1 &&
     order.items.find((i) => i.itemKey === "PAY-B")?.wave === 2, JSON.stringify(order.items));

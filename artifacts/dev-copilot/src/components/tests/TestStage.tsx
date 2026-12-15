@@ -38,8 +38,14 @@ export function TestStage({
   canPushToPlm,
   onPushItemToPlm,
   initial,
+  canAct,
 }: {
   workItemId: number;
+  /**
+   * Generate, commit and push need the run and the work item to be the
+   * viewer's (TA-1). Without it the section shows stored tests read-only.
+   */
+  canAct: boolean;
   canPushToPlm: boolean;
   /** Promote a local-only work item into the PLM; enables case-push once linked. */
   onPushItemToPlm?: () => Promise<void>;
@@ -188,7 +194,7 @@ export function TestStage({
           <FlaskConical size={16} style={{ color: "var(--c-amber)" }} />
           <span style={{ fontSize: "var(--fs-lg)", fontWeight: 600 }}>Tests</span>
         </div>
-        {!tests && (
+        {!tests && canAct && (
           <button className="bm-primary" onClick={generate} disabled={generating}>
             {generating ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
             {generating ? "Generating…" : "Generate tests"}
@@ -198,7 +204,9 @@ export function TestStage({
 
       {!tests ? (
         <p style={{ padding: "22px 14px", textAlign: "center", fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>
-          Generate detailed, AC-driven test cases and a runnable script from the committed change.
+          {canAct
+            ? "Generate detailed, AC-driven test cases and a runnable script from the committed change."
+            : "No tests have been generated for this run."}
         </p>
       ) : (
         <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 18 }}>
@@ -208,7 +216,7 @@ export function TestStage({
               <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)" }}>
                 Test script{tests.testScript.framework ? ` · ${tests.testScript.framework}` : ""}
               </span>
-              <div style={{ display: "flex", gap: 6 }}>
+              {canAct && <div style={{ display: "flex", gap: 6 }}>
                 <button className="bm-ghost" onClick={generate} disabled={generating}>
                   <RotateCcw size={12} />Regenerate
                 </button>
@@ -216,10 +224,10 @@ export function TestStage({
                   {committing ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}
                   {committed ? "Committed" : "Commit to PR"}
                 </button>
-              </div>
+              </div>}
             </div>
-            <Input value={filePath} onChange={(e) => setFilePath(e.target.value)} className="font-mono text-xs" />
-            <Textarea value={code} onChange={(e) => setCode(e.target.value)} rows={10} className="font-mono text-xs" />
+            <Input value={filePath} onChange={(e) => setFilePath(e.target.value)} readOnly={!canAct} className="font-mono text-xs" />
+            <Textarea value={code} onChange={(e) => setCode(e.target.value)} readOnly={!canAct} rows={10} className="font-mono text-xs" />
           </div>
 
           {/* Test cases */}
@@ -229,7 +237,7 @@ export function TestStage({
               <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)" }}>
                 Test cases <span style={{ color: "var(--c-ink-3)" }}>· {cases.length} case{cases.length === 1 ? "" : "s"}</span>
               </span>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {canAct && <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)", color: "var(--c-ink-3)", cursor: "pointer" }}>
                   <Checkbox
                     checked={allSelected ? true : someSelected ? "indeterminate" : false}
@@ -247,10 +255,10 @@ export function TestStage({
                   {pushing ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
                   {pushing ? `Pushing ${selectedCount}…` : `Push selected to PLM`}
                 </button>
-              </div>
+              </div>}
             </div>
 
-            {!canPushToPlm && (
+            {!canPushToPlm && canAct && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
                 <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", margin: 0 }}>
                   This work item isn't linked to a Jira/ADO story, so cases can't be pushed. The script can still be committed.
@@ -297,7 +305,7 @@ export function TestStage({
                     <div key={c.id} className={`ts-row${c.selected ? " checked" : ""}`}>
                       {/* checkbox */}
                       <div style={{ paddingTop: 1 }}>
-                        <Checkbox checked={c.selected} onCheckedChange={(v) => toggleRow(c.id, v === true)} disabled={!canPushToPlm} />
+                        <Checkbox checked={c.selected} onCheckedChange={(v) => toggleRow(c.id, v === true)} disabled={!canPushToPlm || !canAct} />
                       </div>
 
                       {/* priority + type */}

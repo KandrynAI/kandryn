@@ -20,8 +20,16 @@ import {
 } from "../../../../shared/types/repoSetup.js";
 import { canAdminister } from "../services/resourceAdmin.js";
 import { ensureUserHasTeam } from "../services/teamService.js";
+import { projectAccess, readableProjectCondition } from "../services/access.js";
+import { projectCapabilities } from "../services/accessCore.js";
 
 const router: IRouter = Router();
+
+const activeActor = (req: { userId: string; teamId?: number | null; teamRole?: string | null }) => ({
+  userId: req.userId,
+  teamId: req.teamId ?? null,
+  teamRole: req.teamRole ?? null,
+});
 
 const CreateProjectBody = z.object({
   name: z.string().min(1, "Project name is required").max(160),
@@ -151,33 +159,37 @@ async function backfillUserProjects(userId: string) {
 
 // --- List with counts -------------------------------------------------------
 router.get("/projects", async (req, res): Promise<void> => {
-  // Own projects plus any team-visible project of the caller's team (0017).
+  // Every project the caller may read (TA-1): the shared projects of each
+  // workspace they belong to, and their own projects that are not shared. The
+  // same rule `projectAccess` applies to one project, so the list never offers
+  // a project that then answers "not found".
   const projects = await db
     .select()
     .from(projectsTable)
-    .where(
-      or(
-        eq(projectsTable.userId, req.userId),
-        and(eq(projectsTable.teamId, req.teamId ?? -1), eq(projectsTable.visibility, "team")),
-      ),
-    )
+    .where(readableProjectCondition(req.userId))
     .orderBy(projectsTable.createdAt);
+  const ids = projects.map((p) => p.id);
 
-  const itemCounts = await db
-    .select({
-      projectId: tasksTable.projectId,
-      status: tasksTable.status,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(tasksTable)
-    .where(eq(tasksTable.userId, req.userId))
-    .groupBy(tasksTable.projectId, tasksTable.status);
+  // Counts are the project's, whoever synced the items or started the runs.
+  const itemCounts = ids.length
+    ? await db
+        .select({
+          projectId: tasksTable.projectId,
+          status: tasksTable.status,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(tasksTable)
+        .where(inArray(tasksTable.projectId, ids))
+        .groupBy(tasksTable.projectId, tasksTable.status)
+    : [];
 
-  const runCounts = await db
-    .select({ projectId: runsTable.projectId, count: sql<number>`count(*)::int` })
-    .from(runsTable)
-    .where(and(eq(runsTable.userId, req.userId), inArray(runsTable.status, ["queued", "running"])))
-    .groupBy(runsTable.projectId);
+  const runCounts = ids.length
+    ? await db
+        .select({ projectId: runsTable.projectId, count: sql<number>`count(*)::int` })
+        .from(runsTable)
+        .where(and(inArray(runsTable.projectId, ids), inArray(runsTable.status, ["queued", "running"])))
+        .groupBy(runsTable.projectId)
+    : [];
 
   const openBy = new Map<number, number>();
   const reviewBy = new Map<number, number>();
@@ -191,9 +203,13 @@ router.get("/projects", async (req, res): Promise<void> => {
     if (r.projectId != null) runningBy.set(r.projectId, r.count);
   }
 
+  const actor = activeActor(req);
   res.json(
     projects.map((p) => ({
       ...p,
+      // Same capabilities as the detail route; the list only offers projects
+      // the caller may read, so being the creator is the whole decision here.
+      capabilities: projectCapabilities(p, { isCreator: p.userId === req.userId }, actor),
       counts: {
         open: openBy.get(p.id) ?? 0,
         running: runningBy.get(p.id) ?? 0,
@@ -403,15 +419,18 @@ router.get("/projects/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [proj] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!proj) {
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
     res.status(404).json({ error: "Project not found" });
     return;
   }
-  res.json(proj);
+  // The caller's role and what the server will accept from them (TA-1), so
+  // the page offers no control the server would refuse.
+  res.json({
+    ...access.project,
+    role: access.role,
+    capabilities: projectCapabilities(access.project, access, activeActor(req)),
+  });
 });
 
 router.patch("/projects/:id", async (req, res): Promise<void> => {
@@ -673,18 +692,16 @@ router.get("/projects/:id/work-items", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [proj] = await db
-    .select({ id: projectsTable.id })
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!proj) {
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
     res.status(404).json({ error: "Project not found" });
     return;
   }
+  // Read by project (TA-1): the board shows every item, whoever synced it.
   const items = await db
     .select()
     .from(tasksTable)
-    .where(and(eq(tasksTable.projectId, params.data.id), eq(tasksTable.userId, req.userId)))
+    .where(eq(tasksTable.projectId, access.project.id))
     .orderBy(tasksTable.createdAt);
   res.json(items);
 });

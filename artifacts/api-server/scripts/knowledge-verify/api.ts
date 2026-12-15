@@ -6,8 +6,8 @@
 // the not-configured answer. The parse-and-index path is covered by
 // documentParser.test.ts and retrieval.ts.
 import express from "express";
-import { db, knowledgeChunksTable, knowledgeSourcesTable, projectsTable, teamsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { db, knowledgeChunksTable, knowledgeSourcesTable, projectsTable, teamMembersTable, teamsTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
 import knowledgeRouter from "../../src/routes/knowledge.js";
 import { logger } from "../../src/lib/logger.js";
 
@@ -145,6 +145,9 @@ async function main() {
       visibility: "team",
     })
     .returning();
+  // Membership is read from team_members for the PROJECT's workspace (TA-1),
+  // never from the caller's active workspace alone, so the fixture needs the row.
+  await db.insert(teamMembersTable).values({ teamId: team.id, userId: "u1", role: "member" });
   CURRENT = { userId: "u1", teamId: team.id, teamRole: "member" };
 
   const memberList = await call("GET", `/projects/${teamProject.id}/knowledge`);
@@ -156,6 +159,10 @@ async function main() {
   const memberUpload = await call("POST", `/projects/${teamProject.id}/knowledge/uploads`, upload());
   t("a team member may not upload -> 404", memberUpload.status === 404, String(memberUpload.status));
 
+  await db
+    .update(teamMembersTable)
+    .set({ role: "admin" })
+    .where(and(eq(teamMembersTable.teamId, team.id), eq(teamMembersTable.userId, "u1")));
   CURRENT = { userId: "u1", teamId: team.id, teamRole: "admin" };
   const adminList = await call("GET", `/projects/${teamProject.id}/knowledge`);
   t("a team admin is told they may upload", adminList.body?.canUpload === true, JSON.stringify(adminList.body));

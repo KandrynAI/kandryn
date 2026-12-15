@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { ACTIVE_PROJECT_KEY } from "@/lib/activeProject";
+import { projectCaps } from "@/lib/capabilities";
 
 const groupLabel = "mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
@@ -158,38 +159,43 @@ export default function ProjectSettingsPage() {
   }
 
   const currentRepo = repos[0];
+  // The General tab changes the project, so it is shown only to a viewer the
+  // server lets edit it (TA-1). A workspace member reading a shared project
+  // lands on Knowledge, which has its own read rule and read-only controls.
+  const canEditProject = projectCaps(project).editProject;
+  const view = tab === "general" && !canEditProject ? "knowledge" : tab;
 
   const tabBtn = (key: "general" | "knowledge" | "ui-style"): React.CSSProperties => ({
     fontSize: 13,
-    fontWeight: tab === key ? 600 : 500,
+    fontWeight: view === key ? 600 : 500,
     padding: "8px 2px",
     background: "none",
     border: "none",
-    borderBottom: tab === key ? "2px solid var(--c-blue)" : "2px solid transparent",
-    color: tab === key ? "var(--c-blue)" : "var(--c-ink-3)",
+    borderBottom: view === key ? "2px solid var(--c-blue)" : "2px solid transparent",
+    color: view === key ? "var(--c-blue)" : "var(--c-ink-3)",
     cursor: "pointer",
   });
 
   return (
-    <div className={`mx-auto px-6 py-6 ${tab === "general" ? "max-w-2xl" : "max-w-3xl"}`}>
+    <div className={`mx-auto px-6 py-6 ${view === "general" ? "max-w-2xl" : "max-w-3xl"}`}>
       <h1 className="text-lg font-semibold tracking-tight">Project settings</h1>
       {project && <p className="mt-1 text-xs text-muted-foreground">{project.name}</p>}
 
       <div className="mb-6 mt-4 flex gap-5 border-b" style={{ borderColor: "var(--c-border)" }}>
         {/* General is hidden when the project itself could not be read —
             offering the tab would only lead to "Project not found". */}
-        {project && (
+        {project && canEditProject && (
           <button style={tabBtn("general")} onClick={() => setTab("general")}>General</button>
         )}
         <button style={tabBtn("knowledge")} onClick={() => setTab("knowledge")}>Knowledge</button>
         <button style={tabBtn("ui-style")} onClick={() => setTab("ui-style")}>UI style</button>
       </div>
 
-      {tab === "knowledge" ? (
+      {view === "knowledge" ? (
         <KnowledgePanel projectId={projectId} welcome={welcome} />
-      ) : tab === "ui-style" ? (
+      ) : view === "ui-style" ? (
         <UiStylePanel projectId={projectId} />
-      ) : project ? (
+      ) : project && canEditProject ? (
       <>
       {/* General */}
       <section className="mb-8">

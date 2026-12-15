@@ -17,6 +17,8 @@ import {
   type Project,
   type WorkItem,
 } from "@/services/api";
+import { useAuth } from "@clerk/react";
+import { ownsRun, projectCaps } from "@/lib/capabilities";
 
 const STATUS_META: Record<RunStatus, { label: string; className: string; icon: typeof Clock }> = {
   scheduled: { label: "Scheduled", className: "text-amber-700 border-amber-600/40", icon: Clock },
@@ -47,6 +49,10 @@ export default function RunsPage() {
   const [loading, setLoading] = useState(true);
   const [cancelingId, setCancelingId] = useState<number | null>(null);
   const [rerunning, setRerunning] = useState<Set<number>>(new Set());
+  // What the server accepts from this viewer (TA-1): re-run needs the work
+  // item to be theirs, cancel needs the run to be theirs.
+  const { userId: viewerId } = useAuth();
+  const caps = projectCaps(project);
 
   const onReRun = async (run: Run) => {
     setRerunning((s) => new Set(s).add(run.id));
@@ -241,7 +247,7 @@ export default function RunsPage() {
                     <StatusIcon className={`mr-1.5 h-3.5 w-3.5 ${spinning ? "animate-spin" : ""}`} />
                     {meta.label}
                   </Badge>
-                  {RERUNNABLE.has(run.status) && (
+                  {RERUNNABLE.has(run.status) && caps.actOnWorkItems && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -268,7 +274,7 @@ export default function RunsPage() {
                       Re-run
                     </button>
                   )}
-                  {CANCELABLE.includes(run.status) && (
+                  {CANCELABLE.includes(run.status) && ownsRun(run, viewerId) && (
                     <Button
                       variant="ghost"
                       size="icon"

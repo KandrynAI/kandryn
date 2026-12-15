@@ -17,6 +17,8 @@ import * as z from "zod";
 import { useToast } from "@/hooks/use-toast";
 import { connectRepository, estimateRepositoryScan, fetchProject, ApiError } from "@/services/api";
 import { SETUP_OPTIONS, initialChoice, needsEstimate, estimateLine, canConfirm } from "@/lib/repoSetup";
+import { useActiveProject } from "@/context/ActiveProjectContext";
+import { projectCaps } from "@/lib/capabilities";
 import type { RepoSetupChoice } from "../../../../shared/types/repoSetup.ts";
 
 // The same amber the Knowledge and UI style panels use for a caution. Amber,
@@ -49,6 +51,9 @@ export default function Repositories() {
   );
   const [search, setSearch] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  // Connecting is the project creator's today (TA-1); the project list says so.
+  const { projects } = useActiveProject();
+  const canConnect = projectId != null && projectCaps(projects.find((p) => p.id === projectId)).connectRepository;
 
   const filteredRepos = repositories?.filter(repo => 
     repo.name.toLowerCase().includes(search.toLowerCase()) || 
@@ -62,7 +67,7 @@ export default function Repositories() {
           <h1 className="text-lg font-semibold tracking-tight">Repositories</h1>
           <p className="text-muted-foreground mt-1 text-xs">Connected codebases and stack profiles</p>
         </div>
-        {projectId != null ? (
+        {projectId != null && canConnect ? (
           <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
             <DialogTrigger asChild>
               <Button data-testid="button-create-repo" className="font-mono text-xs">
@@ -77,9 +82,9 @@ export default function Repositories() {
               <CreateRepoForm projectId={projectId} onSuccess={() => setIsCreateOpen(false)} />
             </DialogContent>
           </Dialog>
-        ) : (
+        ) : projectId == null ? (
           <p className="text-muted-foreground text-xs">Open a project to connect a repository.</p>
-        )}
+        ) : null}
       </div>
 
       <div className="flex items-center gap-4">

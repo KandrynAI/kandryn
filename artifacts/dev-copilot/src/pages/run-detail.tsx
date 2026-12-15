@@ -22,7 +22,7 @@ import { anyBehaviorPreparing } from "@/lib/behaviorTable";
 import { isJiraItem, veriaCoverageNote } from "@/lib/acceptanceCriteria";
 import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originLabel, partialLines } from "@/lib/securityScanView";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
-import { useAuth } from "@clerk/react";
+import { runCaps } from "@/lib/capabilities";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
 
@@ -164,9 +164,6 @@ export default function RunDetailPage() {
   // The suggestion the diff viewer is showing, so the change-preview card
   // follows the same selection (PV-1). The viewer owns the selection.
   const [previewSug, setPreviewSug] = useState<RunSuggestion | null>(null);
-  // Who is looking, so the Screens area can say a draw is the owner's to make
-  // (the server enforces it; this only chooses the wording).
-  const { userId } = useAuth();
   // Only a workspace admin is offered the link to set up the UI style profile.
   const { isAdmin } = useTeam();
   // The project's UI style profile, read only once a suggestion with a ui kind
@@ -537,6 +534,13 @@ export default function RunDetailPage() {
 
   const { run, suggestions } = data;
   const plan = data.plan ?? null;
+  // What the server accepts from this viewer on this run (TA-1). A workspace
+  // member reads the run, its suggestions and previews, and is offered no
+  // button the server would refuse.
+  const caps = runCaps(data);
+  const canReRun = caps.rerun;
+  // "Re-run with fixes" drafts from this run (owner) and starts a run on its item.
+  const canRemediate = caps.act && caps.rerun;
   // Test cases can only be pushed when the work item is linked to a Jira/ADO
   // story (has an externalId + a PLM source). Mirrors the server guard in
   // routes/tests.ts so the Push button is disabled instead of hitting a 422.
@@ -555,20 +559,24 @@ export default function RunDetailPage() {
   const inProgress = IN_PROGRESS.includes(run.status);
   const planReady = plan != null && plan.status !== "failed" && plan.files.length > 0;
   const planNode = (mode: "full" | "summary") =>
-    planReady ? <PlanPanel plan={plan!} mode={mode} onEdit={() => setEditPlanOpen(true)} editable={!isCommitted} /> : null;
+    planReady ? <PlanPanel plan={plan!} mode={mode} onEdit={() => setEditPlanOpen(true)} editable={!isCommitted && caps.act} /> : null;
   const planFailedNode =
     plan != null && plan.status === "failed" ? (
       <div style={{ border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "10px 14px", marginBottom: 16 }}>
         <div style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>Planning did not produce a plan</div>
         <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", marginTop: 4, lineHeight: 1.5 }}>
-          {plan.error || "The change was generated without a plan."} You can build one by hand or re-run.
+          {plan.error || "The change was generated without a plan."}{caps.act || canReRun ? " You can build one by hand or re-run." : ""}
         </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <button className="bm-ghost" onClick={() => setEditPlanOpen(true)}><FileText size={12} />Edit plan</button>
-          <button className="bm-ghost" onClick={onReRun} disabled={rerunning}>
-            {rerunning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Re-run
-          </button>
-        </div>
+        {(caps.act || canReRun) && (
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            {caps.act && <button className="bm-ghost" onClick={() => setEditPlanOpen(true)}><FileText size={12} />Edit plan</button>}
+            {canReRun && (
+              <button className="bm-ghost" onClick={onReRun} disabled={rerunning}>
+                {rerunning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Re-run
+              </button>
+            )}
+          </div>
+        )}
       </div>
     ) : null;
   // Confidence gate (Phase 4): the plan is parked below the project threshold.
@@ -589,17 +597,27 @@ export default function RunDetailPage() {
           )}
         </p>
         <div style={{ marginTop: 12 }}>{planNode("full")}</div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-          <button className="bm-primary" onClick={onApprovePlan} disabled={approving || rejecting}>
-            {approving ? <Loader2 size={12} className="animate-spin" /> : <ThumbsUp size={12} />}Approve &amp; generate
-          </button>
-          <button className="bm-ghost" onClick={() => setEditPlanOpen(true)} disabled={approving || rejecting}>
-            <FileText size={12} />Edit plan
-          </button>
-          <button className="bm-ghost" onClick={onRejectPlan} disabled={approving || rejecting} style={{ color: "var(--c-red)" }}>
-            {rejecting ? <Loader2 size={12} className="animate-spin" /> : <X size={12} />}Reject
-          </button>
-        </div>
+        {(caps.decidePlan || caps.act) ? (
+          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            {caps.decidePlan && (
+              <button className="bm-primary" onClick={onApprovePlan} disabled={approving || rejecting}>
+                {approving ? <Loader2 size={12} className="animate-spin" /> : <ThumbsUp size={12} />}Approve &amp; generate
+              </button>
+            )}
+            {caps.act && (
+              <button className="bm-ghost" onClick={() => setEditPlanOpen(true)} disabled={approving || rejecting}>
+                <FileText size={12} />Edit plan
+              </button>
+            )}
+            {caps.decidePlan && (
+              <button className="bm-ghost" onClick={onRejectPlan} disabled={approving || rejecting} style={{ color: "var(--c-red)" }}>
+                {rejecting ? <Loader2 size={12} className="animate-spin" /> : <X size={12} />}Reject
+              </button>
+            )}
+          </div>
+        ) : (
+          <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", margin: "12px 0 0" }}>Waiting for the run owner or a workspace admin to decide.</p>
+        )}
       </div>
     ) : null;
   const infoCells: [string, string][] = [
@@ -677,7 +695,7 @@ export default function RunDetailPage() {
       <div style={gridContainerStyle(layout) ?? undefined}>
       <div style={slotGridStyle("head", layout) ?? undefined}>
       <div style={{ padding: "20px 20px 0", maxWidth: 760 }}>
-        {RERUNNABLE.has(run.status) && (
+        {RERUNNABLE.has(run.status) && canReRun && (
           <button
             onClick={onReRun}
             disabled={rerunning}
@@ -702,7 +720,7 @@ export default function RunDetailPage() {
             {rerunning ? "Starting…" : "Re-run this item"}
           </button>
         )}
-        {run.reviewStatus === "done" && run.review && (
+        {run.reviewStatus === "done" && run.review && canRemediate && (
           <button
             onClick={onRemediate}
             disabled={drafting}
@@ -719,7 +737,7 @@ export default function RunDetailPage() {
               border: "1px solid var(--c-blue)",
               cursor: drafting ? "default" : "pointer",
               opacity: drafting ? 0.7 : 1,
-              marginLeft: RERUNNABLE.has(run.status) ? 8 : 0,
+              marginLeft: RERUNNABLE.has(run.status) && canReRun ? 8 : 0,
               marginBottom: 16,
             }}
             title="Draft a fix prompt from the review, then re-run"
@@ -839,9 +857,10 @@ export default function RunDetailPage() {
                 committedId={committedId}
                 committingId={committingId}
                 onCommit={onCommit}
-                onReRun={onReRun}
+                onReRun={canReRun ? onReRun : undefined}
                 rerunning={rerunning}
                 prUrl={run.prUrl}
+                readOnly={!caps.act}
               />
             ) : (
               <p style={{ fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>No suggestions were produced for this run.</p>
@@ -857,11 +876,12 @@ export default function RunDetailPage() {
               committingId={committingId}
               staleMessage={staleError}
               onCommit={onCommit}
-              onReRun={onReRun}
+              onReRun={canReRun ? onReRun : undefined}
               rerunning={rerunning}
               prUrl={run.prUrl}
-              onReview={onReview}
+              onReview={caps.act ? onReview : undefined}
               reviewing={reviewing}
+              readOnly={!caps.act}
               renderScoreAnalysis={(s) =>
                 s.scoreBreakdown ? (
                   <ScoreAnalysis key={s.id} breakdown={s.scoreBreakdown} defaultOpen={scoreReasonsOpenByDefault(s.score)} />
@@ -884,7 +904,7 @@ export default function RunDetailPage() {
             pinHeader={layout.twoColumn}
             screens={{
               runId: run.id,
-              isOwner: userId != null && run.userId === userId,
+              isOwner: caps.act,
               profile: screensProfile,
               onChanged: () => load(true),
               setupHref: isAdmin ? profileSetupHref(run.projectId) : null,
@@ -917,19 +937,19 @@ export default function RunDetailPage() {
 
       {isCommitted && run.reviewStatus && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={onReview} reviewing={reviewing} onRemediate={onRemediate} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
+          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={caps.act ? onReview : undefined} reviewing={reviewing} onRemediate={canRemediate ? onRemediate : undefined} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
         </div>
       )}
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading} navigate={navigate} onChanged={() => load(true)} />
+          <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading} navigate={navigate} onChanged={() => load(true)} canAct={caps.act} />
         </div>
       )}
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} />
+          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} canAct={caps.act} />
         </div>
       )}
 
@@ -939,6 +959,7 @@ export default function RunDetailPage() {
             workItemId={run.workItemId}
             canPushToPlm={canPushToPlm}
             onPushItemToPlm={onPromoteToPlm}
+            canAct={caps.act && caps.rerun}
             initial={committedSug ? { testCases: committedSug.testCases ?? [], testScript: committedSug.testScript ?? null } : null}
           />
         </div>
@@ -1024,6 +1045,7 @@ function NarratiaSection({
   target,
   setTarget,
   failure,
+  canAct,
 }: {
   run: Run;
   onGenerate: (t: RunbookTarget) => void;
@@ -1031,6 +1053,8 @@ function NarratiaSection({
   target: RunbookTarget;
   setTarget: (t: RunbookTarget) => void;
   failure: ServerFailure | null;
+  /** Generating spends the run owner's key; a member reads the result only (TA-1). */
+  canAct: boolean;
 }) {
   const [showRunbook, setShowRunbook] = useState(false);
   const { toast } = useToast();
@@ -1072,9 +1096,11 @@ function NarratiaSection({
       <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
         <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>Narratia could not generate the runbook.</span>
         {failure && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
-        <button className="bm-ghost" onClick={() => onGenerate(target)} disabled={loading}>
-          {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
-        </button>
+        {canAct && (
+          <button className="bm-ghost" onClick={() => onGenerate(target)} disabled={loading}>
+            {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
+          </button>
+        )}
       </span>,
     );
   }
@@ -1110,9 +1136,11 @@ function NarratiaSection({
           >
             <Copy size={12} />Copy runbook
           </button>
-          <button className="bm-ghost" onClick={() => onGenerate(doneTarget as RunbookTarget)} disabled={loading}>
-            {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Regenerate
-          </button>
+          {canAct && (
+            <button className="bm-ghost" onClick={() => onGenerate(doneTarget as RunbookTarget)} disabled={loading}>
+              {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Regenerate
+            </button>
+          )}
         </div>
 
         {showRunbook && (
@@ -1123,6 +1151,9 @@ function NarratiaSection({
   }
 
   // Idle — target selector + generate.
+  if (!canAct) {
+    return card(<span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)" }}>No runbook has been generated for this run.</span>);
+  }
   const TARGETS: { key: RunbookTarget; label: string }[] = [
     { key: "markdown", label: "Markdown (PR)" },
     { key: "confluence", label: "Confluence" },
@@ -1176,7 +1207,7 @@ const ORIGIN_COLOR: Record<"introduced" | "existing" | "unknown", string> = {
 };
 
 function AegisFindingRow({
-  f, last, selectable, selected, onToggle, remediating, state, defaultIssueType, onPush, onRemediate, navigate,
+  f, last, selectable, selected, onToggle, remediating, state, defaultIssueType, onPush, onRemediate, navigate, canAct,
 }: {
   f: AegisFinding;
   last: boolean;
@@ -1189,6 +1220,8 @@ function AegisFindingRow({
   onPush: (issueType: AegisIssueType) => void;
   onRemediate: () => void;
   navigate: (to: string) => void;
+  /** Push and Remediate are the run owner's (TA-1); a member sees the outcome only. */
+  canAct: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [showPushPicker, setShowPushPicker] = useState(false);
@@ -1200,7 +1233,7 @@ function AegisFindingRow({
   return (
     <div style={{ display: "grid", gridTemplateColumns: "20px 60px 48px 1fr 150px", gap: 10, padding: "10px 0", borderBottom: last ? "none" : "1px solid var(--c-border)" }}>
       <span style={{ alignSelf: "start", paddingTop: 2 }}>
-        {!isInfo && <Checkbox checked={selected} onCheckedChange={(v) => onToggle(v === true)} disabled={!selectable} />}
+        {!isInfo && canAct && <Checkbox checked={selected} onCheckedChange={(v) => onToggle(v === true)} disabled={!selectable} />}
       </span>
       <span style={{ alignSelf: "start", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", padding: "2px 6px", borderRadius: 3, background: sev.bg, color: sev.fg, textAlign: "center" }}>{f.severity}</span>
       <span style={{ alignSelf: "start", fontFamily: "var(--mono)", fontSize: 12, color: "var(--c-ink-4)" }}>{(f.owasp || "").split(":")[0] || "—"}</span>
@@ -1238,7 +1271,15 @@ function AegisFindingRow({
           )}
         </div>
       </div>
-      {!isInfo && (
+      {!isInfo && !canAct && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {pushed && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-green)", textAlign: "center" }}>Pushed ✓</span>}
+          {runId != null && (
+            <button className="bm-ghost" onClick={() => navigate(`/runs/${runId}`)} style={{ justifyContent: "center" }}>View fix →</button>
+          )}
+        </div>
+      )}
+      {!isInfo && canAct && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           {pushed ? (
             <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-green)", textAlign: "center" }}>Pushed ✓</span>
@@ -1286,8 +1327,10 @@ function AegisFindingRow({
   );
 }
 
-function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
+function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAct }: {
   run: Run;
+  /** Scan, push and remediate are the run owner's (TA-1). The override keeps its own policy. */
+  canAct: boolean;
   runId: number;
   onScan: (again?: boolean) => void;
   scanning: boolean;
@@ -1334,7 +1377,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
   const findings = orderFindings(scan?.findings ?? []);
   const observations = scan?.observations ?? [];
   const selectableIds = findings
-    .filter((f) => f.severity !== "info" && !(f.pushedToBoard || f.plmTicketKey || findingStates[f.id]?.pushed))
+    .filter((f) => canAct && f.severity !== "info" && !(f.pushedToBoard || f.plmTicketKey || findingStates[f.id]?.pushed))
     .map((f) => f.id);
   const allSelected = selectableIds.length > 0 && selected.size === selectableIds.length;
   const someSelected = selected.size > 0 && !allSelected;
@@ -1416,9 +1459,13 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
     return (
       <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
         {header(
-          <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
-            {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><ShieldAlert size={14} />Run Aegis security scan</>}
-          </button>,
+          canAct ? (
+            <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
+              {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><ShieldAlert size={14} />Run Aegis security scan</>}
+            </button>
+          ) : (
+            <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)" }}>Not scanned yet.</span>
+          ),
         )}
       </div>
     );
@@ -1443,9 +1490,11 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
         {header(
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Aegis scan failed.</span>
-            <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
-              {scanning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
-            </button>
+            {canAct && (
+              <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
+                {scanning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
+              </button>
+            )}
           </span>,
         )}
       </div>
@@ -1462,7 +1511,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
   return (
     <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
       {header(
-        canScanAgain(run) ? (
+        canAct && canScanAgain(run) ? (
           <button className="bm-ghost" onClick={() => onScan(true)} disabled={scanning}>
             {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><RotateCcw size={12} />Scan again</>}
           </button>
@@ -1481,7 +1530,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
           </div>
           {unscanned.length > 0 && (
             <div style={{ fontSize: 12, color: "var(--c-red)", marginTop: 8, borderTop: "1px solid var(--c-red)", paddingTop: 6 }}>
-              <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed.{canScanAgain(run) ? " Use Scan again to retry:" : ""}
+              <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed.{canAct && canScanAgain(run) ? " Use Scan again to retry:" : ""}
               <div style={{ fontFamily: "var(--mono)", fontSize: 11, marginTop: 3 }}>{unscanned.join(", ")}</div>
             </div>
           )}
@@ -1525,11 +1574,13 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
         <>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 10, borderBottom: "1px solid var(--c-border)", marginBottom: 8 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: selectableIds.length ? "pointer" : "default" }}>
-              <Checkbox
-                checked={allSelected ? true : someSelected ? "indeterminate" : false}
-                onCheckedChange={toggleAll}
-                disabled={selectableIds.length === 0}
-              />
+              {canAct && (
+                <Checkbox
+                  checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                  onCheckedChange={toggleAll}
+                  disabled={selectableIds.length === 0}
+                />
+              )}
               <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 Aegis findings · {findingsHeader(findings)}
               </span>
@@ -1555,6 +1606,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged }: {
               onPush={(issueType) => remediate(f.id, "push", issueType)}
               onRemediate={() => onRemediateNow(f)}
               navigate={navigate}
+              canAct={canAct}
             />
           ))}
         </>
@@ -1659,7 +1711,8 @@ function OverrideRecord({ o }: { o: AegisOverrideRow }) {
   );
 }
 
-function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, drafting, failure }: { run: Run; hasCriteria: boolean | null; onReview: () => void; reviewing: boolean; onRemediate: () => void; drafting: boolean; failure: ServerFailure | null }) {
+// onReview and onRemediate are absent for a viewer the server would refuse (TA-1).
+function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, drafting, failure }: { run: Run; hasCriteria: boolean | null; onReview?: () => void; reviewing: boolean; onRemediate?: () => void; drafting: boolean; failure: ServerFailure | null }) {
   if (run.reviewStatus === "running") {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0" }}>
@@ -1675,9 +1728,11 @@ function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, draft
         <AlertCircle size={13} style={{ color: "var(--c-amber)" }} />
         <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)" }}>Veria could not complete the review.</span>
         {failure && <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
-        <button className="bm-ghost" style={{ marginLeft: "auto" }} onClick={onReview} disabled={reviewing}>
-          {reviewing ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
-        </button>
+        {onReview && (
+          <button className="bm-ghost" style={{ marginLeft: "auto" }} onClick={onReview} disabled={reviewing}>
+            {reviewing ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
+          </button>
+        )}
       </div>
     );
   }
@@ -1738,6 +1793,7 @@ function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, draft
       )}
 
       {/* Remediate — draft an editable fix prompt from these findings, then re-run. */}
+      {onRemediate && (
       <div style={{ marginTop: 14, display: "flex", justifyContent: "flex-end" }}>
         <button
           onClick={onRemediate}
@@ -1762,6 +1818,7 @@ function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, draft
           {drafting ? "Drafting…" : "Remediate review comments"}
         </button>
       </div>
+      )}
     </div>
   );
 }

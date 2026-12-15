@@ -3,6 +3,7 @@ import { and, eq, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, projectsTable, uiStyleProfilesTable } from "@workspace/db";
 import { canAdminister } from "../services/resourceAdmin.js";
+import { projectAccess } from "../services/access.js";
 import * as audit from "../services/auditService.js";
 import { claimProfile, ensureProfileRow, getProfile, runExtraction } from "../services/uiStyleService.js";
 
@@ -37,6 +38,11 @@ const actorOf = (req: { userId: string; teamId?: number | null; teamRole?: strin
   teamRole: req.teamRole ?? null,
 });
 
+/**
+ * The rule the WRITE routes have always used. Reads go through the shared
+ * check (`access.projectAccess`) since TA-1; this stays for the writes,
+ * unchanged, until TA-7 moves them.
+ */
 async function readableProject(actor: Actor, projectId: number) {
   const [project] = await db
     .select()
@@ -96,11 +102,13 @@ router.get("/projects/:id/ui-style", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project) {
+  // The shared check (TA-1). The write routes below keep their own rule.
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
     res.status(404).json({ error: "Project not found" });
     return;
   }
+  const project = access.project;
   const row = await getProfile(project.userId, project.id);
   res.json(present(row, canWrite(actorOf(req), project)));
 });

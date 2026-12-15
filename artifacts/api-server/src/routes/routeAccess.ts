@@ -1,0 +1,215 @@
+/**
+ * Every route, classified by who may reach it (TA-1).
+ *
+ * `routeAccess.guard.test.ts` fails the build when a route in `routes/` is
+ * missing from this table (or listed here but gone), when a `public` or
+ * `internal` route is mounted after `requireAuth` or any other route before
+ * it, and when a `project-read` route does not call the shared check
+ * (`services/access.ts`). A new route therefore has to be placed in a class,
+ * and a new project read cannot skip the check.
+ *
+ * Classes:
+ * - public:        no sign-in, mounted before requireAuth. Shows nothing tenant-scoped.
+ * - internal:      the cron and service callbacks, behind a shared secret.
+ * - own:           the caller's own account or workspace, not a project
+ *                  (credentials, invites, legacy tasks, their own run history).
+ * - project-read:  reads a project or something inside it, behind the shared check.
+ * - project-write: changes a project's data or spends a credential on it. Each
+ *                  keeps the check it had before TA-1; later PRs move them.
+ * - admin:         a workspace admin's collection (requireAdmin or its equivalent).
+ */
+export type RouteClass = "public" | "internal" | "own" | "project-read" | "project-write" | "admin";
+
+export const ROUTE_ACCESS: Record<string, RouteClass> = {
+  // --- public ---
+  "GET /health": "public",
+  "GET /healthz": "public",
+  "POST /waitlist": "public",
+  "POST /contact": "public",
+  "POST /invites/preview": "public",
+  // The Jira panel: Forge-token gated (forgeAuth), never a Clerk session.
+  "POST /ext/jira/v1/link/start": "public",
+  "GET /ext/jira/v1/issue": "public",
+  "POST /ext/jira/v1/lifecycle/uninstalled": "public",
+
+  // --- internal (CRON_SECRET or the indexing service secret) ---
+  "GET /internal/dispatch-runs": "internal",
+  "POST /internal/dispatch-runs": "internal",
+  "GET /internal/audit-cleanup": "internal",
+  "POST /internal/audit-cleanup": "internal",
+  "GET /internal/model-settings": "internal",
+  "GET /internal/security-data": "internal",
+  "GET /internal/encrypt-configs": "internal",
+  "POST /internal/encrypt-configs": "internal",
+  "POST /internal/graphify-callback": "internal",
+
+  // --- own account ---
+  "GET /config": "own",
+  "GET /config/agents": "own",
+  "PUT /config/agents": "own",
+  "PUT /config": "own",
+  "PATCH /config": "own",
+  "DELETE /config/:key": "own",
+  "POST /auth/github-sync": "own",
+  "GET /config/test/:integration": "own",
+  "POST /config/test/:integration": "own",
+  "POST /integrations/jira/link/complete": "own",
+  "GET /integrations/jira/links": "own",
+  "DELETE /integrations/jira/links/:id": "own",
+  "GET /teams/me": "own",
+  "POST /teams": "own",
+  "POST /teams/bootstrap": "own",
+  "POST /invites/lookup": "own",
+  "GET /invites/pending": "own",
+  "POST /invites/accept": "own",
+  "GET /teams/:teamId/members": "own",
+  "GET /teams/:teamId/settings": "own",
+  "GET /teams/:teamId/integrations": "own",
+  "GET /team/sequence-policy": "own",
+  "GET /plm/:provider/projects": "own",
+  "POST /repositories/estimate": "own",
+  // Projects are created in the caller's own workspace, by anyone, as before.
+  "POST /projects": "own",
+  "POST /projects/backfill": "own",
+  // Dashboard and manager reports: the caller's own runs, or for an admin the
+  // workspace's own shared projects. Members' workspace figures are TA-6.
+  "GET /stats/dashboard": "own",
+  "GET /stats/tasks-by-status": "own",
+  "GET /stats/tasks-by-source": "own",
+  "GET /stats/recent-activity": "own",
+  "GET /reports/summary": "own",
+  "GET /reports/retrieval-attribution": "own",
+  "GET /reports/plan-acceptance": "own",
+  "GET /reports/coherence": "own",
+  "GET /reports/agent-win": "own",
+  "GET /reports/throughput": "own",
+  "GET /reports/time-to-pr": "own",
+  "GET /reports/planning-cost": "own",
+  "GET /reports/security-posture": "own",
+  // The legacy single-task flow is personal.
+  "GET /tasks": "own",
+  "POST /tasks": "own",
+  "GET /tasks/:id": "own",
+  "PATCH /tasks/:id": "own",
+  "DELETE /tasks/:id": "own",
+  "POST /tasks/:taskId/suggestions": "own",
+  "POST /tasks/:taskId/commit": "own",
+  "POST /tasks/:taskId/complete": "own",
+
+  // --- project reads: the shared check ---
+  "GET /projects": "project-read",
+  "GET /projects/:id": "project-read",
+  "GET /projects/:id/work-items": "project-read",
+  "GET /projects/:id/run-order": "project-read",
+  "GET /projects/:id/knowledge": "project-read",
+  "GET /projects/:id/ui-style": "project-read",
+  "GET /runs": "project-read",
+  "GET /runs/:id": "project-read",
+  "GET /runs/:id/events": "project-read",
+  "GET /runs/:id/security/overrides": "project-read",
+  "GET /repositories": "project-read",
+  "GET /repositories/:id": "project-read",
+  "GET /repositories/:repoId/graph": "project-read",
+  "GET /repositories/:repoId/baseline": "project-read",
+  "GET /baseline-scans/:id": "project-read",
+  "GET /repositories/:repoId/review": "project-read",
+  "GET /review-scans/:id": "project-read",
+  "GET /reports/confidence-distribution": "project-read",
+
+  // --- project writes: unchanged checks ---
+  // Three GETs are here, not under project-read, because each calls a tracker
+  // or a repository host with someone's credentials (TA-1 rule 1e).
+  "GET /projects/:id/jira-fields": "project-write",
+  "GET /runs/:id/tree": "project-write",
+  "GET /repositories/:repoId/stack": "project-write",
+  // The two scan pre-flights read the repository host to count files.
+  "GET /repositories/:repoId/baseline/estimate": "project-write",
+  "GET /repositories/:repoId/review/estimate": "project-write",
+  "PATCH /projects/:id": "project-write",
+  "DELETE /projects/:id": "project-write",
+  "POST /projects/:id/sync": "project-write",
+  "POST /projects/:id/work-items": "project-write",
+  "POST /projects/:id/knowledge/uploads": "project-write",
+  "POST /projects/:id/knowledge/uploads/:sourceId/complete": "project-write",
+  "PATCH /projects/:id/knowledge/:sourceId": "project-write",
+  "DELETE /projects/:id/knowledge/:sourceId": "project-write",
+  "POST /projects/:id/ui-style/extract": "project-write",
+  "PATCH /projects/:id/ui-style": "project-write",
+  "POST /projects/:id/domain/extract": "project-write",
+  "PATCH /work-items/:id": "project-write",
+  "POST /work-items/:id/breakdown": "project-write",
+  "POST /work-items/:id/push-to-plm": "project-write",
+  "POST /work-items/:id/runs": "project-write",
+  "POST /work-items/:id/sequence-check": "project-write",
+  "POST /work-items/:id/sequence-check/:checkId/impact": "project-write",
+  "POST /work-items/:id/sequence-check/:checkId/event": "project-write",
+  "POST /work-items/:id/tests/generate": "project-write",
+  "POST /work-items/:id/tests/commit-script": "project-write",
+  "POST /work-items/:id/tests/push": "project-write",
+  "POST /runs/:id/execute": "project-write",
+  "POST /runs/:id/plan/revise": "project-write",
+  "POST /runs/:id/plan/regenerate": "project-write",
+  "POST /runs/:id/plan/approve": "project-write",
+  "POST /runs/:id/plan/reject": "project-write",
+  "POST /runs/:id/cancel": "project-write",
+  "POST /runs/:id/commit": "project-write",
+  "POST /runs/:runId/suggestions/:suggestionId/screen-mockup": "project-write",
+  "POST /runs/:runId/suggestions/:suggestionId/behavior-table": "project-write",
+  "POST /runs/:id/review": "project-write",
+  "POST /runs/:id/remediation-draft": "project-write",
+  "POST /runs/:id/security": "project-write",
+  "POST /runs/:id/runbook": "project-write",
+  "POST /runs/:id/security/remediate": "project-write",
+  "POST /runs/:id/security/override": "project-write",
+  "POST /repositories": "project-write",
+  "POST /repositories/:id/verify": "project-write",
+  "PATCH /repositories/:id": "project-write",
+  "DELETE /repositories/:id": "project-write",
+  "POST /repositories/:repoId/graph": "project-write",
+  "POST /repositories/:repoId/graph/rebuild": "project-write",
+  "POST /repositories/:repoId/baseline": "project-write",
+  "POST /baseline-findings/:id/acknowledge": "project-write",
+  "POST /baseline-scans/:id/push": "project-write",
+  "POST /repositories/:repoId/review": "project-write",
+  "POST /review-findings/:id/acknowledge": "project-write",
+
+  // --- workspace admin ---
+  "GET /audit": "admin",
+  "GET /audit/export.csv": "admin",
+  // A fixed list of action names for the filter, no tenant data.
+  "GET /audit/actions": "own",
+  "GET /audit/verify": "admin",
+  "PUT /team/sequence-policy": "admin",
+  "GET /sequence-overrides": "admin",
+  "GET /sequence-overrides/export.csv": "admin",
+  "GET /sequence-overrides/:id": "admin",
+  "PATCH /teams/:teamId/settings": "admin",
+  "PUT /teams/:teamId/settings": "admin",
+  "POST /teams/:teamId/invites": "admin",
+  "GET /teams/:teamId/invites": "admin",
+  "POST /teams/:teamId/invites/:inviteId/link": "admin",
+  "POST /teams/:teamId/invites/:inviteId/resend": "admin",
+  "DELETE /teams/:teamId/invites/:inviteId": "admin",
+  "DELETE /teams/:teamId/members/:userId": "admin",
+  "PATCH /teams/:teamId/members/:userId": "admin",
+  "POST /teams/:teamId/integrations": "admin",
+  "GET /reports/executive": "admin",
+  "GET /reports/admin/parked-runs": "admin",
+  "GET /reports/admin/repo-health": "admin",
+  "GET /reports/admin/aegis-failures": "admin",
+  "GET /reports/admin/aegis-overrides": "admin",
+  "GET /reports/admin/baseline-scans": "admin",
+  "GET /reports/admin/failed-by-stage": "admin",
+  "GET /reports/admin/config-audit": "admin",
+  "GET /reports/admin/access-changes": "admin",
+};
+
+/** The loaders a project-read route must call (services/access.ts). */
+export const SHARED_CHECK_CALLS = [
+  "projectAccess(",
+  "runAccess(",
+  "repositoryAccess(",
+  "workItemAccess(",
+  "readableProjectCondition(",
+  "readableProjectIds(",
+] as const;

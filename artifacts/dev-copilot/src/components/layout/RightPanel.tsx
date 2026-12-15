@@ -14,6 +14,8 @@ import { WorkItemPanel } from "@/components/board/WorkItemPanel";
 import { RunPanel } from "@/components/runs/RunPanel";
 import { useToast } from "@/hooks/use-toast";
 import { useRightPanel, type RightPanelView } from "@/context/RightPanelContext";
+import { useActiveProject } from "@/context/ActiveProjectContext";
+import { projectCaps } from "@/lib/capabilities";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -199,6 +201,9 @@ function BugsView({
   const [selected, setSelected] = useState<WorkItem | null>(null);
   const [runItem, setRunItem] = useState<WorkItem | null>(null);
   const [runSchedule, setRunSchedule] = useState(false);
+  // The project list carries what the viewer may do (TA-1); a missing row allows nothing.
+  const { projects } = useActiveProject();
+  const caps = projectCaps(projects.find((p) => p.id === view.projectId));
 
   const load = () => {
     fetchProjectWorkItems(view.projectId)
@@ -246,6 +251,7 @@ function BugsView({
       <WorkItemPanel
         item={selected}
         projectId={view.projectId}
+        canAct={caps.actOnWorkItems}
         onClose={() => setSelected(null)}
         onRun={(it) => {
           setRunSchedule(false);

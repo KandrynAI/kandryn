@@ -407,6 +407,11 @@ export interface DiffViewerProps {
   failures?: AgentFailureView[];
   /** Ranking failed: its sentence and action, shown on an unscored change. */
   rankFailure?: FailureCopy | null;
+  /**
+   * The viewer may not commit (TA-1: a workspace member reading someone
+   * else's run). The suggestions read as before; the commit bar offers nothing.
+   */
+  readOnly?: boolean;
 }
 
 export function DiffViewer({
@@ -425,6 +430,7 @@ export function DiffViewer({
   onSelect,
   failures = [],
   rankFailure = null,
+  readOnly = false,
 }: DiffViewerProps) {
   const isCommitted = committedId != null;
 
@@ -487,7 +493,7 @@ export function DiffViewer({
   useEffect(() => {
     setOverride(false);
   }, [suggestion?.id]);
-  const canCommit = !isCommitted && selValid && committingId == null && (!coherenceFailed || override);
+  const canCommit = !readOnly && !isCommitted && selValid && committingId == null && (!coherenceFailed || override);
 
   const copyPath = async () => {
     if (!file) return;
@@ -798,15 +804,17 @@ export function DiffViewer({
                 <AlertTriangle size={12} />{allInvalid ? "No suggestion could be applied to the repository." : "This suggestion could not be applied and can't be committed."}
               </span>
             )}
-            {selValid && coherenceFailed && (
+            {selValid && coherenceFailed && !readOnly && (
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)", color: "var(--c-red)", cursor: "pointer" }}>
                 <input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />
                 Commit despite failed coherence check
               </label>
             )}
-            <button className="bm-primary" onClick={() => onCommit(suggestion, override)} disabled={!canCommit} style={{ marginLeft: "auto" }}>
-              {committingId === suggestion.id ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}Commit
-            </button>
+            {!readOnly && (
+              <button className="bm-primary" onClick={() => onCommit(suggestion, override)} disabled={!canCommit} style={{ marginLeft: "auto" }}>
+                {committingId === suggestion.id ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}Commit
+              </button>
+            )}
           </>
         )}
       </div>

@@ -538,37 +538,22 @@ export interface RunOrderItem {
  * start now; wave 2 waits on wave 1. Items in a dependency cycle get a null
  * wave, because no order satisfies them.
  */
-export async function projectRunOrder(
-  projectId: number,
-  actor: SequenceActor,
-): Promise<{ items: RunOrderItem[]; cycleCount: number }> {
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.userId, actor.userId)));
-  if (!project) throw new SequenceError("Project not found", 404);
-
+/**
+ * The project's open work in waves. The caller has already passed the shared
+ * access check (`access.projectAccess`) for this project (TA-1), so items and
+ * links are read by project, whoever synced them. Database only: no tracker
+ * or pull request lookup.
+ */
+export async function projectRunOrder(projectId: number): Promise<{ items: RunOrderItem[]; cycleCount: number }> {
   const open = await db
     .select()
     .from(tasksTable)
-    .where(
-      and(
-        eq(tasksTable.projectId, projectId),
-        eq(tasksTable.userId, actor.userId),
-        ne(tasksTable.status, "done"),
-      ),
-    );
+    .where(and(eq(tasksTable.projectId, projectId), ne(tasksTable.status, "done")));
 
   const links = await db
     .select()
     .from(workItemLinksTable)
-    .where(
-      and(
-        eq(workItemLinksTable.projectId, projectId),
-        eq(workItemLinksTable.userId, actor.userId),
-        eq(workItemLinksTable.linkType, "blocks"),
-      ),
-    );
+    .where(and(eq(workItemLinksTable.projectId, projectId), eq(workItemLinksTable.linkType, "blocks")));
   const edges: GraphEdge[] = links
     .filter((l) => l.dismissedAt == null)
     .map((l) => ({ from: l.fromItemId, to: l.toItemId }));

@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db, repositoriesTable, projectsTable } from "@workspace/db";
 import {
   CreateRepositoryBody,
@@ -36,6 +36,8 @@ import {
 } from "../../../../shared/types/repoSetup.js";
 import { resetProfile } from "../services/uiStyleService.js";
 import * as audit from "../services/auditService.js";
+import { projectAccess, readableProjectIds, repositoryAccess } from "../services/access.js";
+import { repositoryCapabilities } from "../services/accessCore.js";
 
 const router: IRouter = Router();
 
@@ -179,11 +181,27 @@ router.get("/repositories", async (req, res): Promise<void> => {
   // Repositories are project-owned (repositories.project_id). When a projectId is
   // supplied the list is scoped to that project; otherwise all of the user's
   // repositories are returned (legacy/admin views).
+  //
+  // TA-1: scoped to a project, the list is that project's repositories behind
+  // the shared check. Unscoped, it is the caller's own repositories plus those
+  // of every project they may read.
   const projectId = z.coerce.number().int().positive().optional().safeParse(req.query.projectId);
-  const where =
-    projectId.success && projectId.data != null
-      ? and(eq(repositoriesTable.userId, req.userId), eq(repositoriesTable.projectId, projectId.data))
-      : eq(repositoriesTable.userId, req.userId);
+  let where;
+  if (projectId.success && projectId.data != null) {
+    if (!(await projectAccess(req.userId, projectId.data))) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    where = eq(repositoriesTable.projectId, projectId.data);
+  } else {
+    const readable = await readableProjectIds(req.userId);
+    where = readable.length
+      ? or(
+          and(isNull(repositoriesTable.projectId), eq(repositoriesTable.userId, req.userId)),
+          inArray(repositoriesTable.projectId, readable),
+        )
+      : and(isNull(repositoriesTable.projectId), eq(repositoriesTable.userId, req.userId));
+  }
   const repos = await db
     .select()
     .from(repositoriesTable)
@@ -361,16 +379,13 @@ router.get("/repositories/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: params.error.message });
     return;
   }
-  const [repo] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(
-      and(eq(repositoriesTable.id, params.data.id), eq(repositoriesTable.userId, req.userId)),
-    );
-  if (!repo) {
+  // The shared check, through the repository's project (TA-1).
+  const found = await repositoryAccess(req.userId, params.data.id);
+  if (!found) {
     res.status(404).json({ error: "Repository not found" });
     return;
   }
+  const { repo } = found;
   // When opened under a project (/p/:projectId/repositories/:id), the repo must
   // belong to that project — otherwise a repo is reachable through a project that
   // doesn't own it. 404 on mismatch.
@@ -379,7 +394,14 @@ router.get("/repositories/:id", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Repository not found in this project" });
     return;
   }
-  res.json(GetRepositoryResponse.parse(repo));
+  res.json({
+    ...GetRepositoryResponse.parse(repo),
+    capabilities: repositoryCapabilities(repo, found.access?.project ?? null, {
+      userId: req.userId,
+      teamId: req.teamId ?? null,
+      teamRole: req.teamRole ?? null,
+    }),
+  });
 });
 
 // POST /repositories/:id/verify — clear the needs_verification flag once the
@@ -518,14 +540,12 @@ router.get("/repositories/:repoId/graph", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid repository id" });
     return;
   }
-  const [repo] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(and(eq(repositoriesTable.id, params.data.repoId), eq(repositoriesTable.userId, req.userId)));
-  if (!repo) {
+  const found = await repositoryAccess(req.userId, params.data.repoId);
+  if (!found) {
     res.status(404).json({ error: "Repository not found" });
     return;
   }
+  const { repo } = found;
   res.json({
     built: repo.graphBuiltAt != null,
     builtAt: repo.graphBuiltAt,

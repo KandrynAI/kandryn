@@ -10,6 +10,7 @@ import { WorkItemPanel } from "@/components/board/WorkItemPanel";
 import { RunOrderView } from "@/components/board/RunOrderView";
 import { useTopBarActions } from "@/context/TopBarContext";
 import { useRightPanel } from "@/context/RightPanelContext";
+import { emptyBoardMessage, projectCaps } from "@/lib/capabilities";
 import {
   fetchProject,
   fetchProjectWorkItems,
@@ -80,6 +81,9 @@ export default function ProjectBoard() {
   const [runOrder, setRunOrder] = useState<{ items: RunOrderItem[]; cycleCount: number } | null>(null);
   const [showOrder, setShowOrder] = useState(false);
   const { open: openRightPanel } = useRightPanel();
+  // What the server will accept from this viewer (TA-1). A workspace member
+  // reads a shared board; only the creator syncs, adds or runs items today.
+  const caps = projectCaps(project);
 
   const loadScheduled = useCallback(() => {
     if (!Number.isFinite(projectId)) return;
@@ -183,18 +187,22 @@ export default function ProjectBoard() {
     <>
       <Link href={`/p/${projectId}/runs`} className="bm-ghost">Runs</Link>
       <Link href={`/p/${projectId}/settings?tab=knowledge`} className="bm-ghost">Knowledge</Link>
-      <button className="bm-ghost" onClick={onSync} disabled={syncing}>
-        <RefreshCw size={12} className={syncing ? "animate-spin" : ""} />
-        {syncing ? "Syncing…" : "Sync"}
-      </button>
+      {caps.sync && (
+        <button className="bm-ghost" onClick={onSync} disabled={syncing}>
+          <RefreshCw size={12} className={syncing ? "animate-spin" : ""} />
+          {syncing ? "Syncing…" : "Sync"}
+        </button>
+      )}
       <button className="bm-ghost" onClick={() => setShowOrder((v) => !v)}>
         <GitFork size={12} />{showOrder ? "Board" : "Run order"}
       </button>
-      <button className="bm-ghost" onClick={() => setNewItemOpen(true)}>
-        <Plus size={12} />New item
-      </button>
+      {caps.createWorkItem && (
+        <button className="bm-ghost" onClick={() => setNewItemOpen(true)}>
+          <Plus size={12} />New item
+        </button>
+      )}
     </>,
-    [projectId, syncing, showOrder],
+    [projectId, syncing, showOrder, caps.sync, caps.createWorkItem],
   );
 
   if (loading) {
@@ -302,7 +310,7 @@ export default function ProjectBoard() {
                 {colIdx === 0 && all.length === 0 && (
                   <>
                     <p style={{ fontSize: "var(--fs-base)", color: "var(--c-ink-4)", padding: "8px 2px" }}>
-                      No items. Click Sync to load your board.
+                      {emptyBoardMessage(caps)}
                     </p>
                     {/* The one place a first-run reader is offered the guide. Quiet,
                         inline, and only on an empty board: never a modal or a nag. */}
@@ -319,6 +327,7 @@ export default function ProjectBoard() {
                     scheduled={scheduledItems.has(it.id)}
                     waitsOn={waitsOnByItem.get(it.id) ?? []}
                     activeRun={runByWorkItem.get(it.id)}
+                    canAct={caps.actOnWorkItems}
                     onOpen={() => setSelectedItem(it)}
                     onRun={() => openRun(it, false)}
                     onSchedule={() => openRun(it, true)}
@@ -337,6 +346,7 @@ export default function ProjectBoard() {
         item={selectedItem}
         projectId={projectId}
         onClose={() => setSelectedItem(null)}
+        canAct={caps.actOnWorkItems}
         onRun={(it) => openRun(it, false)}
         onSchedule={(it) => openRun(it, true)}
       />
@@ -420,6 +430,7 @@ function WorkItemCard({
   scheduled,
   waitsOn,
   activeRun,
+  canAct,
   onOpen,
   onRun,
   onSchedule,
@@ -431,6 +442,8 @@ function WorkItemCard({
   /** Keys of unmet blockers; empty when this item is clear to run. */
   waitsOn: string[];
   activeRun: Run | undefined;
+  /** Run, schedule, retry and break down are the item owner's today (TA-1). */
+  canAct: boolean;
   onOpen: () => void;
   onRun: () => void;
   onSchedule: () => void;
@@ -438,8 +451,8 @@ function WorkItemCard({
   onViewRun: (runId: number) => void;
 }) {
   // Epics group their children — they aren't run directly, but can be broken down.
-  const runnable = item.itemType !== "epic";
-  const breakable = item.itemType === "epic" || item.itemType === "story";
+  const runnable = item.itemType !== "epic" && canAct;
+  const breakable = (item.itemType === "epic" || item.itemType === "story") && canAct;
   const typeClass = `bm-type bm-type-${item.itemType}`;
   // Buttons stop propagation so they don't also open the detail panel.
   const stop = (fn: () => void) => (e: React.MouseEvent) => {
@@ -541,7 +554,7 @@ function WorkItemCard({
                 <button className="bm-run" onClick={stop(onRun)} title="Run agents">Run</button>
               </>
             )}
-            {!runnable && (
+            {item.itemType === "epic" && canAct && (
               <span style={{ fontSize: 11, color: "var(--c-ink-4)", padding: "2px 8px", background: "var(--c-surface)", borderRadius: 4, whiteSpace: "nowrap" }}>
                 Break into stories to run
               </span>

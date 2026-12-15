@@ -21,11 +21,11 @@ import { RunError } from "./runService.js";
 import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
-import { actualCostUsd, canViewBaselineScans, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILE_CHARS, MAX_FILES, type BaselineEstimate } from "./baselineScanCore.js";
+import { actualCostUsd, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILE_CHARS, MAX_FILES, type BaselineEstimate } from "./baselineScanCore.js";
 
 // Re-exported so existing callers keep importing from the service; the pure
 // core lives in its own module only so it can be tested without a database.
-export { canViewBaselineScans, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILES };
+export { discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILES };
 export type { BaselineEstimate };
 
 /**
@@ -162,7 +162,7 @@ export async function canRunBaselineScan(
 /** Resolve the target, who may view it, and who may act on it. */
 export async function loadScanTarget(repositoryId: number, actor: BaselineActor) {
   const target = await loadTarget(repositoryId);
-  return { target, canView: canViewBaselineScans(actor, target), gate: await canRunBaselineScan(actor, target) };
+  return { target, gate: await canRunBaselineScan(actor, target) };
 }
 
 // ---------------------------------------------------------------------------

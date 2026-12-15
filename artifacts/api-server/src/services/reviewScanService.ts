@@ -87,23 +87,9 @@ export function canRunReview(
   return { allowed: true, reason: null };
 }
 
-/**
- * Whether this actor may SEE a repository's reviews.
- *
- * Wider than starting one and narrower than "authenticated": findings name
- * file paths and describe defects in a specific codebase, so the rule is the
- * owner or a member of the team whose project owns the repository, exactly as
- * for the security scan and `GET /runs/:id`.
- */
-export function canViewReviews(actor: ReviewActor, target: ScanTarget): boolean {
-  if (target.repo.userId === actor.userId) return true;
-  const teamId = target.project?.teamId ?? null;
-  return teamId != null && actor.teamId === teamId;
-}
-
 export async function loadReviewTarget(repositoryId: number, actor: ReviewActor) {
   const target = await loadTarget(repositoryId);
-  return { target, canView: canViewReviews(actor, target), gate: canRunReview(actor, target) };
+  return { target, gate: canRunReview(actor, target) };
 }
 
 /** A one-line stack description for the prompt; the profile shape is loose by design. */

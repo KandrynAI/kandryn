@@ -13,6 +13,7 @@ import {
 import { normalisePathPrefix } from "../services/baselineScanService.js";
 import { RunError } from "../services/runService.js";
 import * as audit from "../services/auditService.js";
+import { repositoryAccess } from "../services/access.js";
 
 /**
  * Whole-repository code review routes (0051).
@@ -178,13 +179,14 @@ router.get("/repositories/:repoId/review", async (req, res): Promise<void> => {
     return;
   }
   try {
-    const { canView, gate } = await loadReviewTarget(params.data.repoId, actorOf(req));
-    if (!canView) {
+    // The shared check, through the repository's project (TA-1).
+    if (!(await repositoryAccess(req.userId, params.data.repoId))) {
       // 404, not 403: a repository the caller cannot see should not be
       // confirmed to exist by the shape of the refusal.
       res.status(404).json({ error: "Repository not found" });
       return;
     }
+    const { gate } = await loadReviewTarget(params.data.repoId, actorOf(req));
     res.json({
       scans: await listReviewsForRepository(params.data.repoId),
       canReview: gate.allowed,
@@ -207,11 +209,11 @@ router.get("/review-scans/:id", async (req, res): Promise<void> => {
       res.status(404).json({ error: "Review not found" });
       return;
     }
-    const { canView, gate } = await loadReviewTarget(found.scan.repositoryId, actorOf(req));
-    if (!canView) {
+    if (!(await repositoryAccess(req.userId, found.scan.repositoryId))) {
       res.status(404).json({ error: "Review not found" });
       return;
     }
+    const { gate } = await loadReviewTarget(found.scan.repositoryId, actorOf(req));
     res.json({ ...found, canReview: gate.allowed, reason: gate.reason });
   } catch (err) {
     if (!sendRunError(res, err)) throw err;

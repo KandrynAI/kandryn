@@ -1,0 +1,107 @@
+/**
+ * The shared access check, database half (TA-1). The rules live in the pure
+ * `accessCore.ts`; this file only loads what they read.
+ *
+ * Every project READ goes through one of these loaders. Each answers null when
+ * the caller may not read the thing, and the route answers 404 with the same
+ * words it uses for a row that does not exist. `access.guard.test.ts` fails
+ * the build when a route classified as a project read does not call one.
+ *
+ * Nothing here calls a tracker, a repository host or a model.
+ */
+import { and, eq, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { db, projectsTable, repositoriesTable, runsTable, tasksTable, teamMembersTable } from "@workspace/db";
+import { decideProjectAccess, type ProjectAccessDecision } from "./accessCore.js";
+
+export type Project = typeof projectsTable.$inferSelect;
+export type ProjectAccess = ProjectAccessDecision & { project: Project };
+
+/** The project and the caller's access to it, or null (answer 404). One query. */
+export async function projectAccess(userId: string, projectId: number): Promise<ProjectAccess | null> {
+  const [row] = await db
+    .select({ project: projectsTable, memberRole: teamMembersTable.role })
+    .from(projectsTable)
+    .leftJoin(
+      teamMembersTable,
+      and(eq(teamMembersTable.teamId, projectsTable.teamId), eq(teamMembersTable.userId, userId)),
+    )
+    .where(eq(projectsTable.id, projectId));
+  if (!row) return null;
+  const decision = decideProjectAccess(row.project, userId, row.memberRole ?? null);
+  return decision ? { ...decision, project: row.project } : null;
+}
+
+/**
+ * The same rule as a WHERE clause over `projects`, for lists. Equivalent to
+ * `decideProjectAccess(...) != null`: a shared project with the caller in its
+ * workspace, or a project that is not shared and is the caller's own.
+ */
+export function readableProjectCondition(userId: string): SQL {
+  return or(
+    and(
+      eq(projectsTable.visibility, "team"),
+      isNotNull(projectsTable.teamId),
+      sql`exists (select 1 from ${teamMembersTable} where ${teamMembersTable.teamId} = ${projectsTable.teamId} and ${teamMembersTable.userId} = ${userId})`,
+    ),
+    and(
+      sql`not (${projectsTable.visibility} = 'team' and ${projectsTable.teamId} is not null)`,
+      eq(projectsTable.userId, userId),
+    ),
+  )!;
+}
+
+/** The ids of every project the caller may read. */
+export async function readableProjectIds(userId: string): Promise<number[]> {
+  const rows = await db.select({ id: projectsTable.id }).from(projectsTable).where(readableProjectCondition(userId));
+  return rows.map((r) => r.id);
+}
+
+/** The shared projects of one workspace: what that workspace's admin reports cover. */
+export async function workspaceProjectIds(teamId: number): Promise<number[]> {
+  const rows = await db
+    .select({ id: projectsTable.id })
+    .from(projectsTable)
+    .where(and(eq(projectsTable.teamId, teamId), eq(projectsTable.visibility, "team")));
+  return rows.map((r) => r.id);
+}
+
+export type Run = typeof runsTable.$inferSelect;
+
+/**
+ * A run and the caller's access to its project. A run always has a project
+ * (`runs.project_id` is NOT NULL); the project's rule is the only one.
+ */
+export async function runAccess(userId: string, runId: number): Promise<{ run: Run; access: ProjectAccess } | null> {
+  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
+  if (!run) return null;
+  const access = await projectAccess(userId, run.projectId);
+  return access ? { run, access } : null;
+}
+
+export type Repository = typeof repositoriesTable.$inferSelect;
+
+/**
+ * A repository and the caller's access to it. A repository bound to a project
+ * is read through that project. One with no project (a legacy row from before
+ * 0020) has no workspace to share it with, so only the person who connected it.
+ */
+export async function repositoryAccess(
+  userId: string,
+  repositoryId: number,
+): Promise<{ repo: Repository; access: ProjectAccess | null } | null> {
+  const [repo] = await db.select().from(repositoriesTable).where(eq(repositoriesTable.id, repositoryId));
+  if (!repo) return null;
+  if (repo.projectId == null) return repo.userId === userId ? { repo, access: null } : null;
+  const access = await projectAccess(userId, repo.projectId);
+  return access ? { repo, access } : null;
+}
+
+/** A work item's project, for a read that starts from a work item id. */
+export async function workItemAccess(userId: string, workItemId: number): Promise<ProjectAccess | null> {
+  const [item] = await db
+    .select({ projectId: tasksTable.projectId, userId: tasksTable.userId })
+    .from(tasksTable)
+    .where(eq(tasksTable.id, workItemId));
+  if (!item || item.projectId == null) return null;
+  return projectAccess(userId, item.projectId);
+}

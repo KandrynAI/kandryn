@@ -16,6 +16,7 @@ import {
 import { createAegisPlmTicket, getAegisIssueTypePref } from "../services/aegisPlmService.js";
 import { RunError } from "../services/runService.js";
 import * as audit from "../services/auditService.js";
+import { repositoryAccess } from "../services/access.js";
 import type { PlmProvider } from "../services/plmWrite.js";
 import type { AegisFinding, SecuritySeverity, OwaspCategory } from "../../../../shared/types/aegisResult.js";
 
@@ -186,13 +187,14 @@ router.get("/repositories/:repoId/baseline", async (req, res): Promise<void> => 
     return;
   }
   try {
-    const { target, canView, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
-    if (!canView) {
+    // The shared check, through the repository's project (TA-1).
+    if (!(await repositoryAccess(req.userId, params.data.repoId))) {
       // 404, not 403: a repository the caller cannot see should not be
       // confirmed to exist by the shape of the refusal.
       res.status(404).json({ error: "Repository not found" });
       return;
     }
+    const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
     res.json({
       scans: await listScansForRepository(params.data.repoId),
       canScan: gate.allowed,
@@ -220,11 +222,11 @@ router.get("/baseline-scans/:id", async (req, res): Promise<void> => {
       res.status(404).json({ error: "Scan not found" });
       return;
     }
-    const { canView, gate } = await loadScanTarget(found.scan.repositoryId, actorOf(req));
-    if (!canView) {
+    if (!(await repositoryAccess(req.userId, found.scan.repositoryId))) {
       res.status(404).json({ error: "Scan not found" });
       return;
     }
+    const { gate } = await loadScanTarget(found.scan.repositoryId, actorOf(req));
     res.json({ ...found, canScan: gate.allowed, reason: gate.reason });
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
