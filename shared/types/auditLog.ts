@@ -20,6 +20,8 @@ export const AUDIT_ACTIONS = [
   'credential.deleted',
   'team_credential.set',
   'team_credential.deleted',
+  // An admin's own connection copied into the workspace (TA-3). Key names only.
+  'team_credential.moved',
   // Whose model credentials this user's runs spend. Unlike a credential,
   // the value is safe to record on both sides of the change.
   'agent_key_source.changed',
@@ -106,6 +108,13 @@ export const AUDIT_ACTIONS = [
   'jira.installation_registered',
   'jira.account_linked',
   'jira.account_unlinked',
+
+  // Outbound actions that spend a project's connection (TA-3): who asked.
+  // Recorded where nothing else names the person who acted. Run actions are
+  // owner-only until TA-5, so the run row already names them.
+  'work_item.pushed_to_plm',
+  'work_item.closed_in_plm',
+  'work_item.broken_down',
 
   // Tests
   'tests.generated',

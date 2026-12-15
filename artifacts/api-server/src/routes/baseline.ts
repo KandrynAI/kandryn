@@ -13,7 +13,8 @@ import {
   loadFindingsForPush,
   markFindingPushed,
 } from "../services/baselineScanService.js";
-import { createAegisPlmTicket, getAegisIssueTypePref } from "../services/aegisPlmService.js";
+import { createAegisPlmTicket } from "../services/aegisPlmService.js";
+import { resolveProjectCredential } from "../services/projectCredentials.js";
 import { RunError } from "../services/runService.js";
 import * as audit from "../services/auditService.js";
 import { repositoryAccess } from "../services/access.js";
@@ -355,8 +356,13 @@ router.post("/baseline-scans/:id/push", async (req, res): Promise<void> => {
     const selected = (await loadFindingsForPush(params.data.id, body.data.findingIds)).filter(
       (f) => f.status !== "pushed",
     );
-    const issueTypePref = await getAegisIssueTypePref(req.userId, project.teamId);
-    void issueTypePref; // recorded for parity; baseline tickets are always top-level Bugs
+    // The project's own tracker connection (TA-3), or a refusal in words.
+    // Baseline tickets are always top-level Bugs, so no issue-type preference.
+    const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId: req.userId });
+    if (tracker.refusal) {
+      res.status(424).json({ error: tracker.refusal.sentence, failure: tracker.refusal });
+      return;
+    }
 
     const created: { findingId: number; ticketKey: string; ticketUrl: string }[] = [];
     for (const f of selected) {
@@ -365,13 +371,12 @@ router.post("/baseline-scans/:id/push", async (req, res): Promise<void> => {
         // No parent: the finding predates every work item in this project.
         // A Jira Sub-task cannot exist without one, so baseline files a Bug.
         parentExternalId: null,
-        plmProvider: project.plmProvider as PlmProvider,
-        plmProjectKey: project.plmProjectKey,
+        project: { ...project, plmProvider: project.plmProvider as PlmProvider },
+        actor: { userId: req.userId },
         userId: req.userId,
         projectId: project.id,
         repositoryId: repo?.id ?? null,
         issueType: "bug",
-        teamId: project.teamId,
       });
       if (!ticket) continue;
       await markFindingPushed(f.id, ticket);

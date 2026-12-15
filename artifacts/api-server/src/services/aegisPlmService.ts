@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, tasksTable } from "@workspace/db";
-import { createSecurityFindingItem, type PlmProvider } from "./plmWrite.js";
-import { getConfig } from "./configService.js";
+import { createSecurityFindingItem, type PlmProvider, type PlmWriteProject } from "./plmWrite.js";
+import type { CredentialActor, TrackerCredential } from "./projectCredentials.js";
 import { logger } from "../lib/logger.js";
 import type { AegisFinding } from "../../../../shared/types/aegisResult.js";
 
@@ -19,22 +19,24 @@ export interface AegisTicketInput {
   parentExternalId?: string | null;
   /** Context line in the ticket body. Falls back to a description of the source. */
   parentTitle?: string;
-  plmProvider: PlmProvider;
-  plmProjectKey: string | null;
+  /** The project the ticket is filed for; its tracker connection is the one used (TA-3). */
+  project: PlmWriteProject;
+  /** Who acted, for the refusal wording. Background work passes null. */
+  actor: CredentialActor | null;
   userId: string;
   projectId: number;
   repositoryId: number | null;
   parentTaskId?: number | null; // internal id of the original work item
   issueType: AegisIssueType; // Jira: Bug (with Relates link) vs Sub-task (child of the story)
-  teamId: number | null; // resolve tracker credentials team-first
 }
 
-/** The team's Aegis issue-type preference (team-first; defaults to "smart"). */
-export async function getAegisIssueTypePref(
-  userId: string,
-  teamId: number | null,
-): Promise<AegisIssueTypePref> {
-  const v = await getConfig(userId, "AEGIS_JIRA_ISSUE_TYPE", teamId);
+/**
+ * The Aegis issue-type preference held beside the project's tracker
+ * connection (defaults to "smart"). Read from the same scope as the
+ * connection itself, so a shared project never takes a member's preference.
+ */
+export function getAegisIssueTypePref(tracker: Pick<TrackerCredential, "aegisIssueType">): AegisIssueTypePref {
+  const v = tracker.aegisIssueType;
   return v === "bug" || v === "subtask" ? v : "smart";
 }
 
@@ -147,8 +149,7 @@ export async function createAegisPlmTicket(
 
   try {
     const result = await createSecurityFindingItem(
-      input.userId,
-      { plmProvider: input.plmProvider, plmProjectKey: input.plmProjectKey },
+      input.project,
       {
         issueType: input.issueType,
         title,
@@ -157,7 +158,7 @@ export async function createAegisPlmTicket(
         parentExternalId: input.parentExternalId || null,
         parentTitle: input.parentTitle ?? "",
       },
-      input.teamId,
+      input.actor,
     );
     const internalTaskId = await ensureFindingTask({
       userId: input.userId,
@@ -167,7 +168,7 @@ export async function createAegisPlmTicket(
       finding: input.finding,
       ticketKey: result.externalId,
       ticketUrl: result.plmUrl,
-      plmProvider: input.plmProvider,
+      plmProvider: input.project.plmProvider,
     });
     return { ticketUrl: result.plmUrl, ticketKey: result.externalId, internalTaskId };
   } catch (err) {

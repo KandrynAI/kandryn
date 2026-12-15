@@ -157,7 +157,12 @@ async function main() {
     JSON.stringify(memberList.body),
   );
   const memberUpload = await call("POST", `/projects/${teamProject.id}/knowledge/uploads`, upload());
-  t("a team member may not upload -> 404", memberUpload.status === 404, String(memberUpload.status));
+  // TA-3: a member who can read the project is told an admin makes the change (403), not "not found".
+  t(
+    "a team member may not upload -> 403 admin_only",
+    memberUpload.status === 403 && JSON.stringify(memberUpload.body).includes("admin_only"),
+    String(memberUpload.status),
+  );
 
   await db
     .update(teamMembersTable)

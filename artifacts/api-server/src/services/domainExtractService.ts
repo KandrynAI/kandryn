@@ -25,7 +25,7 @@ import {
 import { logger } from "../lib/logger.js";
 import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
-import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
+import { credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
 import { actualCostUsd } from "./baselineScanCore.js";
 import { getProjectRepository } from "./repoResolver.js";
 import {
@@ -253,12 +253,14 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
       return;
     }
 
-    // The OWNER's key, never the actor's: a team admin starting an extraction
-    // on someone else's project must not move the cost onto their own
-    // preference. The trap 0040, 0042 and 0046 each hit in turn.
-    const agentKey = await resolveModelKey(userId, "anthropic");
-    if (!agentKey.key) {
-      await fail(id, noModelKeyMessage(false));
+    // The PROJECT's agent credentials (TA-3): its workspace's on a shared
+    // project, never the owner's or the actor's own.
+    const agentKey = await resolveProjectCredential(
+      await credentialProjectOf({ userId, projectId }),
+      { kind: "model", need: "anthropic" },
+    );
+    if (agentKey.refusal) {
+      await fail(id, agentKey.refusal.sentence);
       return;
     }
 
@@ -279,7 +281,7 @@ export async function runExtraction(extraction: DomainExtraction): Promise<void>
       })
       .where(eq(domainExtractionsTable.id, id));
 
-    const client = new Anthropic({ apiKey: agentKey.key });
+    const client = new Anthropic({ apiKey: agentKey.anthropic! });
     const message = await client.messages
       .create({
         model,

@@ -40,6 +40,30 @@ export function log(params: LogParams): void {
 }
 
 // ── Extract the client IP from an Express request ─────────────────
+/**
+ * Who acted on an outbound action (TA-3): the person whose request spent the
+ * project's connection, recorded in the PROJECT's workspace (never the
+ * actor's active one). Fire-and-forget like `log`.
+ */
+export function outbound(
+  req: Request & { userId: string },
+  project: { teamId: number | null },
+  action: AuditAction,
+  entity: { type: string; id: number },
+  metadata?: Record<string, unknown>,
+): void {
+  log({
+    userId: req.userId,
+    teamId: project.teamId,
+    action,
+    entityType: entity.type,
+    entityId: entity.id,
+    metadata,
+    ipAddress: getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+}
+
 export function getIp(req: Request): string | undefined {
   const xff = req.headers["x-forwarded-for"];
   const first = Array.isArray(xff) ? xff[0] : xff?.split(",")[0];

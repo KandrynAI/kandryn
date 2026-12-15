@@ -3,11 +3,10 @@ import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { db, runsTable, runEventsTable, tasksTable, suggestionsTable, projectsTable } from "@workspace/db";
 import { z } from "zod/v4";
 import { executeRun, commitFromSuggestion, reviseAndRegenerate, regenerateCurrentPlan, approvePlan, rejectPlan, RunError } from "../services/runService.js";
-import { resolveModelKey, resolveModelKeys, kandrynRunsToday, dailyRunCap, noModelKeyMessage } from "../services/modelKey.js";
-import { resolveGitCreds } from "../services/gitToken.js";
+import { kandrynRunsToday, dailyRunCap } from "../services/modelKey.js";
+import { credentialProjectForRun, loadCredentialProject, resolveProjectCredential } from "../services/projectCredentials.js";
 import { loadRunPlanDTO } from "../services/planningService.js";
 import { GitService } from "../services/gitService.js";
-import { getConfigs } from "../services/configService.js";
 import { runVeriaReview, buildVeriaRemediationDraft, VeriaError } from "../services/veriaService.js";
 import { AegisModelUnavailableError, carryForwardFindings, runAegisScan } from "../services/aegisService.js";
 import {
@@ -210,18 +209,33 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   // empty run row is created. The in-run failure path stays as a backstop for
   // a key that is revoked between this check and the call.
   //
-  // Resolved through req.userId, who is also the row's userId below.
-  const runKeys = await resolveModelKeys(req.userId);
-  const runGit = await resolveGitCreds(req.userId);
-  if (!runKeys.anthropic && !runKeys.openai) {
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  // Resolved from the PROJECT (TA-3): a shared project spends its workspace's
+  // connections and nothing else, whoever starts the run.
+  const credProject = await loadCredentialProject(workItem.projectId);
+  if (!credProject) {
+    res.status(404).json({ error: "Work item not found" });
+    return;
+  }
+  const runKeys = await resolveProjectCredential(credProject, { kind: "model" }, { userId: req.userId });
+  if (runKeys.refusal) {
+    res.status(424).json({ error: runKeys.refusal.sentence, failure: runKeys.refusal });
+    return;
+  }
+  const runGit = await resolveProjectCredential(
+    credProject,
+    { kind: "repository", provider: runRepo.provider },
+    { userId: req.userId },
+  );
+  if (runGit.refusal) {
+    res.status(424).json({ error: runGit.refusal.sentence, failure: runGit.refusal });
     return;
   }
 
   // Kandryn-funded runs spend the platform's money, so the brake exists from
   // the start even though it is off by default (KANDRYN_AGENTS_DAILY_RUN_CAP).
+  // Counted against the project's workspace, the one that chose to spend it.
   if (runKeys.source === "kandryn") {
-    const used = await kandrynRunsToday(req.userId, req.teamId ?? null);
+    const used = await kandrynRunsToday(req.userId, credProject.teamId);
     const cap = dailyRunCap();
     if (used != null && cap > 0 && used >= cap) {
       res.status(429).json({
@@ -690,7 +704,15 @@ router.get("/runs/:id/tree", async (req, res): Promise<void> => {
     res.json({ paths: [] });
     return;
   }
-  const creds = await resolveGitCreds(run.userId);
+  const creds = await resolveProjectCredential(
+    await credentialProjectForRun(run),
+    { kind: "repository", provider: repo.provider },
+    { userId: req.userId },
+  );
+  if (creds.refusal) {
+    res.status(424).json({ error: creds.refusal.sentence, failure: creds.refusal });
+    return;
+  }
   const git = await GitService.forRepo(repo.id, creds);
   const paths = await git.fetchFilePaths();
   res.json({ paths });
@@ -732,7 +754,7 @@ router.post("/runs/:id/plan/revise", async (req, res): Promise<void> => {
     res.status(202).json(result);
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message });
+      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -832,7 +854,7 @@ router.post("/runs/:id/plan/approve", async (req, res): Promise<void> => {
     res.status(202).json({ status: "generating" });
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message });
+      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -863,7 +885,7 @@ router.post("/runs/:id/plan/reject", async (req, res): Promise<void> => {
     res.status(200).json({ status: "canceled" });
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message });
+      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -958,7 +980,7 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
       parsed.data.suggestionId,
       parsed.data.commitMessage,
       parsed.data.override,
-      req.teamRole === "admin",
+      { userId: req.userId },
     );
     req.log.info({ runId: params.data.id, ...result }, "Run suggestion committed");
     const [committedSuggestion] = await db
@@ -1013,7 +1035,7 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
     res.json(result);
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message });
+      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -1154,12 +1176,15 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
     ? workItem.acceptanceCriteria.split(/\n/).map((s) => s.trim()).filter(Boolean)
     : [];
 
-  // Resolved through req.userId, as before: whoever presses the button on a
-  // committed change funds that call. Only the SOURCE of the key is new.
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
-    await reviewFailed("no_credentials");
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  // The project's own agent credentials (TA-3), whoever presses the button.
+  const agentKey = await resolveProjectCredential(
+    await credentialProjectForRun(run),
+    { kind: "model", need: "anthropic" },
+    { userId: req.userId },
+  );
+  if (agentKey.refusal) {
+    await reviewFailed(agentKey.refusal.code);
+    res.status(424).json({ error: agentKey.refusal.sentence, failure: agentKey.refusal });
     return;
   }
 
@@ -1183,7 +1208,7 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
         suggestionAgent: suggestion.agent,
         files: veriaFiles,
       },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
     );
 
     await db
@@ -1260,9 +1285,13 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
     return;
   }
 
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  const agentKey = await resolveProjectCredential(
+    await credentialProjectForRun(run),
+    { kind: "model", need: "anthropic" },
+    { userId: req.userId },
+  );
+  if (agentKey.refusal) {
+    res.status(424).json({ error: agentKey.refusal.sentence, failure: agentKey.refusal });
     return;
   }
 
@@ -1274,7 +1303,7 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
   try {
     const draft = await buildVeriaRemediationDraft(
       { itemTitle: workItem?.title ?? "Untitled work item", review: run.review },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
     );
     res.status(200).json({ draft });
   } catch (err) {
@@ -1399,11 +1428,14 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   // deprecated projects.repository_id.
   const repo = await getRunRepository(run);
 
-  const creds = await resolveGitCreds(req.userId);
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
+  // The project's own connections (TA-3). The repository one only posts the
+  // commit status, which is best effort, so it is not refused here.
+  const credProject = await credentialProjectForRun(run);
+  const creds = await resolveProjectCredential(credProject, { kind: "repository", provider: repo?.provider ?? null });
+  const agentKey = await resolveProjectCredential(credProject, { kind: "model", need: "anthropic" }, { userId: req.userId });
+  if (agentKey.refusal) {
     await scanFailed();
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+    res.status(424).json({ error: agentKey.refusal.sentence, failure: agentKey.refusal });
     return;
   }
 
@@ -1432,7 +1464,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
         files: scanFiles,
         stackDesc: run.stackDesc ?? undefined,
       },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
     );
     // On a scan again, findings that already have a ticket or a remediation
     // run keep them, so the loop below files no ticket twice.
@@ -1445,8 +1477,12 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       workItem?.externalId &&
       (project?.plmProvider === "jira" || project?.plmProvider === "azure-devops") &&
       project.plmProjectKey;
-    if (canFilePlm && workItem && project) {
-      const issueTypePref = await getAegisIssueTypePref(req.userId, project.teamId);
+    // Filed with the project's own tracker connection (TA-3); with none, the
+    // scan still saves and the findings can be pushed once it is connected.
+    const tracker =
+      canFilePlm && project ? await resolveProjectCredential(project, { kind: "tracker" }, { userId: req.userId }) : null;
+    if (canFilePlm && workItem && project && tracker && !tracker.refusal) {
+      const issueTypePref = getAegisIssueTypePref(tracker);
       for (const finding of scan.findings) {
         if (finding.severity !== "critical" && finding.severity !== "high") continue;
         if (finding.plmTicketKey) continue;
@@ -1454,14 +1490,13 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
           finding,
           parentExternalId: workItem.externalId as string,
           parentTitle: workItem.title,
-          plmProvider: project.plmProvider as PlmProvider,
-          plmProjectKey: project.plmProjectKey,
+          project: { ...project, plmProvider: project.plmProvider as PlmProvider },
+          actor: { userId: req.userId },
           userId: req.userId,
           projectId: project.id,
           repositoryId: repo?.id ?? null,
           parentTaskId: workItem.id,
           issueType: resolveIssueType(issueTypePref, finding.severity),
-          teamId: project.teamId,
         });
         if (ticket) {
           finding.plmTicketUrl = ticket.ticketUrl;
@@ -1699,11 +1734,23 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
   // deprecated projects.repository_id.
   const repo = await getRunRepository(run);
 
-  const creds = await resolveGitCreds(req.userId);
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
-    await runbookFailed("no_credentials");
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  // The project's own connections (TA-3), checked before the model call so a
+  // missing one is refused in words rather than discovered after spending it.
+  const credProject = await credentialProjectForRun(run);
+  const agentKey = await resolveProjectCredential(credProject, { kind: "model", need: "anthropic" }, { userId: req.userId });
+  const creds = await resolveProjectCredential(
+    credProject,
+    { kind: "repository", provider: repo?.provider ?? null, write: target === "markdown" },
+    { userId: req.userId },
+  );
+  const docs =
+    target === "confluence" || target === "notion"
+      ? await resolveProjectCredential(credProject, { kind: "documentation", target }, { userId: req.userId })
+      : null;
+  const refusal = agentKey.refusal ?? (target === "markdown" ? creds.refusal : null) ?? docs?.refusal ?? null;
+  if (refusal) {
+    await runbookFailed(refusal.code);
+    res.status(424).json({ error: refusal.sentence, failure: refusal });
     return;
   }
 
@@ -1759,7 +1806,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
         testCases: testCases.length ? testCases : undefined,
         target,
       },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
     );
 
     let pushedUrl: string | null = null;
@@ -1773,10 +1820,10 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
         creds,
       });
       pushedUrl = push?.url ?? null;
-    } else if (target === "confluence") {
-      pushedUrl = (await pushToConfluence(req.userId, result))?.url ?? null;
-    } else if (target === "notion") {
-      pushedUrl = (await pushToNotion(req.userId, result))?.url ?? null;
+    } else if (target === "confluence" && docs?.confluence) {
+      pushedUrl = (await pushToConfluence(docs.confluence, result))?.url ?? null;
+    } else if (target === "notion" && docs?.notion) {
+      pushedUrl = (await pushToNotion(docs.notion, result))?.url ?? null;
     }
 
     await db
@@ -1929,25 +1976,29 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
         plmProvider: project.plmProvider as PlmProvider,
       });
     } else {
+      // The project's own tracker connection (TA-3), or a refusal in words.
+      const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId: req.userId });
+      if (tracker.refusal) {
+        res.status(424).json({ error: tracker.refusal.sentence, failure: tracker.refusal });
+        return;
+      }
       // Remediate Now is always a standalone Bug; a plain push honours the
       // per-finding override, else the team preference (smart by default).
       const issueType: "bug" | "subtask" =
         action === "remediate-now"
           ? "bug"
-          : parsed.data.issueType ??
-            resolveIssueType(await getAegisIssueTypePref(req.userId, project.teamId), finding.severity);
+          : parsed.data.issueType ?? resolveIssueType(getAegisIssueTypePref(tracker), finding.severity);
       const ticket = await createAegisPlmTicket({
         finding,
         parentExternalId: workItem?.externalId ?? "",
         parentTitle: workItem?.title ?? "",
-        plmProvider: project.plmProvider as PlmProvider,
-        plmProjectKey: project.plmProjectKey,
+        project: { ...project, plmProvider: project.plmProvider as PlmProvider },
+        actor: { userId: req.userId },
         userId: req.userId,
         projectId: project.id,
         repositoryId: repo?.id ?? null,
         parentTaskId: workItem?.id ?? null,
         issueType,
-        teamId: project.teamId,
       });
       if (!ticket) {
         res.status(502).json({ error: "Could not create PLM ticket. Check your tracker credentials." });
@@ -1973,7 +2024,7 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
 
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "aegis.finding_pushed",
     entityType: "run",
     entityId: runId,
@@ -2006,9 +2057,8 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
           scheduledAt: new Date(),
           trigger: "scheduled",
           triggerContext: "remediation",
-          // Same stamp as an ordinary run. The remediation belongs to the user
-          // who asked for it, so it is funded the way their other runs are.
-          agentKeySource: (await resolveModelKeys(req.userId)).source,
+          // Same stamp as an ordinary run: the project's own agent source (TA-3).
+          agentKeySource: (await resolveProjectCredential(project, { kind: "model" })).source,
           parentRunId: runId,
           refinePrompt: buildRemediationPrompt(finding),
           autoCommit: false,
@@ -2129,7 +2179,7 @@ router.post("/runs/:id/security/override", async (req, res): Promise<void> => {
     res.status(201).json(result);
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message });
+      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -2161,7 +2211,7 @@ router.get("/runs/:id/security/overrides", async (req, res): Promise<void> => {
     res.json({ overrides: await listOverridesForRun(params.data.id), policy });
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message });
+      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;

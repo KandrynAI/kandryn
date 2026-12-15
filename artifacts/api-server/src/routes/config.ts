@@ -12,6 +12,7 @@ import {
 import { getUserRole } from "../services/teamService.js";
 import { getPersonalPreference, platformAvailable } from "../services/modelKey.js";
 import { getWorkspaceSettings } from "../services/workspaceSettings.js";
+import { hasUnsharedProject } from "../services/access.js";
 import { logger } from "../lib/logger.js";
 import * as audit from "../services/auditService.js";
 
@@ -34,9 +35,10 @@ router.get("/config", async (req, res): Promise<void> => {
 // No key material and no environment variable name, in either direction.
 // ---------------------------------------------------------------------------
 router.get("/config/agents", async (req, res): Promise<void> => {
-  const [preference, settings] = await Promise.all([
+  const [preference, settings, hasPersonalProjects] = await Promise.all([
     getPersonalPreference(req.userId),
     getWorkspaceSettings(req.teamId ?? null),
+    hasUnsharedProject(req.userId),
   ]);
   res.json({
     preference,
@@ -44,6 +46,7 @@ router.get("/config/agents", async (req, res): Promise<void> => {
     workspaceSource: settings.agentKeySource,
     platformAvailable: platformAvailable(),
     hasWorkspace: req.teamId != null,
+    hasPersonalProjects,
   });
 });
 

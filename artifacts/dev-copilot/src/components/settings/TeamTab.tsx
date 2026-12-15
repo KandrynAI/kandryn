@@ -24,6 +24,7 @@ import {
 } from "@/services/api";
 import { failureOrMessage } from "@/lib/runFailures";
 import { inviteActions, inviteSendToast, inviteStatusLabel } from "@/lib/inviteFlow";
+import { WorkspaceConnections } from "@/components/settings/WorkspaceConnections";
 
 const CRED_GROUPS: { label: string; note: string; testKey: string; fields: { key: string; label: string }[] }[] = [
   // The two groups 0046 moved up from Personal. Agent credentials decide spend,
@@ -44,7 +45,7 @@ const CRED_GROUPS: { label: string; note: string; testKey: string; fields: { key
   },
   {
     label: "Repository access",
-    note: "Commits and pull requests use this unless a member overrides it",
+    note: "Commits and pull requests on this workspace's projects use this",
     testKey: "github",
     fields: [{ key: "GITHUB_TOKEN", label: "Personal Access Token" }],
   },
@@ -146,6 +147,15 @@ function TeamCredField({
     }
   };
 
+  // A member reads the status and nothing else (TA-3): no field to type into.
+  if (!canEdit) {
+    return (
+      <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+        <span>{label}</span>
+        <StatusPill set={isSet} />
+      </div>
+    );
+  }
   const placeholder = isSet ? "••••••••  (enter a new value to replace)" : "Not set";
   return (
     <div>
@@ -240,12 +250,14 @@ function TeamCredGroup({
           </div>
         )}
 
-        <div>
-          <Button variant="outline" size="sm" className="h-9" onClick={handleTest} disabled={testing}>
-            {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {testing ? "Testing…" : "Test connection"}
-          </Button>
-        </div>
+        {canEdit && (
+          <div>
+            <Button variant="outline" size="sm" className="h-9" onClick={handleTest} disabled={testing}>
+              {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {testing ? "Testing…" : "Test connection"}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -264,6 +276,7 @@ export default function TeamTab() {
   const [sending, setSending] = useState(false);
   const [retentionInput, setRetentionInput] = useState("");
   const [savingRetention, setSavingRetention] = useState(false);
+  const [connectionsKey, setConnectionsKey] = useState(0);
 
   const teamId = team?.id;
 
@@ -406,9 +419,11 @@ export default function TeamTab() {
     <div>
       {!isAdmin && (
         <div className="mb-5 rounded-md border px-3.5 py-2.5 text-[13px]" style={{ color: "var(--c-amber)", background: "var(--c-amber-bg)", borderColor: "var(--c-amber)" }}>
-          Team credentials can only be changed by an admin. Contact your team owner to update these.
+          Only workspace admins can change these. Every project shared with this workspace uses the connections below.
         </div>
       )}
+
+      {isAdmin && <WorkspaceConnections teamId={teamId} refreshKey={connectionsKey} />}
 
       {/* Team credentials */}
       {CRED_GROUPS.map((group) => (
@@ -418,7 +433,10 @@ export default function TeamTab() {
           setKeys={setKeys}
           canEdit={isAdmin}
           teamId={teamId}
-          onSaved={loadIntegrations}
+          onSaved={() => {
+            loadIntegrations();
+            setConnectionsKey((k) => k + 1);
+          }}
         />
       ))}
 
@@ -432,7 +450,7 @@ export default function TeamTab() {
             </span>
           </div>
           <div className="flex flex-col gap-2.5 rounded-md border bg-card p-4">
-            {([
+            {(isAdmin ? ([
               ["bug", "Bug", "Standalone issue on the board (recommended for High/Critical)"],
               ["subtask", "Sub-task", "Child of the original story (recommended for Medium/Low)"],
               ["smart", "Smart", "Bug for High/Critical, Sub-task for Medium/Low (default)"],
@@ -454,6 +472,10 @@ export default function TeamTab() {
                   <span className="block text-[11px] text-muted-foreground">{desc}</span>
                 </span>
               </label>
+            )) : (
+              <span className="text-xs text-foreground">
+                {aegisPref === "bug" ? "Bug" : aegisPref === "subtask" ? "Sub-task" : "Smart"}
+              </span>
             ))}
           </div>
         </div>

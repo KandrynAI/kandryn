@@ -50,6 +50,25 @@ export function readableProjectCondition(userId: string): SQL {
   )!;
 }
 
+/**
+ * Whether the person created any project that is not shared (TA-3). That is
+ * the only place a personal credential is still read, so My account offers
+ * personal credentials only when this is true.
+ */
+export async function hasUnsharedProject(userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: projectsTable.id })
+    .from(projectsTable)
+    .where(
+      and(
+        eq(projectsTable.userId, userId),
+        sql`not (${projectsTable.visibility} = 'team' and ${projectsTable.teamId} is not null)`,
+      ),
+    )
+    .limit(1);
+  return row != null;
+}
+
 /** The ids of every project the caller may read. */
 export async function readableProjectIds(userId: string): Promise<number[]> {
   const rows = await db.select({ id: projectsTable.id }).from(projectsTable).where(readableProjectCondition(userId));

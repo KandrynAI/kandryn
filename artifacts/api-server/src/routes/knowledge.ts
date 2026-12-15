@@ -1,8 +1,9 @@
 import { Router, type IRouter } from "express";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod/v4";
-import { db, knowledgeChunksTable, knowledgeSourcesTable, projectsTable } from "@workspace/db";
-import { canAdminister } from "../services/resourceAdmin.js";
+import { db, knowledgeChunksTable, knowledgeSourcesTable } from "@workspace/db";
+import { administersProject } from "../services/accessCore.js";
+import { requireProjectAdmin } from "../services/settingsAccess.js";
 import { projectAccess } from "../services/access.js";
 import * as audit from "../services/auditService.js";
 import {
@@ -33,8 +34,8 @@ import {
  * Access follows the rules already in projects.ts rather than inventing a
  * third: READING the list uses the same test as `GET /projects` (owner, or a
  * team member of a team-visible project), so a team sees what its runs are
- * using; WRITING uses `canAdminister`, which falls back to ownership on a
- * personal project so a solo user is never locked out of their own documents.
+ * using; WRITING is a project setting (TA-3): an admin of the project's own
+ * workspace, or the creator of a project that is not shared.
  */
 
 const router: IRouter = Router();
@@ -84,45 +85,6 @@ const UpdateRequest = z
 // Access
 // ---------------------------------------------------------------------------
 
-type Actor = { userId: string; teamId?: number | null; teamRole?: string | null };
-
-/**
- * The project, if the caller passes the rule the WRITE routes have always
- * used (the active workspace's team-visible projects, or their own). Reads go
- * through the shared check (`access.projectAccess`) since TA-1; this stays
- * for the writes, unchanged, until TA-7 moves them.
- */
-async function readableProject(actor: Actor, projectId: number) {
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(
-      and(
-        eq(projectsTable.id, projectId),
-        or(
-          eq(projectsTable.userId, actor.userId),
-          and(eq(projectsTable.teamId, actor.teamId ?? -1), eq(projectsTable.visibility, "team")),
-        ),
-      ),
-    );
-  return project ?? null;
-}
-
-function canWrite(actor: Actor, project: { userId: string; teamId: number | null }): boolean {
-  return (
-    project.userId === actor.userId ||
-    canAdminister(
-      { userId: actor.userId, teamId: actor.teamId ?? null, teamRole: actor.teamRole ?? null },
-      { ownerUserId: project.userId, teamId: project.teamId },
-    )
-  );
-}
-
-const actorOf = (req: { userId: string; teamId?: number | null; teamRole?: string | null }): Actor => ({
-  userId: req.userId,
-  teamId: req.teamId ?? null,
-  teamRole: req.teamRole ?? null,
-});
 
 /** A source's effective status, with a never-completed upload read as failed. */
 function effectiveStatus(row: typeof knowledgeSourcesTable.$inferSelect): {
@@ -168,7 +130,7 @@ router.get("/projects/:id/knowledge", async (req, res): Promise<void> => {
 
   res.json({
     storageConfigured: isStorageConfigured(),
-    canUpload: canWrite(actorOf(req), project),
+    canUpload: administersProject(access),
     sources: rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -202,11 +164,10 @@ router.post("/projects/:id/knowledge/uploads", async (req, res): Promise<void> =
   // check would tell a caller who cannot see the project that its storage is
   // unconfigured, and a 503 ahead of validation would hide a bad file behind
   // a capability message.
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project || !canWrite(actorOf(req), project)) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Project documents are a project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
 
   const { fileName, mimeType, sizeBytes, docType, title, replaceSourceId } = parsed.data;
   const ext = (fileName.split(".").pop() ?? "").toLowerCase();
@@ -314,11 +275,10 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
     res.status(400).json({ error: "Invalid id" });
     return;
   }
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project || !canWrite(actorOf(req), project)) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Project documents are a project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
   const [source] = await db
     .select()
     .from(knowledgeSourcesTable)
@@ -478,7 +438,7 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
     await db.delete(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, replacing.id));
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: project.teamId ?? null,
       action: "knowledge.source_replaced",
       entityType: "knowledge_source",
       entityId: source.id,
@@ -491,7 +451,7 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
   // Fire-and-forget, and metadata only — never a word of the document.
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "knowledge.source_added",
     entityType: "knowledge_source",
     entityId: source.id,
@@ -528,11 +488,10 @@ router.patch("/projects/:id/knowledge/:sourceId", async (req, res): Promise<void
     res.status(400).json({ error: "Provide a title (1–200 characters) or a document type.", details: z.treeifyError(parsed.error) });
     return;
   }
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project || !canWrite(actorOf(req), project)) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Project documents are a project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
 
   const { title, docType } = parsed.data;
   const changed: string[] = [];
@@ -564,7 +523,7 @@ router.patch("/projects/:id/knowledge/:sourceId", async (req, res): Promise<void
 
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "knowledge.source_updated",
     entityType: "knowledge_source",
     entityId: updated.id,
@@ -595,11 +554,10 @@ router.delete("/projects/:id/knowledge/:sourceId", async (req, res): Promise<voi
     res.status(400).json({ error: "Invalid id" });
     return;
   }
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project || !canWrite(actorOf(req), project)) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Project documents are a project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
   const [source] = await db
     .select()
     .from(knowledgeSourcesTable)
@@ -621,7 +579,7 @@ router.delete("/projects/:id/knowledge/:sourceId", async (req, res): Promise<voi
 
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "knowledge.source_deleted",
     entityType: "knowledge_source",
     entityId: source.id,

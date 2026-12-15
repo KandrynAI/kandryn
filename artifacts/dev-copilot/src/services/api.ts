@@ -966,6 +966,12 @@ export interface AgentPreferenceState {
   workspaceSource: 'kandryn' | 'workspace_keys';
   platformAvailable: boolean;
   hasWorkspace: boolean;
+  /**
+   * Whether the caller created any project that is not shared with a
+   * workspace (TA-3). Personal credentials are used on those and nowhere
+   * else, so My account offers them only when this is true.
+   */
+  hasPersonalProjects: boolean;
 }
 
 export function fetchAgentPreference(): Promise<AgentPreferenceState> {
@@ -2058,6 +2064,29 @@ export function updateMemberRole(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ role }),
   });
+}
+
+/** One connection a workspace can hold, for its admins (TA-3). Yes/no and counts, never a value. */
+export interface WorkspaceConnection {
+  connection: 'anthropic' | 'openai' | 'github' | 'azure_repos' | 'jira' | 'azure_devops' | 'confluence' | 'notion';
+  kind: 'model' | 'repository' | 'tracker' | 'documentation';
+  label: string;
+  present: boolean;
+  providedByKandryn: boolean;
+  neededBy: number | null;
+  canMoveOwn: boolean;
+}
+
+export function fetchWorkspaceConnections(teamId: number): Promise<{ connections: WorkspaceConnection[] }> {
+  return request(`/api/teams/${teamId}/connections`);
+}
+
+/** Copy the admin's own connection into the workspace, on the server. Nothing secret is sent or returned. */
+export function moveConnectionToWorkspace(
+  teamId: number,
+  connection: WorkspaceConnection['connection'],
+): Promise<{ connections: WorkspaceConnection[] }> {
+  return request(`/api/teams/${teamId}/connections/${connection}/move`, { method: 'POST' });
 }
 
 export function fetchTeamIntegrations(teamId: number): Promise<TeamIntegrationRow[]> {

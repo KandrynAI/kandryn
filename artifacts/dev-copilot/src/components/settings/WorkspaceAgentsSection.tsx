@@ -7,6 +7,8 @@ import {
   type WorkspaceSettingsState,
 } from "@/services/api";
 import {
+  MEMBER_READ_ONLY_NOTE,
+  POLICY_LABEL,
   POLICY_OFF_NOTE,
   SOURCE_TAKES_EFFECT_NEXT_RUN,
   WORKSPACE_SOURCE_HELP,
@@ -18,7 +20,8 @@ import {
 
 /**
  * The two decisions a workspace admin owns: whose credentials the agents run
- * on, and whether members may override with their own.
+ * on, and whether members may use their own on projects they have not shared
+ * (a shared project uses the workspace's and nothing else, TA-3).
  *
  * One choice covers both agents, as it always has: the screen has never been
  * per-agent, and a workspace funded for Raptia but not Fovea would get runs
@@ -94,7 +97,16 @@ export function WorkspaceAgentsSection({
           <div className="wa-skel" aria-busy="true" aria-label="Loading" />
         ) : (
           <>
-            {!state.canEdit && <div className="wa-note" style={{ marginTop: 0, marginBottom: 10 }}>Only workspace admins can change these settings.</div>}
+            {!state.canEdit ? (
+              // A member reads the decision and nothing else (TA-3): no
+              // disabled controls that look like they might work.
+              <>
+                <div className="wa-meta" style={{ marginBottom: 6 }}>{MEMBER_READ_ONLY_NOTE}</div>
+                <div style={{ fontSize: 13, color: "var(--c-ink)" }}>{WORKSPACE_SOURCE_LABEL[state.agentKeySource]}</div>
+                <span className="wa-help">{WORKSPACE_SOURCE_HELP[state.agentKeySource]}</span>
+              </>
+            ) : (
+            <>
             <div className="wa-meta">{SOURCE_TAKES_EFFECT_NEXT_RUN}</div>
 
             {(["kandryn", "workspace_keys"] as WorkspaceAgentSource[]).map((opt) => {
@@ -133,7 +145,7 @@ export function WorkspaceAgentsSection({
               />
               <div>
                 <label htmlFor="ws-allow-personal" style={{ fontSize: 13, color: "var(--c-ink)", cursor: state.canEdit ? "pointer" : "default" }}>
-                  Allow members to use their own credentials
+                  {POLICY_LABEL}
                   {saving === "policy" && <Loader2 size={12} className="animate-spin" style={{ marginLeft: 6, display: "inline" }} />}
                 </label>
                 <span className="wa-help">{POLICY_OFF_NOTE}</span>
@@ -141,6 +153,8 @@ export function WorkspaceAgentsSection({
             </div>
 
             {saveError && <div className="wa-note">{saveError}</div>}
+            </>
+            )}
           </>
         )}
       </div>

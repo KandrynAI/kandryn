@@ -2,15 +2,16 @@ import { Router, type IRouter } from "express";
 import { and, eq } from "drizzle-orm";
 import { db, tasksTable, projectsTable, repositoriesTable } from "@workspace/db";
 import { z } from "zod/v4";
-import { getConfigs } from "../services/configService.js";
+import { credentialProjectOf, resolveProjectCredential } from "../services/projectCredentials.js";
+import { missingConnection } from "../services/projectCredentialsCore.js";
 import { getProjectRepository } from "../services/repoResolver.js";
 import { PLMService } from "../services/plmService.js";
 import { generateBreakdown, AIFormatError } from "../services/aiService.js";
 import { classifyAgentFailure, describeFailure, forKeySource } from "../services/failureCopy.js";
-import { resolveModelKey, noModelKeyMessage } from "../services/modelKey.js";
 import { createPlmWorkItem, type CreatableType, type PlmProvider } from "../services/plmWrite.js";
 import { PlmError } from "../services/plmProjects.js";
 import type { StackProfile } from "../stack/detector.js";
+import * as audit from "../services/auditService.js";
 
 const CREATABLE_TYPES = new Set<CreatableType>(["epic", "story", "task", "bug"]);
 
@@ -59,21 +60,22 @@ router.patch("/work-items/:id", async (req, res): Promise<void> => {
   // Propagate a close to the PLM before touching local state, so a PLM failure
   // doesn't leave us out of sync (throws → 5xx below via the error handler).
   if (movingToDone && item.externalId && (item.source === "azure-devops" || item.source === "jira")) {
-    const creds = await getConfigs(req.userId, [
-      "AZURE_DEVOPS_ORG",
-      "AZURE_DEVOPS_PROJECT",
-      "AZURE_DEVOPS_PAT",
-      "JIRA_DOMAIN",
-      "JIRA_EMAIL",
-      "JIRA_API_TOKEN",
-    ]);
+    // The item's project's tracker connection (TA-3), never the caller's own.
+    const credProject = await credentialProjectOf(item);
+    const tracker = await resolveProjectCredential(credProject, { kind: "tracker" }, { userId: req.userId });
+    const connected = item.source === "jira" ? tracker.jira : tracker.azureDevOps;
+    if (!connected) {
+      const failure = tracker.refusal ?? missingConnection("tracker", tracker.scope, tracker.actorIsAdmin);
+      res.status(424).json({ error: failure.sentence, failure });
+      return;
+    }
     const plm = new PLMService({
-      azureOrg: creds.AZURE_DEVOPS_ORG,
-      azureProject: creds.AZURE_DEVOPS_PROJECT,
-      azurePat: creds.AZURE_DEVOPS_PAT,
-      jiraDomain: creds.JIRA_DOMAIN,
-      jiraEmail: creds.JIRA_EMAIL,
-      jiraToken: creds.JIRA_API_TOKEN,
+      azureOrg: tracker.azureDevOps?.org,
+      azureProject: tracker.azureDevOps?.project,
+      azurePat: tracker.azureDevOps?.pat,
+      jiraDomain: tracker.jira?.domain,
+      jiraEmail: tracker.jira?.email,
+      jiraToken: tracker.jira?.token,
     });
     try {
       await plm.closeTask(
@@ -86,6 +88,7 @@ router.patch("/work-items/:id", async (req, res): Promise<void> => {
       res.status(502).json({ error: "Could not update the item in the PLM. Nothing was changed." });
       return;
     }
+    audit.outbound(req, credProject, "work_item.closed_in_plm", { type: "work_item", id: item.id }, { externalId: item.externalId });
   }
 
   // Keep the legacy `type` column aligned with itemType when it changes.
@@ -125,9 +128,11 @@ router.post("/work-items/:id/breakdown", async (req, res): Promise<void> => {
     return;
   }
 
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  // The item's project's agent credentials (TA-3).
+  const credProject = await credentialProjectOf(item);
+  const agentKey = await resolveProjectCredential(credProject, { kind: "model", need: "anthropic" }, { userId: req.userId });
+  if (agentKey.refusal) {
+    res.status(424).json({ error: agentKey.refusal.sentence, failure: agentKey.refusal });
     return;
   }
 
@@ -149,10 +154,11 @@ router.post("/work-items/:id/breakdown", async (req, res): Promise<void> => {
           ? item.acceptanceCriteria.split(/\n/).map((s) => s.trim()).filter(Boolean)
           : [],
       },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
       stack,
     );
     req.log.info({ workItemId: item.id, count: children.length }, "Breakdown generated");
+    audit.outbound(req, credProject, "work_item.broken_down", { type: "work_item", id: item.id }, { proposals: children.length });
     res.json({ parentId: item.id, children });
   } catch (err) {
     if (err instanceof AIFormatError) {
@@ -229,9 +235,10 @@ router.post("/work-items/:id/push-to-plm", async (req, res): Promise<void> => {
 
   let result;
   try {
+    // The project's own tracker connection (TA-3), never the caller's active
+    // workspace's.
     result = await createPlmWorkItem(
-      req.userId,
-      { plmProvider: project.plmProvider as PlmProvider, plmProjectKey: project.plmProjectKey },
+      { ...project, plmProvider: project.plmProvider as PlmProvider },
       {
         itemType: item.itemType as CreatableType,
         title: item.title,
@@ -239,11 +246,11 @@ router.post("/work-items/:id/push-to-plm", async (req, res): Promise<void> => {
         acceptanceCriteria: item.acceptanceCriteria,
         parentExternalId,
       },
-      req.teamId ?? null,
+      { userId: req.userId },
     );
   } catch (err) {
     if (err instanceof PlmError) {
-      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message });
+      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -261,6 +268,7 @@ router.post("/work-items/:id/push-to-plm", async (req, res): Promise<void> => {
     .returning();
 
   req.log.info({ workItemId: item.id, externalId: result.externalId }, "Work item pushed to PLM");
+  audit.outbound(req, project, "work_item.pushed_to_plm", { type: "work_item", id: item.id }, { externalId: result.externalId });
   res.json(updated);
 });
 

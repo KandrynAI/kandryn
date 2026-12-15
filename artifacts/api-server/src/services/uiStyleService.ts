@@ -3,8 +3,7 @@ import { db, projectsTable, repositoriesTable, uiStyleProfilesTable, type UiStyl
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { GitService } from "./gitService.js";
 import { getProjectRepository } from "./repoResolver.js";
-import { getConfigs } from "./configService.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
 import { isGraphServable } from "./graphUsability.js";
 import { extractUiStyle } from "./uiStyle/extractor.js";
 import { touchesStyling } from "./uiStyle/styleGuide.js";
@@ -158,7 +157,14 @@ export async function runExtraction(row: UiStyleProfile): Promise<UiStyleProfile
       });
     }
 
-    const creds = await resolveGitCreds(row.userId);
+    // The project's own repository connection (TA-3), never the row's user's.
+    const creds = await resolveProjectCredential(
+      await credentialProjectOf({ userId: row.userId, projectId: row.projectId }),
+      { kind: "repository", provider: repo.provider },
+    );
+    if (creds.refusal) {
+      return await finish(row.id, { status: "failed", error: creds.refusal.sentence, extractMs: Date.now() - started });
+    }
     const git = await GitService.forRepo(repo.id, {
       githubToken: creds.githubToken,
       azureReposToken: creds.azureReposToken,

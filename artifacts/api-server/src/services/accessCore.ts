@@ -62,6 +62,14 @@ export function decideProjectAccess(
   return isCreator ? { role: "creator", isCreator: true, shared: false } : null;
 }
 
+/**
+ * Who may change this project's settings (TA-3): an admin of its workspace
+ * when it is shared, its creator when it is not. Members set nothing.
+ */
+export function administersProject(access: Pick<ProjectAccessDecision, "shared" | "role" | "isCreator">): boolean {
+  return access.shared ? access.role === "admin" : access.isCreator;
+}
+
 /** The caller as the existing write routes see them: their ACTIVE workspace and role. */
 export interface ActiveActor {
   userId: string;
@@ -84,25 +92,26 @@ export interface ProjectCapabilities {
    * creator can sync or create items today, so that is the creator.
    */
   actOnWorkItems: boolean;
-  /** PATCH and DELETE /projects/:id, GET /projects/:id/jira-fields — creator or `canAdminister`. */
+  /**
+   * Project settings (TA-3): PATCH and DELETE /projects/:id, jira-fields,
+   * knowledge, UI style, domain extraction. `administersProject`.
+   */
   editProject: boolean;
-  /** POST /repositories with this project — `projects.user_id = caller`. */
+  /** POST /repositories with this project, and the repository settings (TA-3). `administersProject`. */
   connectRepository: boolean;
 }
 
 export function projectCapabilities(
-  project: AccessProject,
-  access: Pick<ProjectAccessDecision, "isCreator">,
-  actor: ActiveActor,
+  access: Pick<ProjectAccessDecision, "isCreator" | "shared" | "role">,
 ): ProjectCapabilities {
   const creator = access.isCreator;
-  const administers = creator || canAdminister(actor, { ownerUserId: project.userId, teamId: project.teamId });
+  const administers = administersProject(access);
   return {
     sync: creator,
     createWorkItem: creator,
     actOnWorkItems: creator,
     editProject: administers,
-    connectRepository: creator,
+    connectRepository: administers,
   };
 }
 
@@ -141,10 +150,10 @@ export function runCapabilities(
 }
 
 /**
- * What the caller may do on one repository, mirroring the repository routes.
- * PATCH, DELETE, verify, graph upload and stack detection filter
- * `repositories.user_id = caller`; the graph rebuild is `canAdminister` on the
- * owning project (by the active workspace, as today). Scans keep their own
+ * What the caller may do on one repository (TA-3): its settings (PATCH,
+ * DELETE, verify, graph upload, stack detection, graph rebuild) are the
+ * project's settings, so `administersProject` on the owning project. A legacy
+ * repository with no project is its connector's alone. Scans keep their own
  * `canScan` flags.
  */
 export interface RepositoryCapabilities {
@@ -154,11 +163,9 @@ export interface RepositoryCapabilities {
 
 export function repositoryCapabilities(
   repo: { userId: string },
-  project: { userId: string; teamId: number | null } | null,
-  actor: ActiveActor,
+  access: Pick<ProjectAccessDecision, "isCreator" | "shared" | "role"> | null,
+  userId: string,
 ): RepositoryCapabilities {
-  return {
-    edit: repo.userId === actor.userId,
-    rebuildGraph: canAdminister(actor, { ownerUserId: project?.userId ?? repo.userId, teamId: project?.teamId ?? null }),
-  };
+  const administers = access ? administersProject(access) : repo.userId === userId;
+  return { edit: administers, rebuildGraph: administers };
 }

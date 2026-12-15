@@ -95,11 +95,13 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro:
       "Settings has two tabs, split by who owns the decision rather than who types the value. \"Workspace\" holds what your organization decides. \"My account\" holds only what is about you.",
     steps: [
-      "\"Workspace\" is where repository access, agent credentials, trackers and documentation live. Every member can read it; only an admin can change it, and a member sees the controls disabled under one amber line.",
+      "\"Workspace\" is where repository access, agent credentials, trackers and documentation live. Every project shared with the workspace uses these and nothing else, whoever starts the work. Every member can read which are set; only an admin can change them.",
+      "An admin sees \"Connections\" at the top: each connection the workspace can hold, whether it is connected, and how many projects need it. A missing one a project needs is work that will be refused until an admin connects it.",
+      "If an admin already saved a working connection under My account, \"Move to workspace\" copies it into the workspace on the server. The credential is never shown, and the admin's own copy stays where it is.",
       "Under \"Agents\", an admin picks \"Use Kandryn Agents\" (Kandryn supplies the credentials, nothing to set up) or \"Use our own credentials\" and saves them below.",
       "Under \"Repository access\", an admin saves the credential Kandryn commits and opens pull requests with.",
-      "\"Allow members to use their own credentials\" decides whether you may override any of that with your own. Turning it off deletes nothing: saved credentials stay, they simply stop being used.",
-      "\"My account\" shows your workspace and role, and, when the policy allows it, your own credentials. Save a personal repository token there if you want commits attributed to you rather than to the workspace.",
+      "\"Allow members to use their own credentials on projects they have not shared\" applies only to such projects. A project shared with the workspace never uses a personal credential, under any setting.",
+      "\"My account\" shows your workspace and role, and your own credentials only if you have a project that is not shared. Pull requests name who asked for the change by display name.",
       "Every card shows a pill: \"Not set\" before you save, \"Configured\" after. Use \"Test connection\" where a card offers it.",
       "With no workspace, everything is yours: My account is the whole of Settings and behaves as it always has.",
     ],
@@ -308,11 +310,11 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         message: "\"Add your Agent A credentials in Settings to run Veria.\" (also Aegis, Narratia)",
         meaning: "Those three agents run on the credentials saved in the Agents group.",
-        fix: "Open Settings, Workspace, Agents, or save your own under My account when the policy allows it.",
+        fix: "An admin connects them in Settings, Workspace, Agents. A member asks an admin.",
       },
       {
-        message: "A run refused because your workspace has no agent credentials set up",
-        meaning: "Nothing could be resolved: no personal credential, and none on the workspace either.",
+        message: "\"This workspace has no agent credentials connected.\" (also repository access, the tracker or a documentation tool)",
+        meaning: "A shared project uses its workspace's connections and nothing else, and this one is missing.",
         fix: "An admin opens Settings, Workspace, Agents. A member asks an admin, since the controls are theirs.",
       },
       {
@@ -328,18 +330,18 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         message: "A message that Jira or Azure DevOps is not connected",
         meaning:
-          "The shared tracker credentials are missing. The app's wording points at \"Integrations\", which is now the Team tab in Settings.",
+          "The workspace has not connected the tracker this project uses.",
         fix: "Ask a workspace admin to fill in the tracker credentials on Settings, Workspace.",
       },
       {
         message: "\"Could not sync from the PLM.\"",
         meaning: "The tracker rejected the request, usually an expired token or a changed project key.",
-        fix: "Check the tracker credentials on the Team tab, then click \"Sync\" again.",
+        fix: "Ask a workspace admin to check the tracker credentials on Settings, Workspace, then click \"Sync\" again.",
       },
       {
         message: "A credential error quoting GitHub, such as bad credentials",
         meaning: "Your GitHub token is invalid or expired. Tokens expire by design.",
-        fix: "Replace it under My account, or ask an admin to update the workspace credential on Settings, Workspace, Repository access.",
+        fix: "Ask an admin to update the workspace credential on Settings, Workspace, Repository access.",
       },
       {
         message: "\"Repository needs reconfiguration\"",

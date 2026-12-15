@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideProjectAccess, projectCapabilities, repositoryCapabilities, runCapabilities } from "./accessCore.js";
+import { administersProject, decideProjectAccess, projectCapabilities, repositoryCapabilities, runCapabilities } from "./accessCore.js";
 
 /**
  * The shared read rule (TA-1). Every combination of visibility, workspace and
@@ -53,37 +53,41 @@ test("the role comes from the project's workspace, never the active one", () => 
   assert.deepEqual(access, { role: "member", isCreator: false, shared: true });
 });
 
-test("capabilities mirror today's write checks: a member may do nothing new", () => {
+test("capabilities: settings are an admin's of the project's workspace (TA-3)", () => {
   const project = shared("creator");
   const member = decideProjectAccess(project, "mem", "member")!;
-  assert.deepEqual(projectCapabilities(project, member, { userId: "mem", teamId: A, teamRole: "member" }), {
+  assert.deepEqual(projectCapabilities(member), {
     sync: false,
     createWorkItem: false,
     actOnWorkItems: false,
     editProject: false,
     connectRepository: false,
   });
+  // The creator who is a member keeps their work-item actions (TA-4/TA-5 move
+  // those) but no longer sets the project's settings.
   const creator = decideProjectAccess(project, "creator", "member")!;
-  assert.deepEqual(projectCapabilities(project, creator, { userId: "creator", teamId: A, teamRole: "member" }), {
+  assert.deepEqual(projectCapabilities(creator), {
     sync: true,
     createWorkItem: true,
     actOnWorkItems: true,
-    editProject: true,
-    connectRepository: true,
+    editProject: false,
+    connectRepository: false,
   });
-  // An admin keeps exactly what canAdminister gave them before: editing the
-  // project, nothing on its work items.
+  // An admin of the project's workspace sets them, whatever workspace is active:
+  // the role passed in is the one in the PROJECT's workspace.
   const admin = decideProjectAccess(project, "adm", "admin")!;
-  assert.deepEqual(projectCapabilities(project, admin, { userId: "adm", teamId: A, teamRole: "admin" }), {
+  assert.deepEqual(projectCapabilities(admin), {
     sync: false,
     createWorkItem: false,
     actOnWorkItems: false,
     editProject: true,
-    connectRepository: false,
+    connectRepository: true,
   });
-  // The same admin whose ACTIVE workspace is B: the write route reads the
-  // active workspace, so it would refuse, and the capability says so.
-  assert.equal(projectCapabilities(project, admin, { userId: "adm", teamId: B, teamRole: "admin" }).editProject, false);
+  // A project that is not shared: its creator.
+  const own = decideProjectAccess(personal("creator", A), "creator", null)!;
+  assert.equal(projectCapabilities(own).editProject, true);
+  assert.equal(administersProject(own), true);
+  assert.equal(administersProject(member), false);
 });
 
 test("run capabilities mirror the run routes", () => {
@@ -105,18 +109,15 @@ test("run capabilities mirror the run routes", () => {
   assert.equal(runCapabilities(run, project, actor, null).rerun, false);
 });
 
-test("repository capabilities mirror the repository routes", () => {
-  const project = { userId: "creator", teamId: A };
-  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, project, { userId: "mem", teamId: A, teamRole: "member" }), {
-    edit: false,
-    rebuildGraph: false,
-  });
-  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, project, { userId: "adm", teamId: A, teamRole: "admin" }), {
-    edit: false,
-    rebuildGraph: true,
-  });
-  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, project, { userId: "creator", teamId: A, teamRole: "member" }), {
-    edit: true,
-    rebuildGraph: false,
-  });
+test("repository capabilities follow the owning project's admins (TA-3)", () => {
+  const project = shared("creator");
+  const member = decideProjectAccess(project, "mem", "member")!;
+  const creator = decideProjectAccess(project, "creator", "member")!;
+  const admin = decideProjectAccess(project, "adm", "admin")!;
+  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, member, "mem"), { edit: false, rebuildGraph: false });
+  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, creator, "creator"), { edit: false, rebuildGraph: false });
+  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, admin, "adm"), { edit: true, rebuildGraph: true });
+  // A legacy repository with no project: its connector.
+  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, null, "creator"), { edit: true, rebuildGraph: true });
+  assert.deepEqual(repositoryCapabilities({ userId: "creator" }, null, "adm"), { edit: false, rebuildGraph: false });
 });

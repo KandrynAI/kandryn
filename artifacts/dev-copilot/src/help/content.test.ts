@@ -49,6 +49,8 @@ const LABEL_ALLOWLIST: Record<string, string> = {
   "Run was never started": "Server string written by the dispatcher's stranded-run sweep.",
   "Add your Raptia and Fovea credentials in Settings, or choose Use Kandryn Agents.":
     "Server string (NO_MODEL_KEY_MESSAGE in services/modelKey.ts), returned by every path that needs a model credential.",
+  "This workspace has no agent credentials connected.":
+    "Server string (workspace_model_missing in services/failureCopy.ts), sent in the refusal body on a shared project and shown verbatim.",
 };
 
 /** Everything a reader can see, as flat strings. */

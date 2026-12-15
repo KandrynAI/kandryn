@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db, projectsTable, tasksTable, runsTable, workItemLinksTable } from "@workspace/db";
-import { getConfigs } from "./configService.js";
-import { PlmError, normalizeJiraDomain } from "./plmProjects.js";
+import { PlmError, normalizeJiraDomain, trackerRefusal } from "./plmProjects.js";
+import { resolveProjectCredential } from "./projectCredentials.js";
 import { logger } from "../lib/logger.js";
 import { jiraItemType, adoItemType, type BmType } from "./plmItemType.js";
 import {
@@ -348,22 +348,15 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
   if (!project) throw new PlmError("Project not found.", "not_connected");
   if (!project.plmProjectKey) throw new PlmError("This project has no PLM project bound.", "not_connected");
 
-  // Fetch the PLM tree (project-scoped).
-  // Resolve PLM creds team-first (0017): the project may belong to a team whose
-  // shared Jira/ADO credentials any member can sync with.
+  // Fetch the PLM tree (project-scoped), with the project's own tracker
+  // connection (TA-3): the workspace's on a shared project, never the actor's.
+  const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId });
+  if (tracker.refusal) throw trackerRefusal(tracker.refusal);
   let fetched: FetchResult;
   if (project.plmProvider === "jira") {
-    const c = await getConfigs(userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], project.teamId);
-    if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
-      throw new PlmError("Jira is not connected. Add your Jira credentials in Integrations.", "not_connected");
-    }
-    fetched = await fetchJiraItems({ domain: c.JIRA_DOMAIN, email: c.JIRA_EMAIL, token: c.JIRA_API_TOKEN }, project.plmProjectKey, project.jiraAcFieldId);
+    fetched = await fetchJiraItems(tracker.jira!, project.plmProjectKey, project.jiraAcFieldId);
   } else {
-    const c = await getConfigs(userId, ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"], project.teamId);
-    if (!c.AZURE_DEVOPS_ORG || !c.AZURE_DEVOPS_PAT) {
-      throw new PlmError("Azure DevOps is not connected. Add your Azure DevOps credentials in Integrations.", "not_connected");
-    }
-    fetched = await fetchAdoItems({ org: c.AZURE_DEVOPS_ORG, pat: c.AZURE_DEVOPS_PAT }, project.plmProjectKey);
+    fetched = await fetchAdoItems(tracker.azureDevOps!, project.plmProjectKey);
   }
   const { items, links } = fetched;
 

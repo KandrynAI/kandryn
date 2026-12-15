@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { describeFailure } from "../failureCopy.js";
 import type { BehaviorTable, ChangePreview } from "../../../../../shared/types/changePreview.js";
 
 // behaviorTableService imports @workspace/db, which throws at load without a
@@ -110,7 +111,7 @@ function world(over: Partial<Deps> & World = {}) {
       return true;
     },
     canPrepare: async () => true,
-    resolveKey: async () => "sk-test",
+    resolveKey: async () => ({ key: "sk-test", refusal: null }),
     callModel: async (_key, prompt, timeoutMs) => {
       calls.push(prompt);
       timeouts.push(timeoutMs);
@@ -251,7 +252,7 @@ test("route: two simultaneous requests make one call", async () => {
 });
 
 test("route: no agent key is 424 with no claim and no call", async () => {
-  const w = world({ resolveKey: async () => undefined });
+  const w = world({ resolveKey: async () => ({ key: undefined, refusal: describeFailure("workspace_model_missing") }) });
   const res = await requestBehaviorTable(req(), w.deps);
   assert.equal(res.status, 424);
   assert.equal(w.claims.length, 0);

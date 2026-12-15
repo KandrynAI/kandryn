@@ -83,6 +83,23 @@ export type FailureCode =
   | "invite_email_failed"
   // Saving a credential on a deployment that cannot encrypt it.
   | "credentials_unprotected"
+  // A connection a project needs is not set up (TA-3). A shared project uses
+  // its workspace's connection and nothing else; the _admin variant is what
+  // an admin of that workspace is told, the plain one what everyone else is.
+  | "workspace_model_missing"
+  | "workspace_model_missing_admin"
+  | "workspace_repository_missing"
+  | "workspace_repository_missing_admin"
+  | "workspace_tracker_missing"
+  | "workspace_tracker_missing_admin"
+  | "workspace_documentation_missing"
+  | "workspace_documentation_missing_admin"
+  | "personal_connection_missing"
+  // Moving an admin's own connection to the workspace (TA-3).
+  | "connection_move_nothing"
+  | "connection_move_exists"
+  // A workspace or project setting a member tried to change (TA-3).
+  | "admin_only"
   | "unknown";
 
 export interface FailureCopy {
@@ -325,6 +342,54 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "Credentials cannot be saved: this deployment is not set up to encrypt them.",
     action: "Ask your Kandryn administrator to finish the encryption setup, then save again.",
   },
+  workspace_model_missing: {
+    sentence: "This workspace has no agent credentials connected.",
+    action: "Ask a workspace admin to connect them in Settings, Workspace, Agents.",
+  },
+  workspace_model_missing_admin: {
+    sentence: "This workspace has no agent credentials connected.",
+    action: "Connect them in Settings, Workspace, Agents.",
+  },
+  workspace_repository_missing: {
+    sentence: "This workspace has no repository access connected for this repository.",
+    action: "Ask a workspace admin to connect it in Settings, Workspace, Repository access.",
+  },
+  workspace_repository_missing_admin: {
+    sentence: "This workspace has no repository access connected for this repository.",
+    action: "Connect it in Settings, Workspace, Repository access.",
+  },
+  workspace_tracker_missing: {
+    sentence: "This workspace has not connected the tracker this project uses.",
+    action: "Ask a workspace admin to connect it in Settings, Workspace, under Jira or Azure DevOps.",
+  },
+  workspace_tracker_missing_admin: {
+    sentence: "This workspace has not connected the tracker this project uses.",
+    action: "Connect it in Settings, Workspace, under Jira or Azure DevOps.",
+  },
+  workspace_documentation_missing: {
+    sentence: "This workspace has not connected that documentation tool.",
+    action: "Ask a workspace admin to connect it in Settings, Workspace, under Confluence or Notion.",
+  },
+  workspace_documentation_missing_admin: {
+    sentence: "This workspace has not connected that documentation tool.",
+    action: "Connect it in Settings, Workspace, under Confluence or Notion.",
+  },
+  personal_connection_missing: {
+    sentence: "This project is not shared with a workspace, and the connection it needs is not set up.",
+    action: "Add it in Settings, My account.",
+  },
+  connection_move_nothing: {
+    sentence: "You have no complete connection of that kind saved under My account.",
+    action: "Paste the credential into the workspace's own field in Settings, Workspace instead.",
+  },
+  connection_move_exists: {
+    sentence: "This workspace already has that connection.",
+    action: "To change it, enter the new credential in the workspace's own field in Settings, Workspace.",
+  },
+  admin_only: {
+    sentence: "Only an admin of this workspace can change this setting.",
+    action: "Ask a workspace admin to make the change.",
+  },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",
     action: RERUN,
@@ -332,6 +397,20 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
 };
 
 export const FAILURE_CODES = Object.keys(FAILURE_COPY) as FailureCode[];
+
+/**
+ * The refusals a run can stop on for a missing connection (TA-3). A run stores
+ * the sentence as its error, and reads back as the member wording: the run
+ * page is read by everyone on the project, and that wording also names where
+ * an admin connects it.
+ */
+const CONNECTION_MISSING_CODES: FailureCode[] = [
+  "workspace_model_missing",
+  "workspace_repository_missing",
+  "workspace_tracker_missing",
+  "workspace_documentation_missing",
+  "personal_connection_missing",
+];
 
 export function isFailureCode(value: unknown): value is FailureCode {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(FAILURE_COPY, value);
@@ -538,6 +617,9 @@ export function classifyRunError(error: unknown): FailureCode {
   if (msg.startsWith("Run was never started")) return "never_started";
   if (msg.startsWith("Item closed in")) return "item_closed";
   if (/^No (GitHub|Azure Repos|Git)[\w ]* credentials are available/i.test(msg)) return "git_no_credentials";
+  for (const code of CONNECTION_MISSING_CODES) {
+    if (msg.startsWith(FAILURE_COPY[code].sentence)) return code;
+  }
   if (/bad credentials|401 unauthorized|authentication failed/i.test(msg)) return "git_auth";
   return classifyAgentFailure(msg);
 }

@@ -16,7 +16,10 @@
  * - project-read:  reads a project or something inside it, behind the shared check.
  * - project-write: changes a project's data or spends a credential on it. Each
  *                  keeps the check it had before TA-1; later PRs move them.
- * - admin:         a workspace admin's collection (requireAdmin or its equivalent).
+ * - admin:         a workspace admin's collection (requireAdmin or its equivalent),
+ *                  and since TA-3 every route that changes a workspace,
+ *                  integration, model, repository or project setting. Each
+ *                  calls one of ADMIN_CHECK_CALLS (adminRoutes.guard.test.ts).
  */
 export type RouteClass = "public" | "internal" | "own" | "project-read" | "project-write" | "admin";
 
@@ -66,10 +69,7 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /teams/:teamId/settings": "own",
   "GET /teams/:teamId/integrations": "own",
   "GET /team/sequence-policy": "own",
-  "GET /plm/:provider/projects": "own",
-  "POST /repositories/estimate": "own",
   // Projects are created in the caller's own workspace, by anyone, as before.
-  "POST /projects": "own",
   "POST /projects/backfill": "own",
   // Dashboard and manager reports: the caller's own runs, or for an admin the
   // workspace's own shared projects. Members' workspace figures are TA-6.
@@ -119,23 +119,12 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   // --- project writes: unchanged checks ---
   // Three GETs are here, not under project-read, because each calls a tracker
   // or a repository host with someone's credentials (TA-1 rule 1e).
-  "GET /projects/:id/jira-fields": "project-write",
   "GET /runs/:id/tree": "project-write",
-  "GET /repositories/:repoId/stack": "project-write",
   // The two scan pre-flights read the repository host to count files.
   "GET /repositories/:repoId/baseline/estimate": "project-write",
   "GET /repositories/:repoId/review/estimate": "project-write",
-  "PATCH /projects/:id": "project-write",
-  "DELETE /projects/:id": "project-write",
   "POST /projects/:id/sync": "project-write",
   "POST /projects/:id/work-items": "project-write",
-  "POST /projects/:id/knowledge/uploads": "project-write",
-  "POST /projects/:id/knowledge/uploads/:sourceId/complete": "project-write",
-  "PATCH /projects/:id/knowledge/:sourceId": "project-write",
-  "DELETE /projects/:id/knowledge/:sourceId": "project-write",
-  "POST /projects/:id/ui-style/extract": "project-write",
-  "PATCH /projects/:id/ui-style": "project-write",
-  "POST /projects/:id/domain/extract": "project-write",
   "PATCH /work-items/:id": "project-write",
   "POST /work-items/:id/breakdown": "project-write",
   "POST /work-items/:id/push-to-plm": "project-write",
@@ -161,12 +150,6 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "POST /runs/:id/runbook": "project-write",
   "POST /runs/:id/security/remediate": "project-write",
   "POST /runs/:id/security/override": "project-write",
-  "POST /repositories": "project-write",
-  "POST /repositories/:id/verify": "project-write",
-  "PATCH /repositories/:id": "project-write",
-  "DELETE /repositories/:id": "project-write",
-  "POST /repositories/:repoId/graph": "project-write",
-  "POST /repositories/:repoId/graph/rebuild": "project-write",
   "POST /repositories/:repoId/baseline": "project-write",
   "POST /baseline-findings/:id/acknowledge": "project-write",
   "POST /baseline-scans/:id/push": "project-write",
@@ -193,6 +176,32 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "DELETE /teams/:teamId/members/:userId": "admin",
   "PATCH /teams/:teamId/members/:userId": "admin",
   "POST /teams/:teamId/integrations": "admin",
+  "GET /teams/:teamId/connections": "admin",
+  "POST /teams/:teamId/connections/:connection/move": "admin",
+  // Project and repository settings (TA-3): an admin of the project's own
+  // workspace, or the creator of a project that is not shared
+  // (services/settingsAccess.ts). Creating a project, and the wizard's two
+  // reads that use the workspace's connections, are the workspace's.
+  "GET /projects/:id/jira-fields": "admin",
+  "GET /repositories/:repoId/stack": "admin",
+  "PATCH /projects/:id": "admin",
+  "DELETE /projects/:id": "admin",
+  "POST /projects/:id/knowledge/uploads": "admin",
+  "POST /projects/:id/knowledge/uploads/:sourceId/complete": "admin",
+  "PATCH /projects/:id/knowledge/:sourceId": "admin",
+  "DELETE /projects/:id/knowledge/:sourceId": "admin",
+  "POST /projects/:id/ui-style/extract": "admin",
+  "PATCH /projects/:id/ui-style": "admin",
+  "POST /projects/:id/domain/extract": "admin",
+  "POST /repositories": "admin",
+  "POST /repositories/:id/verify": "admin",
+  "PATCH /repositories/:id": "admin",
+  "DELETE /repositories/:id": "admin",
+  "POST /repositories/:repoId/graph": "admin",
+  "POST /repositories/:repoId/graph/rebuild": "admin",
+  "GET /plm/:provider/projects": "admin",
+  "POST /repositories/estimate": "admin",
+  "POST /projects": "admin",
   "GET /reports/executive": "admin",
   "GET /reports/admin/parked-runs": "admin",
   "GET /reports/admin/repo-health": "admin",
@@ -212,4 +221,15 @@ export const SHARED_CHECK_CALLS = [
   "workItemAccess(",
   "readableProjectCondition(",
   "readableProjectIds(",
+] as const;
+
+/** The checks an admin route must make (adminRoutes.guard.test.ts). */
+export const ADMIN_CHECK_CALLS = [
+  "requireAdmin",
+  'req.teamRole !== "admin"',
+  'req.teamRole === "admin"',
+  "requireProjectAdmin(",
+  "requireRepositoryAdmin(",
+  "requireWorkspaceAdmin(",
+  "resolveAdminScope(",
 ] as const;

@@ -394,6 +394,7 @@ const ACCESS_LABELS: Record<string, string> = {
   "run.override_committed": "Committed past coherence gate",
   "team_credential.set": "Team credential saved",
   "team_credential.deleted": "Team credential deleted",
+  "team_credential.moved": "Connection moved to the workspace",
 };
 
 function accessDot(action: string): Tone {
@@ -424,6 +425,8 @@ function accessSummary(a: AccessChange): string {
     case "team_credential.set":
     case "team_credential.deleted":
       return `key: ${m.key ?? ""}`;
+    case "team_credential.moved":
+      return `connection: ${m.connection ?? ""}`;
     default:
       return "";
   }

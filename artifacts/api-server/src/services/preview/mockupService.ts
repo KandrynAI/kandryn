@@ -26,10 +26,9 @@ import type {
 } from "../../../../../shared/types/changePreview.js";
 import { classifyAgentFailure, describeFailure, forKeySource, throwIfDeclined, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { GitService } from "../gitService.js";
-import { resolveGitCreds } from "../gitToken.js";
 import { thinkingOffFor } from "../modelIds.js";
 import { getModel, onModelError } from "../modelSettings.js";
-import { noModelKeyMessage, resolveModelKey } from "../modelKey.js";
+import { credentialProjectForRun, resolveProjectCredential } from "../projectCredentials.js";
 import { getRunRepository } from "../repoResolver.js";
 import { loadSuggestionFiles } from "../suggestionFiles.js";
 import { buildStyleGuideBlock } from "../uiStyle/styleGuide.js";
@@ -154,6 +153,12 @@ export function publicPreviewDetail<T extends { kinds: Array<{ kind: string; det
 
 type RunRow = typeof runsTable.$inferSelect;
 
+/** The key a preview step spends, or why there is none (TA-3). */
+export interface ResolvedKey {
+  key: string | undefined;
+  refusal: FailureCopy | null;
+}
+
 export interface RepoReader {
   fetchFilePaths(): Promise<string[]>;
   fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null>;
@@ -167,7 +172,8 @@ export interface MockupDeps {
   claim: (suggestionId: number, requestedAt: string, redraw: boolean, staleBefore: string) => Promise<boolean>;
   complete: (suggestionId: number, requestedAt: string, record: ScreenMockup) => Promise<boolean>;
   canDraw: (userId: string) => Promise<boolean>;
-  resolveKey: (ownerUserId: string) => Promise<string | undefined>;
+  /** The run's PROJECT's key (TA-3), or the refusal to show the actor. */
+  resolveKey: (run: { userId: string; projectId: number }, actorUserId: string) => Promise<ResolvedKey>;
   loadProfile: (projectId: number, ownerUserId: string) => Promise<Awaited<ReturnType<typeof loadProfileForRun>>>;
   openRepo: (run: RunRow) => Promise<RepoReader | null>;
   callModel: (apiKey: string, prompt: string, timeoutMs: number) => Promise<{ text: string; stopReason: string | null }>;
@@ -217,12 +223,24 @@ export const defaultMockupDeps: MockupDeps = {
     rowCount(await db.execute(claimMockupSql(id, requestedAt, redraw, staleBefore))) === 1,
   complete: async (id, requestedAt, record) => rowCount(await db.execute(completeMockupSql(id, requestedAt, record))) === 1,
   canDraw: canDrawScreenMockup,
-  resolveKey: async (owner) => (await resolveModelKey(owner, "anthropic")).key,
+  resolveKey: async (run, actorUserId) => {
+    const k = await resolveProjectCredential(
+      await credentialProjectForRun(run),
+      { kind: "model", need: "anthropic" },
+      { userId: actorUserId },
+    );
+    return { key: k.anthropic, refusal: k.refusal };
+  },
   loadProfile: loadProfileForRun,
   openRepo: async (run) => {
     const repo = await getRunRepository(run);
     if (!repo?.url) return null;
-    const creds = await resolveGitCreds(run.userId);
+    // The run's project's own repository connection (TA-3); none, no reader.
+    const creds = await resolveProjectCredential(await credentialProjectForRun(run), {
+      kind: "repository",
+      provider: repo.provider,
+    });
+    if (creds.refusal) return null;
     return GitService.forRepo(repo.id, { githubToken: creds.githubToken, azureReposToken: creds.azureReposToken });
   },
   callModel: callModelDefault,
@@ -459,9 +477,13 @@ export async function requestScreenMockup(req: MockupRequest, deps: MockupDeps =
   if (!(await deps.canDraw(req.userId))) {
     return { status: 403, body: { error: "Screen mockups are not available for this account." } };
   }
-  // The run owner's key, which is the key this run used. No key, no claim and no call.
-  const apiKey = await deps.resolveKey(run.userId);
-  if (!apiKey) return { status: 424, body: { error: noModelKeyMessage(req.isAdmin) } };
+  // The run's project's key (TA-3), the key this run used. No key, no claim and no call.
+  const resolved = await deps.resolveKey(run, req.userId);
+  const apiKey = resolved.key;
+  if (resolved.refusal || !apiKey) {
+    const failure = resolved.refusal ?? describeFailure("no_credentials");
+    return { status: 424, body: { error: failure.sentence, failure } };
+  }
 
   const requestedAt = now.toISOString();
   const staleBefore = new Date(now.getTime() - DRAWING_STALE_MS).toISOString();

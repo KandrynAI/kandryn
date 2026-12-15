@@ -32,6 +32,9 @@ import { eq } from "drizzle-orm";
 import { AUDIT_RETENTION_DAYS } from "../../../../shared/types/auditLog.js";
 import { getWorkspaceSettings, setWorkspaceSettings } from "../services/workspaceSettings.js";
 import { platformAvailable } from "../services/modelKey.js";
+import { moveConnectionToWorkspace, workspaceConnections } from "../services/projectCredentials.js";
+import { isConnectionName } from "../services/projectCredentialsCore.js";
+import { requireWorkspaceAdmin } from "../services/settingsAccess.js";
 
 const router: IRouter = Router();
 
@@ -46,8 +49,8 @@ function effectiveRetentionDays(team: Team): number {
 // that they were personal. 0046 reverses that: a personal GitHub token dies
 // with the person who made it, and agent credentials decide spend, which
 // provider sees the code, and rotation. Those are organization decisions.
-// A member may still override with their own, when the workspace allows it
-// (teams.allow_personal_credentials); see services/gitToken.ts for the order.
+// Since TA-3 a shared project uses these and nothing else: no personal
+// override under any policy (services/projectCredentials.ts).
 const TEAM_CONFIG_KEYS = [
   "GITHUB_TOKEN",
   "AZURE_REPOS_ORG",
@@ -655,6 +658,47 @@ router.post("/teams/:teamId/integrations", requireAdmin, async (req, res): Promi
     userAgent: req.headers["user-agent"],
   });
   res.status(201).json({ key: body.data.key, setAt: new Date().toISOString() });
+});
+
+// GET /teams/:teamId/connections — which connections this workspace has and
+// which it is missing (TA-3). An admin of THAT workspace; yes/no and counts
+// only, never a value.
+router.get("/teams/:teamId/connections", async (req, res): Promise<void> => {
+  const params = TeamIdParam.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: "Invalid workspace id" });
+    return;
+  }
+  if (!(await requireWorkspaceAdmin(req.userId, res, params.data.teamId))) return;
+  res.json({ connections: await workspaceConnections(params.data.teamId, req.userId) });
+});
+
+// POST /teams/:teamId/connections/:connection/move — copy the admin's own
+// complete connection into the workspace (TA-3). Done on the server from the
+// stored ciphertext; the value is never read into a response or a log.
+router.post("/teams/:teamId/connections/:connection/move", async (req, res): Promise<void> => {
+  const params = TeamIdParam.safeParse(req.params);
+  const connection = req.params.connection;
+  if (!params.success || !isConnectionName(connection)) {
+    res.status(400).json({ error: "Unknown connection" });
+    return;
+  }
+  if (!(await requireWorkspaceAdmin(req.userId, res, params.data.teamId))) return;
+  const outcome = await moveConnectionToWorkspace(params.data.teamId, req.userId, connection);
+  if (!outcome.moved) {
+    res.status(outcome.status).json({ error: outcome.refusal.sentence, failure: outcome.refusal });
+    return;
+  }
+  req.log.info({ teamId: params.data.teamId, connection }, "Connection moved to the workspace");
+  audit.log({
+    userId: req.userId,
+    teamId: params.data.teamId,
+    action: "team_credential.moved",
+    metadata: { connection, keys: outcome.keys }, // names only, NEVER a value
+    ipAddress: audit.getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+  res.json({ connections: await workspaceConnections(params.data.teamId, req.userId) });
 });
 
 export default router;

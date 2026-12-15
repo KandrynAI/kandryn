@@ -9,7 +9,6 @@ import {
   type Team,
 } from "@workspace/db";
 import { PLAN_LIMITS, type TeamPlan, type TeamRole } from "../../../../shared/types/team.js";
-import { getConfig, getConfigs, type ConfigKey } from "./configService.js";
 import { encryptSecret, decryptSecret } from "./configCrypto.js";
 import {
   acceptRefusal,
@@ -395,18 +394,3 @@ export async function setTeamIntegration(
     });
 }
 
-/**
- * Resolve a credential team-first, then personal (the key multi-tenancy rule).
- * Thin wrapper over configService so the logic lives in one place.
- */
-export function resolveConfig(userId: string, teamId: number | null, key: string): Promise<string> {
-  return getConfig(userId, key as ConfigKey, teamId);
-}
-
-export function resolveConfigs(
-  userId: string,
-  teamId: number | null,
-  keys: string[],
-): Promise<Partial<Record<string, string>>> {
-  return getConfigs(userId, keys as ConfigKey[], teamId);
-}

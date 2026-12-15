@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { describeFailure } from "../failureCopy.js";
 import type { ChangePreview, ScreenMockup } from "../../../../../shared/types/changePreview.js";
 
 // mockupService imports @workspace/db, which throws at load without a
@@ -83,7 +84,7 @@ function world(over: Partial<Deps> & { stored?: ScreenMockup; replies?: Array<{ 
       return true;
     },
     canDraw: async () => true,
-    resolveKey: async () => "sk-test",
+    resolveKey: async () => ({ key: "sk-test", refusal: null }),
     loadProfile: async () =>
       ({
         status: "ready",
@@ -176,11 +177,12 @@ test("a fresh drawing answers 202; one older than three minutes is reclaimed", a
   assert.equal(w.mockup()?.status, "ready");
 });
 
-test("no agent key: 424 with the existing message, and no claim and no call", async () => {
-  const w = world({ resolveKey: async () => undefined });
+test("no agent key: 424 with the project's refusal in words, and no claim and no call", async () => {
+  const w = world({ resolveKey: async () => ({ key: undefined, refusal: describeFailure("workspace_model_missing") }) });
   const r = await requestScreenMockup(req({ isAdmin: true }), w.deps);
   assert.equal(r.status, 424);
-  assert.match((r.body as { error: string }).error, /Settings/);
+  assert.match((r.body as { error: string }).error, /no agent credentials/);
+  assert.equal((r.body as { failure?: { code: string } }).failure?.code, "workspace_model_missing");
   assert.equal(w.claims.length, 0);
   assert.equal(w.calls.length, 0);
 });

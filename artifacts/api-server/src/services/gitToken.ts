@@ -110,6 +110,31 @@ export async function resolveGitCreds(ownerUserId: string): Promise<ResolvedGitC
   };
 }
 
+/**
+ * A shared project's git credentials (TA-3): the project's workspace and
+ * nothing else. No person's token, whatever the policy, and never the
+ * caller's active workspace: the team id comes from the project. Called only
+ * by services/projectCredentials.ts.
+ */
+export async function resolveWorkspaceGitCreds(
+  teamId: number,
+): Promise<{ githubToken: string | undefined; azureReposToken: string | undefined; source: GitTokenSource }> {
+  const [github, azure] = await Promise.all([
+    getTeamConfig(teamId, "GITHUB_TOKEN"),
+    getTeamConfig(teamId, "AZURE_REPOS_TOKEN"),
+  ]);
+  return { githubToken: github || undefined, azureReposToken: azure || undefined, source: "workspace" };
+}
+
+/**
+ * Whether a person holds a complete personal git connection, by provider.
+ * For the move-to-workspace action (TA-3); answers yes or no, never a value.
+ */
+export const GIT_CONNECTION_KEYS = {
+  github: ["GITHUB_TOKEN"],
+  azure_repos: ["AZURE_REPOS_ORG", "AZURE_REPOS_TOKEN"],
+} as const;
+
 // The pure half lives in a db-free module so it can be unit-tested without a
 // DATABASE_URL; re-exported here so callers keep importing from one place.
 export {

@@ -9,8 +9,7 @@ import {
 } from "@workspace/db";
 import { RunError } from "./runService.js";
 import { getRunRepository } from "./repoResolver.js";
-import { getConfigs } from "./configService.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectForRun, resolveProjectCredential } from "./projectCredentials.js";
 import { postSecurityStatus } from "./securityStatus.js";
 import { canAdminister } from "./resourceAdmin.js";
 import { logger } from "../lib/logger.js";
@@ -230,7 +229,12 @@ export async function overrideSecurityGate(
   try {
     const repo = await getRunRepository(run);
     if (repo?.url && run.commitHash) {
-      const creds = await resolveGitCreds(actor.userId);
+      // The run's project's own repository connection (TA-3).
+      const creds = await resolveProjectCredential(
+        await credentialProjectForRun(run),
+        { kind: "repository", provider: repo.provider },
+        actor,
+      );
       const posted = await postSecurityStatus({
         repoUrl: repo.url,
         commitHash: run.commitHash,

@@ -1,8 +1,9 @@
 import { Router, type IRouter } from "express";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod/v4";
-import { db, projectsTable, uiStyleProfilesTable } from "@workspace/db";
-import { canAdminister } from "../services/resourceAdmin.js";
+import { db, uiStyleProfilesTable } from "@workspace/db";
+import { administersProject } from "../services/accessCore.js";
+import { requireProjectAdmin } from "../services/settingsAccess.js";
 import { projectAccess } from "../services/access.js";
 import * as audit from "../services/auditService.js";
 import { claimProfile, ensureProfileRow, getProfile, runExtraction } from "../services/uiStyleService.js";
@@ -13,8 +14,8 @@ import { claimProfile, ensureProfileRow, getProfile, runExtraction } from "../se
  *
  * Access mirrors the Knowledge routes rather than inventing a third rule:
  * reading uses the `GET /projects` test (owner, or team member of a
- * team-visible project), writing uses `canAdminister`. Anything out of scope
- * is 404, never 403 — the project is not the caller's to know about.
+ * team-visible project); writing is a project setting (TA-3), an admin's.
+ * A project the caller cannot read is 404; one they read but may not change is 403.
  */
 
 const router: IRouter = Router();
@@ -29,45 +30,6 @@ const UpdateRequest = z
   .refine((b) => b.enabled !== undefined || b.uiRoot !== undefined, {
     message: "Provide enabled or uiRoot.",
   });
-
-type Actor = { userId: string; teamId?: number | null; teamRole?: string | null };
-
-const actorOf = (req: { userId: string; teamId?: number | null; teamRole?: string | null }): Actor => ({
-  userId: req.userId,
-  teamId: req.teamId ?? null,
-  teamRole: req.teamRole ?? null,
-});
-
-/**
- * The rule the WRITE routes have always used. Reads go through the shared
- * check (`access.projectAccess`) since TA-1; this stays for the writes,
- * unchanged, until TA-7 moves them.
- */
-async function readableProject(actor: Actor, projectId: number) {
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(
-      and(
-        eq(projectsTable.id, projectId),
-        or(
-          eq(projectsTable.userId, actor.userId),
-          and(eq(projectsTable.teamId, actor.teamId ?? -1), eq(projectsTable.visibility, "team")),
-        ),
-      ),
-    );
-  return project ?? null;
-}
-
-function canWrite(actor: Actor, project: { userId: string; teamId: number | null }): boolean {
-  return (
-    project.userId === actor.userId ||
-    canAdminister(
-      { userId: actor.userId, teamId: actor.teamId ?? null, teamRole: actor.teamRole ?? null },
-      { ownerUserId: project.userId, teamId: project.teamId },
-    )
-  );
-}
 
 /** The client shape. `canEdit` drives the tab's read-only mode. */
 function present(row: Awaited<ReturnType<typeof getProfile>>, canEdit: boolean) {
@@ -110,7 +72,7 @@ router.get("/projects/:id/ui-style", async (req, res): Promise<void> => {
   }
   const project = access.project;
   const row = await getProfile(project.userId, project.id);
-  res.json(present(row, canWrite(actorOf(req), project)));
+  res.json(present(row, administersProject(access)));
 });
 
 // ---------------------------------------------------------------------------
@@ -123,11 +85,10 @@ router.post("/projects/:id/ui-style/extract", async (req, res): Promise<void> =>
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project || !canWrite(actorOf(req), project)) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // A project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
 
   // A project connected before this feature existed has no row yet.
   await ensureProfileRow(project.userId, project.id, null);
@@ -144,7 +105,7 @@ router.post("/projects/:id/ui-style/extract", async (req, res): Promise<void> =>
 
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "ui_style.extracted",
     entityType: "ui_style_profile",
     entityId: claim.row.id,
@@ -177,17 +138,10 @@ router.patch("/projects/:id/ui-style", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Provide enabled or uiRoot.", details: z.treeifyError(parsed.error) });
     return;
   }
-  const project = await readableProject(actorOf(req), params.data.id);
-  if (!project) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
-  // The project is visible but this caller may not change its settings — a
-  // genuine 403, unlike a project they cannot see at all.
-  if (!canWrite(actorOf(req), project)) {
-    res.status(403).json({ error: "Only the project owner or a team admin can change this." });
-    return;
-  }
+  // A project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
 
   const existing = await getProfile(project.userId, project.id);
   if (!existing) {
@@ -228,7 +182,7 @@ router.patch("/projects/:id/ui-style", async (req, res): Promise<void> => {
   if (changed.length > 0) {
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: project.teamId ?? null,
       action: "ui_style.updated",
       entityType: "ui_style_profile",
       entityId: existing.id,

@@ -9,8 +9,7 @@ import {
 } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { RunError } from "./runService.js";
-import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectForRepository, credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
 import { GitService } from "./gitService.js";
 import { canAdminister } from "./resourceAdmin.js";
 import * as audit from "./auditService.js";
@@ -111,7 +110,13 @@ export async function estimateForRepository(
   const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
   let treePaths: string[] = [];
   if (!graph) {
-    const creds = await resolveGitCreds(userId);
+    // The repository's project's own connection (TA-3).
+    const creds = await resolveProjectCredential(
+      await credentialProjectForRepository(repo),
+      { kind: "repository", provider: repo.provider },
+      { userId },
+    );
+    if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
     const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
     treePaths = await git.fetchFilePaths();
   }
@@ -149,9 +154,12 @@ export async function startReview(
     );
   if (active) throw new RunError("A code review is already running for this repository.", 409);
 
-  const creds = await resolveGitCreds(actor.userId);
-  const agentKey = await resolveModelKey(actor.userId, "anthropic");
-  if (!agentKey.key) throw new RunError(noModelKeyMessage(actor.teamRole === "admin"), 424);
+  // The repository's project's own connections (TA-3), whoever started it.
+  const credProject = await credentialProjectForRepository(target.repo);
+  const agentKey = await resolveProjectCredential(credProject, { kind: "model", need: "anthropic" }, actor);
+  if (agentKey.refusal) throw new RunError(agentKey.refusal.sentence, 424, agentKey.refusal);
+  const creds = await resolveProjectCredential(credProject, { kind: "repository", provider: target.repo.provider }, actor);
+  if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
 
   const repo = target.repo;
   const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
@@ -234,7 +242,7 @@ export async function startReview(
 
     if (requests.length === 0) throw new RunError("None of this repository's files could be read.", 422);
 
-    const client = new Anthropic({ apiKey: agentKey.key });
+    const client = new Anthropic({ apiKey: agentKey.anthropic! });
     const { batch, model } = await submitWithRetentionFallback(
       (m) =>
         client.messages.batches.create({
@@ -336,14 +344,17 @@ export async function collectReview(scan: ReviewScan): Promise<boolean> {
     return true;
   }
   try {
-    // Collection runs long after the start, so the key is resolved again
-    // through the user who triggered it rather than cached across invocations.
-    const key = await resolveModelKey(scan.triggeredBy, "anthropic");
-    if (!key.key) {
+    // Collection runs long after the start, so the key is resolved again,
+    // from the scan's project as at the start (TA-3), not cached.
+    const key = await resolveProjectCredential(
+      await credentialProjectOf({ userId: scan.triggeredBy, projectId: scan.projectId }),
+      { kind: "model", need: "anthropic" },
+    );
+    if (key.refusal || !key.anthropic) {
       await failReview(scan.id, "The credentials that started this review are no longer available.");
       return true;
     }
-    const client = new Anthropic({ apiKey: key.key });
+    const client = new Anthropic({ apiKey: key.anthropic });
     const batch = await client.messages.batches.retrieve(scan.batchId);
     if (batch.processing_status !== "ended") return false;
 

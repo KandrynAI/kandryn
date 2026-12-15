@@ -1688,6 +1688,7 @@ const ACCESS_CHANGE_ACTIONS = [
   "run.override_committed",
   "team_credential.set",
   "team_credential.deleted",
+  "team_credential.moved",
 ];
 
 /**

@@ -9,9 +9,7 @@ import {
   workItemLinksTable,
   sequenceChecksTable,
 } from "@workspace/db";
-import { getConfigs } from "./configService.js";
-import { resolveModelKey } from "./modelKey.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { resolveProjectCredential } from "./projectCredentials.js";
 import { getProjectRepository } from "./repoResolver.js";
 import { fetchPullRequestState, type PullRequestState } from "./pullRequestState.js";
 import { SequenceError, type SequenceActor } from "./sequenceService.js";
@@ -65,9 +63,11 @@ export async function buildImpact(checkId: number, actor: SequenceActor): Promis
 
   try {
     facts = await assembleFacts({ item, project, findings, actor });
-    const agentKey = await resolveModelKey(actor.userId, "anthropic");
-    if (agentKey.key) {
-      const narrative = await narrate(facts, itemKey, findings, agentKey.key);
+    // The project's own agent credentials (TA-3). Without them the
+    // deterministic assessment stands, as it always has.
+    const agentKey = await resolveProjectCredential(project, { kind: "model", need: "anthropic" }, actor);
+    if (!agentKey.refusal && agentKey.anthropic) {
+      const narrative = await narrate(facts, itemKey, findings, agentKey.anthropic);
       if (narrative) impact = narrative;
     }
   } catch (err) {
@@ -123,7 +123,9 @@ async function assembleFacts(args: {
 
   // The live PR lookup — the one network call here, and the reason the check
   // itself stays conservative. Budgeted and parallel; any failure is `unknown`.
-  const creds = await resolveGitCreds(actor.userId);
+  // The project's own repository connection (TA-3); without it every PR
+  // state reads as unknown, which this already handles.
+  const creds = await resolveProjectCredential(project, { kind: "repository", provider: repo?.provider ?? null }, actor);
   const prStates = new Map<number, PullRequestState>();
   await Promise.all(
     blockerTasks.map(async (t) => {

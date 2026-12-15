@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db, repositoriesTable } from "@workspace/db";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectForRepository, resolveProjectCredential } from "./projectCredentials.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 
 // Pure usability predicates live in a db-free module (unit-testable); re-exported
@@ -350,7 +350,14 @@ export async function dispatchQueuedIndexes(): Promise<number[]> {
   if (!isGraphifyConfigured()) return [];
 
   const waiting = await db
-    .select({ id: repositoriesTable.id, userId: repositoriesTable.userId, url: repositoriesTable.url, triggeredBy: repositoriesTable.graphTriggeredBy })
+    .select({
+      id: repositoriesTable.id,
+      userId: repositoriesTable.userId,
+      projectId: repositoriesTable.projectId,
+      provider: repositoriesTable.provider,
+      url: repositoriesTable.url,
+      triggeredBy: repositoriesTable.graphTriggeredBy,
+    })
     .from(repositoriesTable)
     .where(eq(repositoriesTable.graphStatus, "queued"))
     .orderBy(repositoriesTable.graphStartedAt)
@@ -369,10 +376,21 @@ export async function dispatchQueuedIndexes(): Promise<number[]> {
     }
     if (!(await claimQueuedIndex(repo.id))) continue; // another tick took it
 
-    // The OWNER's credentials: the queue outlives the request that filled it,
-    // so there is no actor here, and resolveGitCreds derives the workspace from
-    // the id it is given.
-    const creds = await resolveGitCreds(repo.userId);
+    // The repository's PROJECT's connection (TA-3): the queue outlives the
+    // request that filled it, so there is no actor, and the connector's own
+    // credentials are not the project's. Without one the row settles as
+    // failed with the reason in words, rather than retrying every tick.
+    const creds = await resolveProjectCredential(await credentialProjectForRepository(repo), {
+      kind: "repository",
+      provider: repo.provider,
+    });
+    if (creds.refusal) {
+      await db
+        .update(repositoriesTable)
+        .set({ graphStatus: "failed", graphError: creds.refusal.sentence, graphStartedAt: null })
+        .where(eq(repositoriesTable.id, repo.id));
+      continue;
+    }
     const outcome = await dispatchIndexRequest(repo.url, creds.githubToken ?? "", repo.id);
     if (outcome.ok) {
       started.push(repo.id);

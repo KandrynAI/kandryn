@@ -109,6 +109,7 @@ test("nothing under services/preview/ calls a model, except the screen mockup an
     "OpenAI(",
     "resolveModelKey",
     "resolveModelKeys",
+    "resolveProjectCredential",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "messages.create",
@@ -149,11 +150,12 @@ test("the screen mockup service is the one file with a model client, and it exis
   const svc = files.find((f) => f.rel === "mockupService.ts");
   assert.ok(svc, "mockupService.ts was not scanned");
   assert.match(svc.code, /new Anthropic\(\{ apiKey \}\)/, "the client is built from the resolved key, never the environment");
-  assert.match(svc.code, /resolveModelKey\(/);
+  // The key is the run's PROJECT's (TA-3), through the one resolver.
+  assert.match(svc.code, /resolveProjectCredential\(/);
   // The pure half stays pure: no model, no key, no network.
   const core = files.find((f) => f.rel === "mockupCore.ts");
   assert.ok(core, "mockupCore.ts was not scanned");
-  for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "messages.create", "fetch(", "@workspace/db"]) {
+  for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "resolveProjectCredential", "messages.create", "fetch(", "@workspace/db"]) {
     assert.ok(!core.code.includes(token), `mockupCore.ts must stay pure (found ${token})`);
   }
 });
@@ -162,11 +164,12 @@ test("the behavior table service has a model client built from the resolved key,
   const svc = files.find((f) => f.rel === "behaviorTableService.ts");
   assert.ok(svc, "behaviorTableService.ts was not scanned");
   assert.match(svc.code, /new Anthropic\(\{ apiKey \}\)/, "the client is built from the resolved key, never the environment");
-  assert.match(svc.code, /resolveModelKey\(/);
+  // The key is the run's PROJECT's (TA-3), through the one resolver.
+  assert.match(svc.code, /resolveProjectCredential\(/);
   assert.match(svc.code, /getModel\("behavior_table"\)/, "the model id comes from the settings, never a literal");
   const core = files.find((f) => f.rel === "behaviorTableCore.ts");
   assert.ok(core, "behaviorTableCore.ts was not scanned");
-  for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "messages.create", "fetch(", "@workspace/db"]) {
+  for (const token of ["@anthropic-ai/sdk", "resolveModelKey", "resolveProjectCredential", "messages.create", "fetch(", "@workspace/db"]) {
     assert.ok(!core.code.includes(token), `behaviorTableCore.ts must stay pure (found ${token})`);
   }
 });

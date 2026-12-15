@@ -194,6 +194,38 @@ export async function resolveModelKeys(
 }
 
 /**
+ * A shared project's model credentials (TA-3): the workspace's own choice and
+ * nothing else. "Use Kandryn Agents" when the workspace chose it and this
+ * deployment can serve it, otherwise the workspace's own keys. No person's
+ * preference or key is read, under any policy, and the team id comes from the
+ * project, never from whoever is acting. Called only by
+ * services/projectCredentials.ts.
+ */
+export async function resolveWorkspaceModelKeys(
+  teamId: number,
+  projectOwnerUserId: string,
+): Promise<{ anthropic: string | undefined; openai: string | undefined; source: RunKeySource }> {
+  const [settings, entitled] = await Promise.all([
+    getWorkspaceSettings(teamId),
+    canUseKandrynAgents(projectOwnerUserId),
+  ]);
+  if (settings.agentKeySource === "kandryn" && platformAvailable() && entitled) {
+    return { anthropic: platformKey("anthropic"), openai: platformKey("openai"), source: "kandryn" };
+  }
+  const [workspaceA, workspaceO] = await Promise.all([
+    getTeamConfig(teamId, USER_KEY.anthropic),
+    getTeamConfig(teamId, USER_KEY.openai),
+  ]);
+  return { anthropic: workspaceA || undefined, openai: workspaceO || undefined, source: "workspace" };
+}
+
+/** The config keys of each model connection, for the move-to-workspace action (TA-3). */
+export const MODEL_CONNECTION_KEYS = {
+  anthropic: [USER_KEY.anthropic],
+  openai: [USER_KEY.openai],
+} as const;
+
+/**
  * The one message shown when no credential can be found, in either mode.
  *
  * Names the screen that exists ("Settings", not "Integrations") and the option

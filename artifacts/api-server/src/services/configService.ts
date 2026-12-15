@@ -108,6 +108,24 @@ export async function getTeamConfig(teamId: number, key: ConfigKey): Promise<str
 }
 
 /**
+ * Several team-level values, with no personal fallback (TA-3): what a shared
+ * project's tracker and documentation connections are read from.
+ */
+export async function getTeamConfigs(
+  teamId: number,
+  keys: ConfigKey[],
+): Promise<Partial<Record<ConfigKey, string>>> {
+  const rows = await db.select().from(teamIntegrationsTable).where(eq(teamIntegrationsTable.teamId, teamId));
+  const result: Partial<Record<ConfigKey, string>> = {};
+  for (const r of rows) {
+    if (!keys.includes(r.key as ConfigKey) || !r.value) continue;
+    const value = decryptSecret(r.value);
+    if (value) result[r.key as ConfigKey] = value;
+  }
+  return result;
+}
+
+/**
  * Get multiple config values for a user as a key→value map. When `teamId` is
  * provided, each key resolves team-first then personal (0017). Omitting `teamId`
  * preserves the original personal-only behaviour.
@@ -138,6 +156,41 @@ export async function getConfigs(
     if (val) result[key] = val;
   }
   return result;
+}
+
+/**
+ * Copy one person's stored values for `keys` into a workspace (TA-3, the
+ * move-to-workspace action). The stored ciphertext is copied as it is, so the
+ * value is never decrypted on this path; a row still in plaintext from before
+ * encryption is encrypted first (and throws, before any write, when no key is
+ * configured). One transaction, so a connection is never half moved. Returns
+ * the keys copied: names only. The person's own copy is left where it is.
+ */
+export async function copyUserConfigsToTeam(
+  userId: string,
+  teamId: number,
+  keys: readonly ConfigKey[],
+  setBy: string,
+): Promise<ConfigKey[]> {
+  const rows = await db
+    .select()
+    .from(integrationConfigsTable)
+    .where(eq(integrationConfigsTable.userId, userId));
+  const wanted = rows
+    .filter((r) => keys.includes(r.key as ConfigKey) && r.value)
+    .map((r) => ({ key: r.key as ConfigKey, stored: isEncrypted(r.value) ? r.value : encryptSecret(r.value) }));
+  await db.transaction(async (tx) => {
+    for (const { key, stored } of wanted) {
+      await tx
+        .insert(teamIntegrationsTable)
+        .values({ teamId, key, value: stored, setBy })
+        .onConflictDoUpdate({
+          target: [teamIntegrationsTable.teamId, teamIntegrationsTable.key],
+          set: { value: stored, setBy, setAt: new Date() },
+        });
+    }
+  });
+  return wanted.map((w) => w.key);
 }
 
 /** Save a batch of key→value pairs to DB for a specific user */

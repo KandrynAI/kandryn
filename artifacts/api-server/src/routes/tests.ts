@@ -9,15 +9,14 @@ import {
   suggestionsTable,
 } from "@workspace/db";
 import { z } from "zod/v4";
-import { getConfigs } from "../services/configService.js";
 import { getProjectRepository } from "../services/repoResolver.js";
 import { loadSuggestionFiles } from "../services/suggestionFiles.js";
 import { GitService } from "../services/gitService.js";
 import { generateTests, AIFormatError } from "../services/aiService.js";
 import { classifyAgentFailure, describeFailure, forKeySource } from "../services/failureCopy.js";
-import { resolveModelKey, noModelKeyMessage } from "../services/modelKey.js";
-import { resolveGitCreds, gitWriteRefusal } from "../services/gitToken.js";
-import { createPlmTestCase } from "../services/plmWrite.js";
+import { gitWriteRefusal } from "../services/gitToken.js";
+import { createPlmTestCase, type PlmProvider } from "../services/plmWrite.js";
+import { resolveProjectCredential } from "../services/projectCredentials.js";
 import { PlmError } from "../services/plmProjects.js";
 import type { StackProfile } from "../stack/detector.js";
 import * as audit from "../services/auditService.js";
@@ -116,9 +115,10 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
     return;
   }
 
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  // The project's own agent credentials (TA-3).
+  const agentKey = await resolveProjectCredential(ctx.project, { kind: "model", need: "anthropic" }, { userId: req.userId });
+  if (agentKey.refusal) {
+    res.status(424).json({ error: agentKey.refusal.sentence, failure: agentKey.refusal });
     return;
   }
 
@@ -140,7 +140,7 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
         suggestionExplanation: committed.suggestion.explanation,
         framework: stack?.testFramework ?? "",
       },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
       stack,
     );
     // Persist the rich cases + script on the committed suggestion so the run
@@ -212,7 +212,17 @@ router.post("/work-items/:id/tests/commit-script", async (req, res): Promise<voi
     return;
   }
 
-  const gitCreds = await resolveGitCreds(req.userId);
+  // The project's own repository connection (TA-3), refused in words before
+  // any request when it is missing.
+  const gitCreds = await resolveProjectCredential(
+    ctx.project,
+    { kind: "repository", provider: repo.provider, write: true },
+    { userId: req.userId },
+  );
+  if (gitCreds.refusal) {
+    res.status(424).json({ error: gitCreds.refusal.sentence, failure: gitCreds.refusal });
+    return;
+  }
   const git = await GitService.forRepo(repo.id, {
     githubToken: gitCreds.githubToken,
     azureReposToken: gitCreds.azureReposToken,
@@ -224,7 +234,7 @@ router.post("/work-items/:id/tests/commit-script", async (req, res): Promise<voi
   const headSha = await git.branchHeadSha(branchName);
   // Refuse before writing: an unauthenticated client makes the provider answer
   // 404, which reads as a missing branch rather than a missing credential.
-  const refusal = gitWriteRefusal(gitCreds, repo.provider, req.teamRole === "admin");
+  const refusal = gitWriteRefusal(gitCreds, repo.provider, gitCreds.actorIsAdmin);
   if (refusal) {
     res.status(424).json({ error: refusal });
     return;
@@ -316,11 +326,12 @@ router.post("/work-items/:id/tests/push", async (req, res): Promise<void> => {
     for (let i = 0; i < parsed.data.testCases.length; i++) {
       const tc = parsed.data.testCases[i];
       const testCaseId = tc.id ?? `tc-${String(i + 1).padStart(3, "0")}`;
+      // The project's own tracker connection (TA-3), never the caller's
+      // active workspace's.
       const result = await createPlmTestCase(
-        req.userId,
-        { plmProvider: project.plmProvider, plmProjectKey: project.plmProjectKey },
+        { ...project, plmProvider: project.plmProvider as PlmProvider },
         { ...tc, parentExternalId: workItem.externalId },
-        req.teamId ?? null,
+        { userId: req.userId },
       );
       // Mirror locally as a test_case under the parent. externalId set so a
       // later sync upserts rather than duplicates.
@@ -354,7 +365,7 @@ router.post("/work-items/:id/tests/push", async (req, res): Promise<void> => {
     if (err instanceof PlmError) {
       // Persist whatever succeeded before the failure so their status sticks.
       await persistPushStatus(pushed);
-      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, pushed });
+      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, pushed, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;

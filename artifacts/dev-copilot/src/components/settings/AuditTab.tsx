@@ -30,6 +30,10 @@ const ACTION_LABELS: Record<string, string> = {
   "credential.deleted": "Credential deleted",
   "team_credential.set": "Team credential saved",
   "team_credential.deleted": "Team credential deleted",
+  "team_credential.moved": "Connection moved to the workspace",
+  "work_item.pushed_to_plm": "Work item created in the tracker",
+  "work_item.closed_in_plm": "Work item closed in the tracker",
+  "work_item.broken_down": "Work item broken down",
   "agent_key_source.changed": "Agent credentials source changed",
   "workspace_agent_source.changed": "Workspace agent source changed",
   "workspace_personal_credentials.changed": "Personal credentials policy changed",
@@ -122,6 +126,8 @@ function formatMetadata(action: string, meta: Record<string, unknown> | null): s
     case "credential.deleted":
     case "team_credential.set":
       return `key: ${meta.key ?? ""}`;
+    case "team_credential.moved":
+      return `connection: ${meta.connection ?? ""}`;
     case "project.synced":
       return `${meta.itemsSynced ?? 0} items synced`;
     case "project.created":
