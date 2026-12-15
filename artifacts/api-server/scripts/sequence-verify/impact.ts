@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import { analyzeWorkItem, type SequenceActor } from "../../src/services/sequenceService.js";
 import { buildImpact } from "../../src/services/sequenceImpactService.js";
+import { clearTeams } from "./fixtures.js";
 
 const U = "u1"; let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, d = "") => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n}  ${d}`); } };
@@ -17,7 +18,7 @@ async function main() {
   await db.delete(sequenceChecksTable); await db.delete(workItemLinksTable);
   await db.delete(suggestionFilesTable); await db.delete(suggestionsTable);
   await db.delete(runsTable); await db.delete(tasksTable);
-  await db.delete(repositoriesTable); await db.delete(projectsTable); await db.delete(teamsTable);
+  await db.delete(repositoriesTable); await db.delete(projectsTable); await clearTeams();
 
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: U }).returning();
   const [proj] = await db.insert(projectsTable).values({ userId: U, name: "P", plmProvider: "jira", plmProjectKey: "PAY", teamId: team.id }).returning();

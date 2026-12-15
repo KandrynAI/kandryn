@@ -30,10 +30,12 @@ import {
   domainExtractionsTable,
   domainRulesTable,
   domainRuleEvidenceTable,
+  projectsTable,
 } from "@workspace/db";
 
 const OWNER = "dom-verify-owner";
-const PROJECT_ID = 99_000_001; // synthetic; these tables carry no FK to projects
+// A real project of the suite's own: since 0066 both tables reference projects.
+let PROJECT_ID = 0;
 let failures = 0;
 
 function check(name: string, ok: boolean, detail = "") {
@@ -62,6 +64,7 @@ async function refused(constraint: string, write: () => Promise<unknown>): Promi
 async function cleanup() {
   await db.execute(sql`DELETE FROM domain_rules WHERE user_id = ${OWNER}`);
   await db.execute(sql`DELETE FROM domain_extractions WHERE user_id = ${OWNER}`);
+  await db.execute(sql`DELETE FROM projects WHERE user_id = ${OWNER}`);
 }
 
 async function makeExtraction(): Promise<number> {
@@ -96,6 +99,17 @@ async function makeRule(over: Partial<typeof domainRulesTable.$inferInsert> = {}
 
 async function main() {
   await cleanup();
+  const [project] = await db
+    .insert(projectsTable)
+    .values({
+      userId: OWNER,
+      name: "Domain schema",
+      plmProvider: "jira",
+      plmProjectKey: `DSV${Math.floor(Math.random() * 100000)}`,
+      plmProjectName: "Domain schema",
+    })
+    .returning({ id: projectsTable.id });
+  PROJECT_ID = project.id;
 
   // --- 1. The review gate is structural --------------------------------
   {

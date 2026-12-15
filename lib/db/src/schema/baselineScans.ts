@@ -1,7 +1,8 @@
-import { pgTable, serial, integer, text, timestamp, numeric, jsonb, index, check } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, timestamp, numeric, jsonb, index, check, foreignKey } from "drizzle-orm/pg-core";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { repositoriesTable } from "./repositories";
+import { teamsTable } from "./teams";
 
 /**
  * A baseline security scan of an existing codebase (0035).
@@ -18,8 +19,8 @@ export const baselineScansTable = pgTable(
     repositoryId: integer("repository_id")
       .notNull()
       .references((): AnyPgColumn => repositoriesTable.id, { onDelete: "cascade" }),
-    // Plain ints (no .references()) to avoid a schema import cycle; the FKs
-    // that matter live in the SQL migration.
+    // project_id has NO foreign key, in SQL or here: no file ever added one.
+    // team_id's key (0066, ON DELETE SET NULL) is in the table config below.
     projectId: integer("project_id"),
     teamId: integer("team_id"),
     triggeredBy: text("triggered_by").notNull(),
@@ -74,6 +75,10 @@ export const baselineScansTable = pgTable(
     actualCostUsd: numeric("actual_cost_usd", { precision: 10, scale: 4 }),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    // 0062 (applied in production; declared here at 0066 so push stops
+    // dropping them). Nothing in this repository writes them yet.
+    rulePackVersion: text("rule_pack_version"),
+    dataAsOf: timestamp("data_as_of", { withTimezone: true }),
 
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -83,6 +88,11 @@ export const baselineScansTable = pgTable(
   (t) => [
     index("baseline_scans_repo_idx").on(t.repositoryId, t.createdAt),
     index("baseline_scans_team_idx").on(t.teamId, t.createdAt),
+    // 0035, SQL-only until 0066 declared it here so push stops dropping it.
+    index("baseline_scans_active_idx").on(t.status).where(sql`${t.status} = 'scanning'`),
+    // The workspace is a hint; the repository link decides the row's life (0066).
+    foreignKey({ name: "baseline_scans_team_fk", columns: [t.teamId], foreignColumns: [teamsTable.id] })
+      .onDelete("set null"),
   ],
 );
 
@@ -126,10 +136,21 @@ export const baselineFindingsTable = pgTable(
     acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
     acknowledgeReason: text("acknowledge_reason"),
 
+    // 0061 (applied in production; declared here at 0066 so push stops
+    // dropping them). Nothing in this repository writes them yet; `owasp`
+    // stays the 2021 key.
+    kind: text("kind").notNull().default("code"),
+    ruleId: text("rule_id"),
+    owasp2025: text("owasp_2025"),
+
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("baseline_findings_scan_idx").on(t.scanId),
+    check(
+      "baseline_findings_kind_chk",
+      sql`${t.kind} IN ('code','vulnerable_package','malicious_package','end_of_life','secret')`,
+    ),
     index("baseline_findings_fingerprint_idx").on(t.fingerprint),
     // Mirrors 0035. Declared here too, or `drizzle-kit push` creates the table
     // without it: a dismissal with no stated reason is not auditable.
@@ -139,6 +160,27 @@ export const baselineFindingsTable = pgTable(
     ),
   ],
 );
+
+/**
+ * A run of the security rule pack against its evaluation corpus (0062).
+ * Applied in production and declared here at 0066 so push stops dropping the
+ * table. Nothing in this repository reads or writes it yet.
+ */
+export const securityEvalRunsTable = pgTable("security_eval_runs", {
+  id: serial("id").primaryKey(),
+  rulePackVersion: text("rule_pack_version").notNull(),
+  model: text("model").notNull(),
+  dataAsOf: timestamp("data_as_of", { withTimezone: true }),
+  corpusVersion: text("corpus_version").notNull(),
+  cases: integer("cases").notNull(),
+  detected: integer("detected").notNull(),
+  falsePositives: integer("false_positives").notNull(),
+  results: jsonb("results").notNull().default([]),
+  inputTokens: integer("input_tokens"),
+  outputTokens: integer("output_tokens"),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export type BaselineScan = typeof baselineScansTable.$inferSelect;
 export type BaselineFinding = typeof baselineFindingsTable.$inferSelect;

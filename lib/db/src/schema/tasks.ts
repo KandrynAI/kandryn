@@ -5,6 +5,7 @@ import {
   integer,
   timestamp,
   index,
+  uniqueIndex,
   check,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -76,6 +77,12 @@ export const tasksTable = pgTable(
     index("tasks_user_id_idx").on(t.userId),
     index("tasks_project_id_idx").on(t.projectId),
     index("tasks_parent_id_idx").on(t.parentId),
+    // One row per tracker item per project (0066). Sync inserts with
+    // ON CONFLICT DO NOTHING against it, so two syncs of one project at the
+    // same moment write each item once.
+    uniqueIndex("tasks_project_external_uq")
+      .on(t.projectId, t.externalId)
+      .where(sql`${t.projectId} IS NOT NULL AND ${t.externalId} IS NOT NULL`),
     check(
       "tasks_ac_source_chk",
       sql`${t.acceptanceCriteriaSource} IS NULL OR ${t.acceptanceCriteriaSource} IN ('kandryn', 'jira_field', 'jira_description')`,

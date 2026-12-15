@@ -8,9 +8,12 @@ import {
   numeric,
   index,
   check,
+  foreignKey,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { projectsTable } from "./projects";
+import { teamsTable } from "./teams";
 
 /**
  * Domain context: extracted meaning, with evidence and a review gate (0052).
@@ -85,6 +88,11 @@ export const domainExtractionsTable = pgTable(
   (t) => [
     index("domain_extractions_project_idx").on(t.projectId),
     index("domain_extractions_status_idx").on(t.status),
+    // 0066: owned by the project; the workspace is a hint.
+    foreignKey({ name: "domain_extractions_project_fk", columns: [t.projectId], foreignColumns: [projectsTable.id] })
+      .onDelete("cascade"),
+    foreignKey({ name: "domain_extractions_team_fk", columns: [t.teamId], foreignColumns: [teamsTable.id] })
+      .onDelete("set null"),
     check(
       "domain_extractions_status_valid",
       sql`${t.status} IN ('queued', 'extracting', 'succeeded', 'failed')`,
@@ -157,6 +165,8 @@ export const domainRulesTable = pgTable(
     index("domain_rules_project_idx").on(t.projectId),
     index("domain_rules_status_idx").on(t.status),
     index("domain_rules_fingerprint_idx").on(t.fingerprint),
+    foreignKey({ name: "domain_rules_project_fk", columns: [t.projectId], foreignColumns: [projectsTable.id] })
+      .onDelete("cascade"), // 0066
     check("domain_rules_kind_valid", sql`${t.kind} IN ('rule', 'term', 'entity', 'workflow')`),
     check(
       "domain_rules_status_valid",

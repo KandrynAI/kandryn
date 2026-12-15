@@ -30,10 +30,18 @@ export DATABASE_URL="postgres://postgres@127.0.0.1:55432/seq"
 (cd ../../../../lib/db && pnpm run push --force)       # tables
 psql $DATABASE_URL -f ../../../../docs/db/0038_sequence_guard.sql   # trigger + constraints
 
+export CONFIG_ENCRYPTION_KEY=$(openssl rand -hex 32)   # throwaway; api and hold store dummy agent keys
 cd ../.. && for s in links sequence impact api hold; do
   CLERK_SECRET_KEY=sk_test_x pnpm exec tsx scripts/sequence-verify/$s.ts
 done
 ```
+
+`fixtures.ts` holds the two things every suite's setup now needs. `clearTeams`
+deletes the suite's audit rows before its workspaces, because `audit_log`
+refuses to lose a workspace's rows (0065, RESTRICT); the rule is not relaxed.
+`seedWorkspace` makes the run owner an admin of the workspace and gives the
+workspace dummy agent keys, because creating a run answers 424 without them
+(0046). No model is called: creating a run does not start it.
 
 **Apply `0038` by hand, as above.** `drizzle-kit push` creates the three tables
 but not the immutability trigger — a run on a push-only database will report

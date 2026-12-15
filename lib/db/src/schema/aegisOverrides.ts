@@ -1,7 +1,7 @@
-import { pgTable, serial, integer, text, boolean, timestamp, jsonb, index, check } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, boolean, timestamp, jsonb, index, check, foreignKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { runsTable, type PersistedAegisFinding } from "./runs";
+import { teamsTable } from "./teams";
 
 /**
  * An audited override of a blocked Aegis security gate (0034).
@@ -18,12 +18,13 @@ export const aegisOverridesTable = pgTable(
   "aegis_overrides",
   {
     id: serial("id").primaryKey(),
-    runId: integer("run_id")
-      .notNull()
-      .references((): AnyPgColumn => runsTable.id, { onDelete: "cascade" }),
+    // ON DELETE SET NULL since 0066 (was CASCADE, which deleted every override
+    // with its project's runs). Null means the run was deleted; the findings
+    // are frozen below, so the record still reads correctly.
+    runId: integer("run_id"),
     suggestionId: integer("suggestion_id"),
-    // Plain ints (no Drizzle .references()) to avoid a schema import cycle; the
-    // FKs live in the SQL migration.
+    // project_id has NO foreign key, in SQL or here, whatever this comment
+    // used to say: a decision record must outlive its project.
     projectId: integer("project_id"),
     teamId: integer("team_id"),
 
@@ -74,6 +75,14 @@ export const aegisOverridesTable = pgTable(
     // one Postgres assigned 0034's inline CHECK, so push sees no drift against a
     // database that ran the migration by hand.
     check("aegis_overrides_reason_check", sql`btrim(${t.reason}) <> ''`),
+    // 0034, SQL-only until 0066 declared it here so push stops dropping it.
+    index("aegis_overrides_same_actor_idx").on(t.teamId, t.createdAt.desc().nullsFirst()).where(sql`${t.sameActor}`),
+    // 0066. A workspace that holds override decisions cannot be deleted, the
+    // rule audit_log follows (0065).
+    foreignKey({ name: "aegis_overrides_run_fk", columns: [t.runId], foreignColumns: [runsTable.id] })
+      .onDelete("set null"),
+    foreignKey({ name: "aegis_overrides_team_fk", columns: [t.teamId], foreignColumns: [teamsTable.id] })
+      .onDelete("restrict"),
   ],
 );
 

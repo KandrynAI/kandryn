@@ -8,9 +8,12 @@ import {
   numeric,
   index,
   check,
+  foreignKey,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { repositoriesTable } from "./repositories";
+import { teamsTable } from "./teams";
 
 /**
  * The whole-repository code review (0051).
@@ -86,6 +89,11 @@ export const reviewScansTable = pgTable(
       "review_scans_status_valid",
       sql`${t.status} IN ('queued', 'scanning', 'succeeded', 'failed')`,
     ),
+    // 0066. project_id deliberately has no key, as on baseline_scans.
+    foreignKey({ name: "review_scans_repository_fk", columns: [t.repositoryId], foreignColumns: [repositoriesTable.id] })
+      .onDelete("cascade"),
+    foreignKey({ name: "review_scans_team_fk", columns: [t.teamId], foreignColumns: [teamsTable.id] })
+      .onDelete("set null"),
   ],
 );
 

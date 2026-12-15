@@ -3,6 +3,7 @@
 import { db, projectsTable, tasksTable, teamsTable, workItemLinksTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
 import { reconcileTrackerLinks } from "../../src/services/syncService.js";
+import { clearTeams } from "./fixtures.js";
 
 const U = "u1";
 let pass = 0, fail = 0;
@@ -15,7 +16,7 @@ async function seed() {
   await db.delete(workItemLinksTable);
   await db.delete(tasksTable);
   await db.delete(projectsTable);
-  await db.delete(teamsTable);
+  await clearTeams();
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: U }).returning();
   const [proj] = await db.insert(projectsTable)
     .values({ userId: U, name: "P", plmProvider: "jira", plmProjectKey: "PAY", teamId: team.id }).returning();

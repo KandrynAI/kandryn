@@ -379,17 +379,19 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
 
   // Pass 1: upsert every item.
   for (const item of items) {
-    const prior = byExternal.get(item.externalId);
-    // What the item should hold after this sync (0057): Jira's criteria win,
-    // a null from Jira clears only criteria that came from Jira.
-    const criteria = mergeCriteria(
-      project.plmProvider,
-      prior
-        ? { text: prior.acceptanceCriteria, source: prior.acceptanceCriteriaSource ?? null }
-        : { text: null, source: null },
-      { text: item.acceptanceCriteria, source: item.acceptanceCriteriaSource },
-    );
+    let prior = byExternal.get(item.externalId);
     if (!prior) {
+      // What a new item holds (0057): Jira's criteria, or none.
+      const criteria = mergeCriteria(
+        project.plmProvider,
+        { text: null, source: null },
+        { text: item.acceptanceCriteria, source: item.acceptanceCriteriaSource },
+      );
+      // ON CONFLICT DO NOTHING against tasks_project_external_uq (0066): a sync
+      // of this project running at the same moment may insert this item
+      // between our read above and this write. No conflict target on purpose:
+      // before 0066 is applied there is no unique index to name, and the
+      // insert behaves exactly as it did.
       const [inserted] = await db
         .insert(tasksTable)
         .values({
@@ -410,11 +412,40 @@ export async function syncProject(userId: string, projectId: number): Promise<Sy
           plmUpdatedAt: item.plmUpdatedAt,
           plmRank: item.rank,
         })
+        .onConflictDoNothing()
         .returning();
-      byExternal.set(item.externalId, inserted);
-      summary.created++;
-      continue;
+      if (inserted) {
+        byExternal.set(item.externalId, inserted);
+        summary.created++;
+        continue;
+      }
+      // The other sync won. Treat its row as the prior one, so this sync
+      // updates it like any existing item instead of writing a second copy.
+      const [raced] = await db
+        .select()
+        .from(tasksTable)
+        .where(
+          and(
+            eq(tasksTable.projectId, projectId),
+            eq(tasksTable.userId, userId),
+            eq(tasksTable.externalId, item.externalId),
+          ),
+        );
+      if (!raced) {
+        summary.unchanged++;
+        continue;
+      }
+      prior = raced;
+      byExternal.set(item.externalId, raced);
     }
+
+    // What the item should hold after this sync (0057): Jira's criteria win,
+    // a null from Jira clears only criteria that came from Jira.
+    const criteria = mergeCriteria(
+      project.plmProvider,
+      { text: prior.acceptanceCriteria, source: prior.acceptanceCriteriaSource ?? null },
+      { text: item.acceptanceCriteria, source: item.acceptanceCriteriaSource },
+    );
 
     // Skip if the PLM hasn't changed since we last saw it.
     const priorPlm = prior.plmUpdatedAt ? new Date(prior.plmUpdatedAt).getTime() : 0;

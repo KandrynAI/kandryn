@@ -1,4 +1,5 @@
-import { pgTable, serial, text, integer, boolean, timestamp, index, unique } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, boolean, timestamp, index, unique, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export type TeamPlan = "free" | "pro" | "max" | "enterprise";
 export type TeamRole = "admin" | "member";
@@ -60,7 +61,14 @@ export const teamsTable = pgTable(
     allowPersonalCredentials: boolean("allow_personal_credentials").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("teams_owner_idx").on(t.ownerUserId)],
+  (t) => [
+    index("teams_owner_idx").on(t.ownerUserId),
+    // 0038, declared here (0066) so push stops dropping it.
+    check(
+      "teams_sequence_policy_check",
+      sql`${t.sequencePolicy} IS NULL OR ${t.sequencePolicy} IN ('off','warn','admin_override_only')`,
+    ),
+  ],
 );
 
 export const teamMembersTable = pgTable(

@@ -967,7 +967,7 @@ router.get("/reports/security-posture", async (req, res): Promise<void> => {
             .select({ runId: aegisOverridesTable.runId })
             .from(aegisOverridesTable)
             .where(inArray(aegisOverridesTable.runId, blockedRuns.map((r) => r.id)))
-        ).map((o) => o.runId)
+        ).flatMap((o) => (o.runId == null ? [] : [o.runId]))
       : [],
   );
 
@@ -1105,7 +1105,7 @@ router.get("/reports/executive", async (req, res): Promise<void> => {
             .select({ runId: aegisOverridesTable.runId })
             .from(aegisOverridesTable)
             .where(inArray(aegisOverridesTable.runId, runIds))
-        ).map((o) => o.runId)
+        ).flatMap((o) => (o.runId == null ? [] : [o.runId]))
       : [],
   );
   const plans = runIds.length

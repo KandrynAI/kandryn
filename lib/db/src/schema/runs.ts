@@ -1,9 +1,10 @@
-import { pgTable, serial, text, integer, bigint, boolean, timestamp, index, jsonb, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, bigint, boolean, timestamp, index, jsonb, foreignKey, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { projectsTable } from "./projects";
 import { tasksTable } from "./tasks";
+import { repositoriesTable } from "./repositories";
 
 export type RunStatus =
   | "scheduled"
@@ -149,7 +150,8 @@ export const runsTable = pgTable(
       .notNull()
       .references(() => tasksTable.id, { onDelete: "cascade" }),
     // The repository this run targets, snapshotted at creation from the project's
-    // binding (0020). Plain int (FK in SQL) so execution and commit read one fixed
+    // binding (0020). The FK (runs_repository_id_fkey, ON DELETE SET NULL) is
+    // declared in the table config below, under 0020's name, so execution and commit read one fixed
     // repo instead of re-deriving — closing the mid-flight rebinding window and
     // making "which repo did this run touch" answerable from the row. Nullable
     // only for legacy rows the backfill could not resolve.
@@ -273,6 +275,17 @@ export const runsTable = pgTable(
     index("runs_agent_key_source_idx")
       .on(t.userId, t.createdAt)
       .where(sql`agent_key_source = 'kandryn'`),
+    // 0020's key, declared here (0066) so push stops dropping it.
+    foreignKey({ name: "runs_repository_id_fkey", columns: [t.repositoryId], foreignColumns: [repositoriesTable.id] })
+      .onDelete("set null"),
+    // Project-scoped reads, newest first (0066).
+    // Plain SQL DESC means NULLS FIRST; Drizzle's .desc() alone is NULLS LAST.
+    index("runs_project_created_idx").on(t.projectId, t.createdAt.desc().nullsFirst()),
+    // SQL-only until 0066 declared them, so push stops dropping them.
+    index("runs_review_status_idx").on(t.reviewStatus).where(sql`${t.reviewStatus} IS NOT NULL`), // 0009
+    index("runs_security_gate_idx").on(t.securityGate).where(sql`${t.securityGate} IS NOT NULL`), // 0014
+    index("runs_parent_run_id_idx").on(t.parentRunId).where(sql`${t.parentRunId} IS NOT NULL`), // 0016
+    index("runs_run_by_idx").on(t.runByUserId).where(sql`${t.runByUserId} IS NOT NULL`), // 0017
   ],
 );
 

@@ -161,7 +161,11 @@ export const suggestionsTable = pgTable(
     previewStatus: text("preview_status").$type<PersistedPreviewStatus | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("suggestions_run_id_idx").on(t.runId)],
+  (t) => [
+    index("suggestions_run_id_idx").on(t.runId),
+    // 0007, SQL-only until 0066 declared it here so push stops dropping it.
+    index("suggestions_test_cases_idx").using("gin", t.testCases),
+  ],
 );
 
 export const insertSuggestionSchema = createInsertSchema(suggestionsTable).omit({

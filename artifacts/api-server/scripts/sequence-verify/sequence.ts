@@ -6,6 +6,7 @@ import {
 } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { analyzeWorkItem, projectRunOrder, type SequenceActor } from "../../src/services/sequenceService.js";
+import { clearTeams } from "./fixtures.js";
 
 const U = "u1";
 let pass = 0, fail = 0;
@@ -18,7 +19,7 @@ async function reset(policy: string | null = null) {
   await db.delete(sequenceChecksTable); await db.delete(workItemLinksTable);
   await db.delete(suggestionFilesTable); await db.delete(suggestionsTable);
   await db.delete(runsTable); await db.delete(tasksTable);
-  await db.delete(projectsTable); await db.delete(teamMembersTable); await db.delete(teamsTable);
+  await db.delete(projectsTable); await db.delete(teamMembersTable); await clearTeams();
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: U, sequencePolicy: policy as never }).returning();
   const [proj] = await db.insert(projectsTable).values({
     userId: U, name: "P", plmProvider: "jira", plmProjectKey: "PAY", teamId: team.id,
