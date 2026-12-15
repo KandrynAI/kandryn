@@ -378,8 +378,15 @@ export interface DiffViewerProps {
   suggestions: RunSuggestion[];
   committedId: number | null;
   committingId: number | null;
-  /** Set by the parent when a commit failed because the branch moved (1.5). */
+  /** Set by the parent when a commit was refused because a file it edits changed (1.5). */
   staleMessage?: string | null;
+  /** What to do about it, from the server (failureCopy). */
+  staleAction?: string | null;
+  /** The file the refused commit stopped on. */
+  stalePath?: string | null;
+  /** Regenerate the change from the current plan; offered in place of Re-run when given. */
+  onRegenerate?: () => void;
+  regenerating?: boolean;
   /** `override` forces a commit past a failed coherence check (Phase 3). */
   onCommit: (s: RunSuggestion, override?: boolean) => void;
   onReRun?: () => void;
@@ -419,6 +426,10 @@ export function DiffViewer({
   committedId,
   committingId,
   staleMessage,
+  staleAction,
+  stalePath,
+  onRegenerate,
+  regenerating,
   onCommit,
   onReRun,
   rerunning,
@@ -769,7 +780,15 @@ export function DiffViewer({
       {staleMessage && (
         <div style={{ marginTop: 12, border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "10px 14px" }}>
           <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5 }}>{staleMessage}</div>
-          {onReRun && (
+          {stalePath && (
+            <div style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-ink-2)", marginTop: 4, wordBreak: "break-all" }}>{stalePath}</div>
+          )}
+          {staleAction && <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4 }}>{staleAction}</div>}
+          {onRegenerate ? (
+            <button className="bm-ghost" onClick={onRegenerate} disabled={regenerating} style={{ marginTop: 8 }}>
+              {regenerating ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Regenerate
+            </button>
+          ) : onReRun && (
             <button className="bm-ghost" onClick={onReRun} disabled={rerunning} style={{ marginTop: 8 }}>
               {rerunning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Re-run this item
             </button>

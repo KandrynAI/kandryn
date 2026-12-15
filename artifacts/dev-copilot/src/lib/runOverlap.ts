@@ -1,0 +1,106 @@
+/**
+ * The "Worth checking" note: other runs on the same repository that change
+ * the same files as this one. Information only. It never blocks a run, a plan
+ * or a commit, and nothing here is a gate.
+ *
+ * The server decides which runs are listed (only runs the viewer may read)
+ * from what Kandryn stores; this file only words them. Pure, so it can be
+ * tested (a .tsx cannot be).
+ */
+import type { RunOverlap, RunPlan, RevisionFileInput } from "@/services/api";
+
+export const OVERLAP_TITLE = "Worth checking";
+
+/**
+ * What the note cannot see, said once under it, so nobody reads an absent
+ * note as "nothing else touches these files".
+ */
+export const OVERLAP_LIMITS =
+  "Kandryn compares the files its own runs plan and change on this repository. Changes made outside Kandryn are not included.";
+
+/** How often the run page re-reads while a note is showing and nothing else is moving. */
+export const OVERLAP_POLL_MS = 15_000;
+
+const STATE_LABEL: Record<RunOverlap["state"], string> = {
+  running: "Running now",
+  parked: "Waiting on a decision",
+  awaiting_commit: "Finished, not committed yet",
+  pull_request: "Pull request open",
+};
+
+export function overlapStateLabel(state: RunOverlap["state"]): string {
+  return STATE_LABEL[state] ?? "Active";
+}
+
+export function hasOverlaps(list: RunOverlap[] | null | undefined): list is RunOverlap[] {
+  return Array.isArray(list) && list.length > 0;
+}
+
+/** The line above the list. */
+export function overlapIntro(count: number): string {
+  return count === 1
+    ? "Another run on this repository changes some of the same files. Nothing is blocked; check with them before you commit."
+    : `${count} other runs on this repository change some of the same files. Nothing is blocked; check with them before you commit.`;
+}
+
+/** "PAY-12 Add refund limit" or "#34 Add refund limit" when the item has no tracker key. */
+export function overlapItemLabel(o: RunOverlap): string {
+  return `${o.workItem.externalId ?? `#${o.workItem.id}`} ${o.workItem.title}`;
+}
+
+/** "Started by Dana · Pull request open" */
+export function overlapMeta(o: RunOverlap): string {
+  return `Started by ${o.startedByMe ? "you" : o.startedBy} · ${overlapStateLabel(o.state)}`;
+}
+
+/** The shared paths, plus "and N more" when the server capped the list. */
+export function overlapFiles(o: RunOverlap): { paths: string[]; more: string | null } {
+  return {
+    paths: o.sharedFiles,
+    more: o.moreFiles > 0 ? `and ${o.moreFiles} more ${o.moreFiles === 1 ? "file" : "files"}` : null,
+  };
+}
+
+/** The board marker's hover text: one line per other run. */
+export function overlapTooltip(list: RunOverlap[]): string {
+  return [
+    "Shares files with other runs:",
+    ...list.map((o) => {
+      const n = o.sharedFiles.length + o.moreFiles;
+      return `${overlapItemLabel(o)} (${overlapMeta(o)}; ${n} shared ${n === 1 ? "file" : "files"})`;
+    }),
+  ].join("\n");
+}
+
+/** The failure code a commit returns when a file it edits changed since the run read it. */
+export const COMMIT_FILE_CHANGED = "commit_file_changed";
+
+export function isCommitFileChanged(body: unknown): boolean {
+  if (body == null || typeof body !== "object") return false;
+  const f = (body as { failure?: unknown }).failure;
+  return f != null && typeof f === "object" && (f as { code?: unknown }).code === COMMIT_FILE_CHANGED;
+}
+
+/** The file the refused commit stopped on, when the server named one. */
+export function changedPath(body: unknown): string | null {
+  if (body == null || typeof body !== "object") return null;
+  const p = (body as { path?: unknown }).path;
+  return typeof p === "string" && p.length > 0 ? p : null;
+}
+
+/**
+ * Regenerate after a refused commit: the current plan, unchanged, as a new
+ * revision, so the agents build the same change against the latest code.
+ * Null when there is no plan to regenerate from (the page offers Re-run).
+ */
+export function regenerateFiles(plan: RunPlan | null | undefined): RevisionFileInput[] | null {
+  if (!plan || plan.status === "failed" || plan.files.length === 0) return null;
+  return plan.files.map((f) => ({
+    op: f.op,
+    path: f.filePath,
+    rationale: f.rationale,
+    ...(f.symbols && f.symbols.length > 0 ? { symbols: f.symbols } : {}),
+    ...(f.addedByUser ? { addedByUser: true } : {}),
+    ...(f.addedSource ? { addedSource: f.addedSource } : {}),
+  }));
+}

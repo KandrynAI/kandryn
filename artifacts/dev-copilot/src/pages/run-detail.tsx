@@ -23,6 +23,8 @@ import { isJiraItem, veriaCoverageNote } from "@/lib/acceptanceCriteria";
 import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originLabel, partialLines } from "@/lib/securityScanView";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
+import { OverlapNote } from "@/components/runs/OverlapNote";
+import { OVERLAP_POLL_MS, changedPath, hasOverlaps, isCommitFileChanged, regenerateFiles } from "@/lib/runOverlap";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
 
@@ -41,6 +43,7 @@ import {
   reRunItem,
   runReview,
   approveRunPlan,
+  reviseRunPlan,
   rejectRunPlan,
   runAegisScan,
   runNarratia,
@@ -143,7 +146,10 @@ export default function RunDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [committingId, setCommittingId] = useState<number | null>(null);
-  const [staleError, setStaleError] = useState<string | null>(null);
+  // A commit refused because a file it edits changed after the run read it:
+  // the server's sentence and action, and the file it stopped on.
+  const [staleError, setStaleError] = useState<{ sentence: string; action: string; path: string | null } | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
   const [editPlanOpen, setEditPlanOpen] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -254,7 +260,11 @@ export default function RunDetailPage() {
       // Someone else is doing something on this run (TA-5): keep reading until
       // it finishes, so the held button comes back on its own.
       othersBusy(data.busy);
-    if (!active) return;
+    // Other runs on this repository change the same files: re-read slowly so
+    // the note updates when one of them commits, finishes or ends.
+    const watchOverlaps = hasOverlaps(data.overlaps);
+    if (!active && !watchOverlaps) return;
+    const pollMs = active ? POLL_MS : OVERLAP_POLL_MS;
     // Interval, not a one-shot timeout: a single failed poll leaves `data`
     // unchanged, so this effect does not re-run — a timeout would never be
     // rescheduled and polling would silently die, freezing the page on a stale
@@ -264,7 +274,7 @@ export default function RunDetailPage() {
     // so returning to the tab shows current state rather than waiting a tick.
     let id: ReturnType<typeof setInterval> | null = null;
     const start = () => {
-      if (id === null) id = setInterval(() => load(true), POLL_MS);
+      if (id === null) id = setInterval(() => load(true), pollMs);
     };
     const stop = () => {
       if (id !== null) {
@@ -371,12 +381,14 @@ export default function RunDetailPage() {
       toast({ title: "Committed & PR opened", description: res.prUrl });
       await load(true);
     } catch (err) {
-      // The commit path returns 409 for three cases: the branch moved since the
-      // run (1.5), the suggestion couldn't be applied, or another commit already
-      // landed. Staleness gets its own banner; the rest resync to committed state.
-      if (err instanceof ApiError && err.status === 409 && err.message.startsWith("The branch changed")) {
-        setStaleError(err.message);
-        toast({ title: "Branch changed — re-run to regenerate.", variant: "destructive" });
+      // The commit path returns 409 for three cases: a file it edits changed
+      // since the run read it, the suggestion couldn't be applied, or another
+      // commit already landed. A changed file gets its own amber banner with
+      // Regenerate, worded by the server (failureCopy); nothing was written.
+      if (err instanceof ApiError && err.status === 409 && isCommitFileChanged(err.body)) {
+        const f = failureFromBody(err.body);
+        if (f) setStaleError({ sentence: f.sentence, action: f.action, path: changedPath(err.body) });
+        toast({ title: "Not committed", description: f?.sentence });
       } else if (err instanceof ApiError && err.status === 409 && err.message.startsWith("This suggestion failed the coherence check")) {
         toast({ title: "Coherence check failed", description: err.message, variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 409) {
@@ -391,6 +403,24 @@ export default function RunDetailPage() {
       }
     } finally {
       setCommittingId(null);
+    }
+  };
+
+  // Regenerate after a refused commit: the same plan as a new revision, so the
+  // agents build the change again against the latest code.
+  const onRegenerate = async () => {
+    const files = regenerateFiles(data?.plan);
+    if (!files) return;
+    setRegenerating(true);
+    try {
+      await reviseRunPlan(runId, files);
+      setStaleError(null);
+      toast({ title: "Regenerating", description: "The agents are building the change again against the latest code." });
+      await load(true);
+    } catch (err) {
+      toast({ title: "Could not regenerate", description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : "Something went wrong." });
+    } finally {
+      setRegenerating(false);
     }
   };
 
@@ -604,6 +634,7 @@ export default function RunDetailPage() {
           )}
         </p>
         <div style={{ marginTop: 12 }}>{planNode("full")}</div>
+        <div style={{ marginTop: 12 }}><OverlapNote overlaps={data.overlaps} /></div>
         {caps.decidePlan ? (
           <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
             {caps.decidePlan && (
@@ -833,6 +864,7 @@ export default function RunDetailPage() {
         ) : inProgress ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {run.status !== "scheduled" && planNode("full")}
+            {run.status !== "scheduled" && planReady && <OverlapNote overlaps={data.overlaps} />}
             {run.status !== "scheduled" && planFailedNode}
             {run.status === "scheduled" ? (
               <div style={{ border: "1px solid var(--c-border)", borderRadius: 6, background: "var(--c-surface)", padding: "14px 16px" }}>
@@ -878,12 +910,18 @@ export default function RunDetailPage() {
           <div>
             {planNode("summary")}
             <ConfidenceStrip suggestions={suggestions} />
+            {/* Again before commit: who else changes these files (never a gate). */}
+            <OverlapNote overlaps={data.overlaps} />
             <HeldNote text={commitHeld} />
             <DiffViewer
               suggestions={ordered}
               committedId={committedId}
               committingId={committingId ?? (commitHeld ? -1 : null)}
-              staleMessage={staleError}
+              staleMessage={staleError ? staleError.sentence : null}
+              staleAction={staleError?.action ?? null}
+              stalePath={staleError?.path ?? null}
+              onRegenerate={caps.act && !commitHeld && regenerateFiles(plan) ? onRegenerate : undefined}
+              regenerating={regenerating}
               onCommit={onCommit}
               onReRun={canReRun ? onReRun : undefined}
               rerunning={rerunning}

@@ -75,6 +75,8 @@ export class RunError extends Error {
     public status = 400,
     /** The fixed refusal copy when a connection is missing (TA-3). */
     public failure: FailureCopy | null = null,
+    /** Extra fields for the response, never raw error text: the file a stale commit stopped on. */
+    public details: { path?: string } | null = null,
   ) {
     super(message);
     this.name = "RunError";
@@ -1236,12 +1238,15 @@ export async function commitFromSuggestion(
     azureReposToken: creds.azureReposToken,
   });
   // Re-check staleness against the current branch before committing (1.5).
+  // Nothing has been written to the repository or the run at this point. The
+  // strict re-application in resolveCommitFiles is unchanged: a stored edit
+  // that no longer matches exactly once is refused, never remapped.
   const resolved = await resolveCommitFiles(sugFiles, (p) => git.fetchFileWithSha(p));
   if (!resolved.ok) {
-    throw new RunError(
-      `${STALE_BRANCH_MESSAGE} ${resolved.path} moved (${resolved.reason}). Re-run to regenerate against the latest code.`,
-      409,
-    );
+    // The reason is the patch engine's own text: logged with the run id, never sent.
+    logger.warn({ runId, suggestionId, path: resolved.path, reason: resolved.reason }, "Commit refused: a file changed since the run read it");
+    const failure = describeFailure("commit_file_changed");
+    throw new RunError(failure.sentence, 409, failure, { path: resolved.path });
   }
   const branchName = `task/${workItem.id}`;
   // Refuse before writing, with the remedy. This is the exact failure seen on

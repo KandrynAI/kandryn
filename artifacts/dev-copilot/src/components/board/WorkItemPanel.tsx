@@ -5,6 +5,7 @@ import { X, ExternalLink, ChevronRight, Play, Clock } from "lucide-react";
 import { fetchRunsForItem, type WorkItem, type Run } from "@/services/api";
 import { JIRA_CRITERIA_HINT, criteriaSourceLabel, isJiraItem } from "@/lib/acceptanceCriteria";
 import { activeRunReason } from "@/lib/capabilities";
+import { OverlapNote } from "@/components/runs/OverlapNote";
 
 interface WorkItemPanelProps {
   item: WorkItem | null;
@@ -162,6 +163,9 @@ function PanelInner({ item, onClose, onRun, onSchedule, canAct }: WorkItemPanelP
               </a>
             )}
           </div>
+
+          {/* Other runs on the repository that change the same files (never a gate). */}
+          <OverlapNote overlaps={item.overlaps} compact />
 
           {hr}
 

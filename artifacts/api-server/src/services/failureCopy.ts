@@ -106,6 +106,8 @@ export type FailureCode =
   | "cancel_not_allowed"
   | "already_committed"
   | "run_not_ready"
+  // A commit refused because a file it edits changed after the run read it.
+  | "commit_file_changed"
   | "unknown";
 
 export interface FailureCopy {
@@ -202,7 +204,7 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     action: "Update the Git token in Settings, then re-run.",
   },
   stale_branch: {
-    sentence: "The branch changed while this run was in progress.",
+    sentence: "A file this change edits was changed in the repository after the run read it, so the change could not be committed.",
     action: RERUN,
   },
   run_timed_out: {
@@ -415,6 +417,11 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   run_not_ready: {
     sentence: "This run is still working, so that cannot be done yet.",
     action: "Wait for it to finish, then try again.",
+  },
+  commit_file_changed: {
+    sentence:
+      "A file this change edits was changed or removed in the repository after the run read it, and the edit no longer fits. Nothing was committed.",
+    action: "Regenerate to build the change against the latest code.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

@@ -68,6 +68,7 @@ import {
   releaseRunAction,
   releaseRunActionAny,
 } from "../services/runClaims.js";
+import { runOverlaps, type OverlapView } from "../services/overlapService.js";
 import { actionBusyFailure, runActiveFailure } from "../services/failureCopy.js";
 
 const router: IRouter = Router();
@@ -515,6 +516,14 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
 
   const detailFiles = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   const plan = await loadRunPlanDTO(run.id);
+  // Other runs on the same repository that name the same files (information
+  // only, never a gate). A failure leaves the page as it was.
+  let overlaps: OverlapView[] = [];
+  try {
+    overlaps = await runOverlaps(req.userId, run);
+  } catch (err) {
+    req.log.warn({ err, runId: run.id }, "Run file overlap check failed");
+  }
   res.json({
     run: publicRun(run),
     suggestions: suggestions.map((s) => ({
@@ -545,6 +554,7 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     // so the page can disable a button another person is already pressing.
     busy: await busyMap(run.id, req.userId),
     startedBy: await displayName(runStarter(run)),
+    overlaps,
   });
 });
 
@@ -1131,7 +1141,11 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
     res.json(result);
   } catch (err) {
     if (err instanceof RunError) {
-      res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
+      res.status(err.status).json({
+        error: err.message,
+        ...(err.failure ? { failure: err.failure } : {}),
+        ...(err.details ?? {}),
+      });
       return;
     }
     throw err;

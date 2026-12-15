@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, Link, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { RefreshCw, ExternalLink, Plus, Clock, GitFork, Loader2, Check, X } from "lucide-react";
+import { RefreshCw, ExternalLink, Plus, Clock, GitFork, Loader2, Check, X, Files } from "lucide-react";
 import { RunPanel } from "@/components/runs/RunPanel";
 import { NewItemDialog } from "@/components/workitems/NewItemDialog";
 import { BreakdownDialog } from "@/components/workitems/BreakdownDialog";
@@ -11,6 +11,7 @@ import { RunOrderView } from "@/components/board/RunOrderView";
 import { useTopBarActions } from "@/context/TopBarContext";
 import { useRightPanel } from "@/context/RightPanelContext";
 import { activeRunReason, emptyBoardMessage, projectCaps } from "@/lib/capabilities";
+import { hasOverlaps, overlapTooltip } from "@/lib/runOverlap";
 import {
   fetchProject,
   fetchProjectWorkItems,
@@ -514,6 +515,30 @@ function WorkItemCard({
           >
             Waits on {waitsOn[0]}
             {waitsOn.length > 1 ? ` +${waitsOn.length - 1}` : ""}
+          </span>
+        )}
+        {/* This item's runs change files another run on the repository also
+            changes. Amber, information only; the detail is in the panel. */}
+        {hasOverlaps(item.overlaps) && (
+          <span
+            title={overlapTooltip(item.overlaps)}
+            aria-label={overlapTooltip(item.overlaps)}
+            style={{
+              marginLeft: waitsOn.length > 0 ? 0 : "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 3,
+              fontSize: "var(--fs-xs)",
+              color: "var(--c-amber)",
+              border: "1px solid var(--c-amber)",
+              background: "var(--c-amber-bg)",
+              borderRadius: 3,
+              padding: "0 4px",
+              flexShrink: 0,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <Files size={10} aria-hidden />Shares files
           </span>
         )}
       </div>

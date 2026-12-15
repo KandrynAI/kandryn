@@ -300,6 +300,23 @@ export interface WorkItem {
   updatedAt: string;
   /** The run queued or running on this item, and who started it (TA-5). Board list only. */
   activeRun?: ActiveRun | null;
+  /** Other runs on the same repository that change the same files as this item's runs. Board list only. */
+  overlaps?: RunOverlap[];
+}
+
+/**
+ * Another run on the same repository that names at least one of the same
+ * files. Information only: it never blocks anything. Display names only.
+ */
+export interface RunOverlap {
+  runId: number;
+  workItem: { id: number; externalId: string | null; title: string };
+  startedBy: string;
+  startedByMe: boolean;
+  state: 'running' | 'parked' | 'awaiting_commit' | 'pull_request';
+  sharedFiles: string[];
+  /** Shared files beyond the ones listed. */
+  moreFiles: number;
 }
 
 export function fetchProjects(): Promise<Project[]> {
@@ -809,6 +826,8 @@ export interface RunDetail {
   busy?: RunBusy;
   /** The display name of the person who started the run (TA-5). */
   startedBy?: string | null;
+  /** Other runs on the same repository that change the same files. */
+  overlaps?: RunOverlap[];
 }
 
 /**
