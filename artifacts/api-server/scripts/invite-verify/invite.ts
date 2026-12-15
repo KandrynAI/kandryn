@@ -36,12 +36,14 @@ import {
   InviteRefusal,
   lookupInvite,
   pendingInvitesFor,
+  previewInvite,
   renewInviteIfExpired,
   setTeamIntegration,
 } from "../../src/services/teamService.js";
 import { saveConfigs } from "../../src/services/configService.js";
 import { CredentialEncryptionUnavailable } from "../../src/services/configCrypto.js";
 import teamsRouter from "../../src/routes/teams.js";
+import invitePreviewRouter from "../../src/routes/invitePreview.js";
 import { getTeamForUser as activeTeam } from "../../src/services/teamService.js";
 
 const PREFIX = "inv-verify-";
@@ -280,6 +282,59 @@ async function main() {
     );
   } finally {
     server.close();
+  }
+
+  // ── The signed-out landing page: the real public router, no auth at all ──
+  {
+    const pub = express();
+    pub.use(express.json());
+    const silent = pino({ level: "silent" });
+    pub.use((req, _res, next) => {
+      (req as unknown as { log: typeof silent }).log = silent;
+      next();
+    });
+    pub.use(invitePreviewRouter);
+    const pubServer = pub.listen(0);
+    const pubPort = (pubServer.address() as AddressInfo).port;
+    const preview = async (token: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${pubPort}/invites/preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      return { status: res.status, text: await res.text() };
+    };
+    try {
+      const open = await createInvite(teamA, U.ownerA, "landing@example.com", "member");
+      const shown = await preview(open.token);
+      check(
+        "a signed-out visitor sees the workspace name of an open invite, and nothing else",
+        shown.status === 200 && JSON.stringify(JSON.parse(shown.text)) === JSON.stringify({ teamName: PREFIX + "alpha" }),
+        shown.text,
+      );
+      check("…the email and role are not in the answer", !shown.text.includes("landing@") && !shown.text.includes("member"));
+      // inv was accepted above; make an expired one.
+      const old = await createInvite(teamA, U.ownerA, "old.landing@example.com", "member");
+      await db.update(teamInvitesTable).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(teamInvitesTable.id, old.id));
+      const used = await preview(inv.token);
+      const expired = await preview(old.token);
+      const unknown = await preview("0".repeat(64));
+      check(
+        "used, expired and unknown links get one identical answer",
+        used.status === 404 && used.text === expired.text && used.text === unknown.text,
+        `${used.status}/${expired.status}/${unknown.status}`,
+      );
+      check("…which names no workspace", !used.text.includes("alpha") && !expired.text.includes("alpha"));
+      check("previewInvite agrees directly", (await previewInvite(open.token))?.teamName === PREFIX + "alpha" && (await previewInvite(old.token)) === null);
+      // The landing page changes nothing: the open invite is still open, and
+      // accepting still needs the matching verified email.
+      check(
+        "previewing does not accept, and the email check still holds",
+        (await refusal(acceptInvite({ token: open.token }, U.wrong, ["someone.else@example.com"]))) === "invite_email_mismatch",
+      );
+    } finally {
+      pubServer.close();
+    }
   }
 
   // ── No encryption key: credentials are refused, nothing written ──────────

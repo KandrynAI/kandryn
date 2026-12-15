@@ -4,6 +4,7 @@ import {
   acceptRefusal,
   emailMatches,
   inviteStatus,
+  invitePreview,
   inviteUrl,
   INVITE_REFUSAL_STATUS,
   INVITE_TTL_MS,
@@ -75,4 +76,24 @@ test("every refusal has an HTTP status and failureCopy words", () => {
 test("the invite link is built in one shape and encodes the token", () => {
   assert.equal(inviteUrl("https://app.kandryn.com/", "a b"), "https://app.kandryn.com/invite?token=a%20b");
   assert.equal(inviteUrl("https://app.kandryn.com", "tok"), "https://app.kandryn.com/invite?token=tok");
+});
+
+test("the landing page preview: the workspace name of an open invite, nothing else", () => {
+  const now = new Date("2026-12-15T12:00:00Z");
+  const open = { email: "a@example.com", expiresAt: new Date("2026-12-20T00:00:00Z"), acceptedAt: null };
+  const preview = invitePreview({ invite: open, teamName: "Acme" }, now);
+  assert.deepEqual(preview, { teamName: "Acme" });
+  // Only the name: no email, role or date can ride along.
+  assert.deepEqual(Object.keys(preview ?? {}), ["teamName"]);
+});
+
+test("the landing page preview: unknown, used and expired are all null", () => {
+  const now = new Date("2026-12-15T12:00:00Z");
+  const used = { email: "a@example.com", expiresAt: new Date("2026-12-20T00:00:00Z"), acceptedAt: new Date("2026-12-14T00:00:00Z") };
+  const expired = { email: "a@example.com", expiresAt: new Date("2026-12-15T11:59:59Z"), acceptedAt: null };
+  const expiresNow = { email: "a@example.com", expiresAt: now, acceptedAt: null };
+  assert.equal(invitePreview(null, now), null);
+  assert.equal(invitePreview({ invite: used, teamName: "Acme" }, now), null);
+  assert.equal(invitePreview({ invite: expired, teamName: "Acme" }, now), null);
+  assert.equal(invitePreview({ invite: expiresNow, teamName: "Acme" }, now), null);
 });

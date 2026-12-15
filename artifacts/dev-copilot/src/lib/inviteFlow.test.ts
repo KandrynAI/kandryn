@@ -15,6 +15,11 @@ import {
   noWorkspaceDestination,
   signUpUrlFor,
   INVITE_STATE_COPY,
+  INVITE_LANDING_COPY,
+  inviteLandingLinks,
+  inviteLandingState,
+  inviteRouteView,
+  signInUrlFor,
 } from "./inviteFlow.ts";
 
 const origin = "https://app.kandryn.com";
@@ -129,4 +134,92 @@ test("the accept page names the workspace and no longer promises a switcher", ()
   assert.doesNotMatch(page, /switch between/i);
   assert.doesNotMatch(page, /a Kandryn team/);
   assert.match(page, /lookup\.teamName/);
+});
+
+// ── The invite landing page (signed out) ─────────────────────────────────────
+
+const signedOut = { isLoaded: true, isSignedIn: false };
+const signedIn = { isLoaded: true, isSignedIn: true };
+
+test("a signed-out visitor with an invite link sees the landing page, with the workspace name", () => {
+  assert.equal(inviteRouteView(signedOut, "?token=abc123"), "landing");
+  const state = inviteLandingState({ status: 200, teamName: "Acme Claims" });
+  assert.deepEqual(state, { kind: "ready", teamName: "Acme Claims" });
+  assert.equal(INVITE_LANDING_COPY.invited("Acme Claims"), "You've been invited to join Acme Claims");
+  // Two buttons, with the words asked for.
+  assert.equal(INVITE_LANDING_COPY.createAccount, "Create your account");
+  assert.equal(INVITE_LANDING_COPY.haveAccount, "I already have an account");
+});
+
+test("a signed-in visitor skips the landing page and goes straight to accept", () => {
+  assert.equal(inviteRouteView(signedIn, "?token=abc123"), "accept");
+  assert.equal(inviteRouteView(signedIn, ""), "accept");
+  // Until Clerk has loaded, neither page is shown.
+  assert.equal(inviteRouteView({ isLoaded: false, isSignedIn: undefined }, "?token=abc123"), "loading");
+  // Signed out with no token: there is nothing to land on, so sign in as before.
+  assert.equal(inviteRouteView(signedOut, ""), "sign-in");
+  assert.equal(inviteRouteView(signedOut, "?token=%20"), "sign-in");
+});
+
+test("an expired, used or unknown link shows one plain message and nothing about the workspace", () => {
+  // The server answers all three with one identical 404 (invitePreview.test.ts).
+  assert.deepEqual(inviteLandingState({ status: 404 }), { kind: "unavailable" });
+  // A 200 with no usable name is never shown blank.
+  assert.deepEqual(inviteLandingState({ status: 200 }), { kind: "unavailable" });
+  assert.deepEqual(inviteLandingState({ status: 200, teamName: "  " }), { kind: "unavailable" });
+  assert.equal(INVITE_LANDING_COPY.unavailable.sentence, "This invite link cannot be used.");
+  // Loading, and a failure to check (server error, network), are their own states.
+  assert.deepEqual(inviteLandingState(null), { kind: "loading" });
+  assert.deepEqual(inviteLandingState({ status: 500 }), { kind: "error" });
+  assert.deepEqual(inviteLandingState({ status: 0 }), { kind: "error" });
+});
+
+test("the landing page's dead-link words match the server's failure copy", () => {
+  const copy = readFileSync(path.join(here, "../../../api-server/src/services/failureCopy.ts"), "utf8");
+  assert.ok(copy.includes(INVITE_LANDING_COPY.unavailable.sentence));
+  assert.ok(copy.includes(INVITE_LANDING_COPY.unavailable.action));
+});
+
+test("both landing buttons return to the accept page after sign-up and after sign-in", () => {
+  const links = inviteLandingLinks("abc123", base);
+  const accept = { url: "/invite?token=abc123", invite: true };
+  for (const href of [links.signUp, links.signIn]) {
+    const u = new URL(href, origin);
+    // Straight through: the sign-up or sign-in page reads its return from the query.
+    assert.deepEqual(afterAuthUrl(u.search, null, origin, base), accept, href);
+    // After an email verification step that dropped the query, the tab's saved return still holds.
+    assert.deepEqual(afterAuthUrl("", accept.url, origin, base), accept, href);
+  }
+  assert.equal(new URL(links.signUp, origin).pathname, "/sign-up");
+  assert.equal(new URL(links.signIn, origin).pathname, "/sign-in");
+  // And under a base path.
+  const based = inviteLandingLinks("abc123", "/app");
+  assert.deepEqual(afterAuthUrl(new URL(based.signIn, origin).search, null, origin, "/app"), { url: "/app/invite?token=abc123", invite: true });
+  assert.deepEqual(afterAuthUrl(new URL(based.signUp, origin).search, null, origin, "/app"), { url: "/app/invite?token=abc123", invite: true });
+  // A token with characters that need escaping survives the round trip.
+  const odd = inviteLandingLinks("a&b=c", base);
+  assert.deepEqual(afterAuthUrl(new URL(odd.signUp, origin).search, null, origin, base), {
+    url: `/invite?token=${encodeURIComponent("a&b=c")}`,
+    invite: true,
+  });
+  assert.equal(signInUrlFor("/invite?token=x", ""), `/sign-in?redirect_url=${encodeURIComponent("/invite?token=x")}`);
+});
+
+test("the invite route sends signed-out visitors to the landing page, not straight to sign-in", () => {
+  const app = read("App.tsx");
+  assert.match(app, /<Route path="\/invite" component=\{InviteRoute\} \/>/);
+  assert.doesNotMatch(app, /<RequireAuth><AcceptInvitePage \/><\/RequireAuth>/);
+  assert.match(app, /inviteRouteView\(/);
+});
+
+test("the landing page shows the workspace name only, from tokens only", () => {
+  const page = read("pages/InviteLandingPage.tsx");
+  // Nothing about members, emails, roles or the inviter.
+  assert.doesNotMatch(page, /\.email|\.role|members|invitedBy|expiresAt/);
+  assert.match(page, /state\.teamName/);
+  // Colours from the token set (white text on the blue button is the existing pattern).
+  const colours = page.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+  assert.deepEqual([...new Set(colours)], ["#fff"]);
+  // The token never goes to a log or the console.
+  assert.doesNotMatch(page, /console\./);
 });

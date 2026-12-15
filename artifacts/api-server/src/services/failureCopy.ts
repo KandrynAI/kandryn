@@ -79,6 +79,7 @@ export type FailureCode =
   | "invite_email_mismatch"
   | "invite_already_member"
   | "invite_check_failed"
+  | "invite_unavailable"
   | "invite_email_failed"
   // Saving a credential on a deployment that cannot encrypt it.
   | "credentials_unprotected"
@@ -308,6 +309,13 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   invite_check_failed: {
     sentence: "Kandryn could not check this invite just now.",
     action: "Try again in a moment.",
+  },
+  // The signed-out landing page's one message for a link that is unknown,
+  // used or expired. One sentence for all three, so the page says nothing
+  // about whether a workspace sits behind the link.
+  invite_unavailable: {
+    sentence: "This invite link cannot be used.",
+    action: "Ask the person who invited you to send a new invite.",
   },
   invite_email_failed: {
     sentence: "The invite was saved, but the email could not be sent.",

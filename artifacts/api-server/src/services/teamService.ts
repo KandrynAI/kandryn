@@ -17,6 +17,7 @@ import {
   normalizeEmail,
   emailMatches,
   INVITE_TTL_MS,
+  invitePreview,
   type InviteRefusalCode,
   type InviteStatus,
 } from "./inviteCore.js";
@@ -235,6 +236,20 @@ export async function lookupInvite(
     status: inviteStatus(row.invite, now),
     emailMatches: emailMatches(row.invite.email, verifiedEmailList),
   };
+}
+
+/**
+ * The landing page's view of an invite link, for a visitor who is not signed
+ * in: the workspace name of an open invite, else null (unknown, used and
+ * expired alike). See `invitePreview`.
+ */
+export async function previewInvite(token: string, now: Date = new Date()): Promise<{ teamName: string } | null> {
+  const [row] = await db
+    .select({ invite: teamInvitesTable, teamName: teamsTable.name })
+    .from(teamInvitesTable)
+    .innerJoin(teamsTable, eq(teamsTable.id, teamInvitesTable.teamId))
+    .where(eq(teamInvitesTable.token, token));
+  return invitePreview(row ?? null, now);
 }
 
 /**

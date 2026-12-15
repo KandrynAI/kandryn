@@ -1942,6 +1942,23 @@ export function lookupTeamInvite(token: string): Promise<InviteLookup> {
   });
 }
 
+/**
+ * The invite landing page's one read, made signed out: the workspace name of
+ * an open invite, or a 404 for a link that is unknown, used or expired. The
+ * status is returned rather than thrown, because the page reads 404 as a
+ * state, not an error.
+ */
+export async function previewTeamInvite(token: string): Promise<{ status: number; teamName?: string }> {
+  const res = await fetch('/api/invites/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) return { status: res.status };
+  const body = (await res.json().catch(() => null)) as { teamName?: unknown } | null;
+  return { status: res.status, teamName: typeof body?.teamName === 'string' ? body.teamName : undefined };
+}
+
 export interface PendingInvite {
   id: number;
   teamName: string;

@@ -167,3 +167,76 @@ export function inviteSendToast(
   };
   return { title: f.sentence, description: `${email}. ${f.action}`, warn: true };
 }
+
+/** The sign-in address that keeps the invite return, for "I already have an account". */
+export function signInUrlFor(inviteReturn: string, basePath: string): string {
+  return `${basePath}/sign-in?redirect_url=${encodeURIComponent(inviteReturn)}`;
+}
+
+/**
+ * What the invite address renders. A signed-in person goes straight to the
+ * accept page, with or without a token. A signed-out visitor holding a link
+ * sees the landing page, which needs no sign-in. A signed-out visitor with no
+ * token has nothing to land on (the pending-invites list is per account), so
+ * they sign in as before.
+ */
+export type InviteRouteView = "loading" | "accept" | "landing" | "sign-in";
+
+export function inviteRouteView(auth: { isLoaded: boolean; isSignedIn: boolean | undefined }, search: string): InviteRouteView {
+  if (!auth.isLoaded) return "loading";
+  if (auth.isSignedIn) return "accept";
+  return inviteTokenFrom(search) ? "landing" : "sign-in";
+}
+
+/**
+ * The landing page's two ways on. Both carry the invite page as the return,
+ * which the sign-in and sign-up pages turn into their force redirect (and save
+ * for the tab), so either path, including an email verification step, ends on
+ * the accept page.
+ */
+export function inviteLandingLinks(token: string, basePath: string): { signUp: string; signIn: string } {
+  const back = `${basePath}/invite?token=${encodeURIComponent(token)}`;
+  return { signUp: signUpUrlFor(back, basePath), signIn: signInUrlFor(back, basePath) };
+}
+
+export type InviteLandingState =
+  | { kind: "loading" }
+  | { kind: "ready"; teamName: string }
+  | { kind: "unavailable" }
+  | { kind: "error" };
+
+/**
+ * The landing page's state from the preview call. A 404 is the server's one
+ * answer for a link that is unknown, used or expired; anything else that is
+ * not a name is a failure to check, which offers a retry. A 200 without a
+ * usable name is treated as unavailable rather than shown blank.
+ */
+export function inviteLandingState(
+  result: { status: number; teamName?: unknown } | null,
+): InviteLandingState {
+  if (!result) return { kind: "loading" };
+  if (result.status === 200) {
+    return typeof result.teamName === "string" && result.teamName.trim()
+      ? { kind: "ready", teamName: result.teamName }
+      : { kind: "unavailable" };
+  }
+  if (result.status === 404) return { kind: "unavailable" };
+  return { kind: "error" };
+}
+
+/** The landing page's words. One plain message for a dead link, with nothing about a workspace. */
+export const INVITE_LANDING_COPY = {
+  invited: (teamName: string) => `You've been invited to join ${teamName}`,
+  intro: "Create your account or sign in. You come straight back here to accept the invite.",
+  createAccount: "Create your account",
+  haveAccount: "I already have an account",
+  unavailable: {
+    sentence: "This invite link cannot be used.",
+    action: "Ask the person who invited you to send a new invite.",
+  },
+  checkFailed: {
+    sentence: "Kandryn could not check this invite just now.",
+    action: "Try again in a moment.",
+  },
+  loading: "Checking your invite…",
+} as const;

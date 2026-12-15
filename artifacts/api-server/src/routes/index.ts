@@ -22,6 +22,7 @@ import internalRouter from "./internal.js";
 import waitlistRouter from "./waitlist.js";
 import contactRouter from "./contact.js";
 import teamsRouter from "./teams.js";
+import invitePreviewRouter from "./invitePreview.js";
 import { requireAuth } from "../middlewares/requireAuth.js";
 import { attachTeam } from "../middlewares/team.js";
 import domainRouter from "./domain.js";
@@ -41,6 +42,10 @@ router.use(extJiraRouter);
 // session. Status only ({status:"ok"}): no versions, hosts, counts or
 // configuration. health.test.ts holds both the order and the body.
 router.use(healthRouter);
+// The invite landing page (invitePreview.ts): a visitor holding an invite
+// link, not yet signed in, sees the workspace name of an open invite and
+// nothing else. Accepting still requires sign-in and the email match.
+router.use(invitePreviewRouter);
 
 // All routes below require authentication
 router.use(requireAuth);

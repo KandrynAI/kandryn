@@ -34,6 +34,22 @@ export function inviteStatus(invite: InviteFacts, now: Date): InviteStatus {
   return new Date(invite.expiresAt).getTime() <= now.getTime() ? "expired" : "pending";
 }
 
+/**
+ * What a signed-out visitor holding an invite link may be told: the name of
+ * the workspace, and only while the invite is open. A link that is unknown,
+ * used or expired gives null, the same for all three, so the landing page
+ * reveals nothing about a workspace behind a dead link. Never the email, the
+ * role, the inviter or anything else on the row.
+ */
+export function invitePreview(
+  row: { invite: InviteFacts; teamName: string } | null,
+  now: Date,
+): { teamName: string } | null {
+  if (!row) return null;
+  if (inviteStatus(row.invite, now) !== "pending") return null;
+  return { teamName: row.teamName };
+}
+
 export function emailMatches(inviteEmail: string, verifiedEmails: readonly string[]): boolean {
   const want = normalizeEmail(inviteEmail);
   return verifiedEmails.some((e) => normalizeEmail(e) === want);

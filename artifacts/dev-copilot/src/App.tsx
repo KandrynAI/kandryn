@@ -40,9 +40,10 @@ import RunReportPage from "@/pages/run-report";
 import ReportsPage from "@/pages/ReportsPage";
 import HelpPage from "@/pages/HelpPage";
 import AcceptInvitePage from "@/pages/AcceptInvitePage";
+import InviteLandingPage from "@/pages/InviteLandingPage";
 import TeamSetupPage from "@/pages/TeamSetupPage";
 import { fetchMyTeam, fetchPendingInvites } from "@/services/api";
-import { afterAuthUrl, INVITE_RETURN_KEY, noWorkspaceDestination, signUpUrlFor } from "@/lib/inviteFlow";
+import { afterAuthUrl, INVITE_RETURN_KEY, inviteRouteView, noWorkspaceDestination, signUpUrlFor } from "@/lib/inviteFlow";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -182,9 +183,11 @@ function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             {mode === "sign-in" ? "Sign in" : "Create your account"}
           </h1>
           <p style={{ color: "#3c4553", fontSize: 14, lineHeight: 1.5, margin: "8px 0 22px" }}>
-            {mode === "sign-in"
-              ? "Access your AI delivery workspace."
-              : "Set up your Kandryn workspace."}
+            {after.invite
+              ? "You come back to your invite once you are through."
+              : mode === "sign-in"
+                ? "Access your AI delivery workspace."
+                : "Set up your Kandryn workspace."}
           </p>
 
           {mode === "sign-in" ? (
@@ -272,6 +275,20 @@ function RootRoute() {
 }
 
 /** Wraps any route that requires authentication */
+/**
+ * The invite link. Signed in: straight to the accept page. Signed out with a
+ * token: the landing page, which needs no sign-in. Signed out with no token:
+ * sign in, as before (the pending-invites list is per account).
+ */
+function InviteRoute() {
+  const { isSignedIn, isLoaded } = useAuth();
+  const view = inviteRouteView({ isLoaded, isSignedIn }, useSearch());
+  if (view === "loading") return <LoadingScreen />;
+  if (view === "landing") return <InviteLandingPage />;
+  if (view === "sign-in") return <RedirectToSignIn />;
+  return <AcceptInvitePage />;
+}
+
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { isSignedIn, isLoaded } = useAuth();
   if (!isLoaded) return <LoadingScreen />;
@@ -397,7 +414,7 @@ function Router() {
         <Route path="/sign-up/:rest*" component={() => <AuthPage mode="sign-up" />} />
         {/* Team onboarding + invite — signed-in but rendered OUTSIDE the AppShell. */}
         <Route path="/setup" component={() => <RequireAuth><TeamSetupPage /></RequireAuth>} />
-        <Route path="/invite" component={() => <RequireAuth><AcceptInvitePage /></RequireAuth>} />
+        <Route path="/invite" component={InviteRoute} />
         <Route component={ProtectedApp} />
       </Switch>
     </>
