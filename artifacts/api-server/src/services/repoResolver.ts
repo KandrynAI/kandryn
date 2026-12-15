@@ -1,5 +1,5 @@
-import { and, asc, eq } from "drizzle-orm";
-import { db, repositoriesTable } from "@workspace/db";
+import { and, asc, eq, or } from "drizzle-orm";
+import { db, projectsTable, repositoriesTable } from "@workspace/db";
 
 type Repo = typeof repositoriesTable.$inferSelect;
 
@@ -33,12 +33,24 @@ export async function getRunRepository(run: {
   projectId: number;
   userId: string;
 }): Promise<Repo | undefined> {
+  // By the run's PROJECT (TA-5): a repository bound to a project carries the
+  // project creator's user id, and a run a member started carries the
+  // member's, so matching on the run's user would find nothing.
   if (run.repositoryId != null) {
     const [repo] = await db
       .select()
       .from(repositoriesTable)
-      .where(and(eq(repositoriesTable.id, run.repositoryId), eq(repositoriesTable.userId, run.userId)));
+      .where(
+        and(
+          eq(repositoriesTable.id, run.repositoryId),
+          or(eq(repositoriesTable.projectId, run.projectId), eq(repositoriesTable.userId, run.userId)),
+        ),
+      );
     if (repo) return repo;
   }
-  return getProjectRepository(run.projectId, run.userId);
+  const [project] = await db
+    .select({ userId: projectsTable.userId })
+    .from(projectsTable)
+    .where(eq(projectsTable.id, run.projectId));
+  return getProjectRepository(run.projectId, project?.userId ?? run.userId);
 }

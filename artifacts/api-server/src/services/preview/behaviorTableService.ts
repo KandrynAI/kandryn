@@ -338,7 +338,12 @@ export interface BehaviorRequest {
   runId: number;
   suggestionId: number;
   userId: string;
-  isAdmin: boolean;
+  /**
+   * Whether the caller works on the run's project (TA-5), decided by the
+   * route through `requireRunWork`'s rule. Anyone else is told the run does
+   * not exist.
+   */
+  mayAct: boolean;
   redo: boolean;
 }
 
@@ -355,16 +360,14 @@ function refused(code: FailureCode): BehaviorResponse {
 /**
  * POST /runs/:runId/suggestions/:suggestionId/behavior-table, minus Express.
  *
- * Owner-only to prepare: it spends the run owner's key. 200 with a stored
+ * Anyone who works on the run's project (TA-5); it spends the project's key. 200 with a stored
  * table, 202 while one is being prepared elsewhere; the table itself is
  * awaited here, so the request that claimed it answers 200 with the result.
  */
 export async function requestBehaviorTable(req: BehaviorRequest, deps: BehaviorDeps = defaultBehaviorDeps): Promise<BehaviorResponse> {
   const run = await deps.loadRun(req.runId);
   if (!run) return { status: 404, body: { error: "Run not found." } };
-  if (run.userId !== req.userId) {
-    return { status: 403, body: { error: "Only the run owner can prepare a behavior table." } };
-  }
+  if (!req.mayAct) return { status: 404, body: { error: "Run not found." } };
   const suggestion = await deps.loadSuggestion(req.runId, req.suggestionId);
   if (!suggestion) return { status: 404, body: { error: "Suggestion not found." } };
 

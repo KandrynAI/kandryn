@@ -22,7 +22,7 @@ import { anyBehaviorPreparing } from "@/lib/behaviorTable";
 import { isJiraItem, veriaCoverageNote } from "@/lib/acceptanceCriteria";
 import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originLabel, partialLines } from "@/lib/securityScanView";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
-import { runCaps } from "@/lib/capabilities";
+import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
 
@@ -250,7 +250,10 @@ export default function RunDetailPage() {
       data.run.securityScanStatus === "running" ||
       data.run.runbookStatus === "running" ||
       anyMockupDrawing(data.suggestions) ||
-      anyBehaviorPreparing(data.suggestions);
+      anyBehaviorPreparing(data.suggestions) ||
+      // Someone else is doing something on this run (TA-5): keep reading until
+      // it finishes, so the held button comes back on its own.
+      othersBusy(data.busy);
     if (!active) return;
     // Interval, not a one-shot timeout: a single failed poll leaves `data`
     // unchanged, so this effect does not re-run — a timeout would never be
@@ -538,6 +541,10 @@ export default function RunDetailPage() {
   // member reads the run, its suggestions and previews, and is offered no
   // button the server would refuse.
   const caps = runCaps(data);
+  // What another person is doing on this run right now (TA-5), from the
+  // server. A held action's button waits with the holder's name beside it.
+  const heldBy = (a: Parameters<typeof busyReason>[1]) => busyReason(data.busy, a);
+  const commitHeld = heldBy("commit") ?? heldBy("regenerate");
   const canReRun = caps.rerun;
   // "Re-run with fixes" drafts from this run (owner) and starts a run on its item.
   const canRemediate = caps.act && caps.rerun;
@@ -559,7 +566,7 @@ export default function RunDetailPage() {
   const inProgress = IN_PROGRESS.includes(run.status);
   const planReady = plan != null && plan.status !== "failed" && plan.files.length > 0;
   const planNode = (mode: "full" | "summary") =>
-    planReady ? <PlanPanel plan={plan!} mode={mode} onEdit={() => setEditPlanOpen(true)} editable={!isCommitted && caps.act} /> : null;
+    planReady ? <PlanPanel plan={plan!} mode={mode} onEdit={() => setEditPlanOpen(true)} editable={!isCommitted && caps.act && !commitHeld} /> : null;
   const planFailedNode =
     plan != null && plan.status === "failed" ? (
       <div style={{ border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "10px 14px", marginBottom: 16 }}>
@@ -597,14 +604,15 @@ export default function RunDetailPage() {
           )}
         </p>
         <div style={{ marginTop: 12 }}>{planNode("full")}</div>
-        {(caps.decidePlan || caps.act) ? (
+        {caps.decidePlan ? (
           <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
             {caps.decidePlan && (
               <button className="bm-primary" onClick={onApprovePlan} disabled={approving || rejecting}>
                 {approving ? <Loader2 size={12} className="animate-spin" /> : <ThumbsUp size={12} />}Approve &amp; generate
               </button>
             )}
-            {caps.act && (
+            {/* Editing a parked plan decides it (TA-5), so it follows the approval rule. */}
+            {caps.decidePlan && (
               <button className="bm-ghost" onClick={() => setEditPlanOpen(true)} disabled={approving || rejecting}>
                 <FileText size={12} />Edit plan
               </button>
@@ -616,7 +624,7 @@ export default function RunDetailPage() {
             )}
           </div>
         ) : (
-          <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", margin: "12px 0 0" }}>Waiting for the run owner or a workspace admin to decide.</p>
+          <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", margin: "12px 0 0" }}>Waiting for someone who may approve this plan to decide.</p>
         )}
       </div>
     ) : null;
@@ -870,10 +878,11 @@ export default function RunDetailPage() {
           <div>
             {planNode("summary")}
             <ConfidenceStrip suggestions={suggestions} />
+            <HeldNote text={commitHeld} />
             <DiffViewer
               suggestions={ordered}
               committedId={committedId}
-              committingId={committingId}
+              committingId={committingId ?? (commitHeld ? -1 : null)}
               staleMessage={staleError}
               onCommit={onCommit}
               onReRun={canReRun ? onReRun : undefined}
@@ -937,19 +946,22 @@ export default function RunDetailPage() {
 
       {isCommitted && run.reviewStatus && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={caps.act ? onReview : undefined} reviewing={reviewing} onRemediate={canRemediate ? onRemediate : undefined} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
+          <HeldNote text={heldBy("review")} />
+          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={caps.act ? onReview : undefined} reviewing={reviewing || heldBy("review") != null} onRemediate={canRemediate ? onRemediate : undefined} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
         </div>
       )}
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading} navigate={navigate} onChanged={() => load(true)} canAct={caps.act} />
+          <HeldNote text={heldBy("security")} />
+          <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading || heldBy("security") != null} navigate={navigate} onChanged={() => load(true)} canAct={caps.act} />
         </div>
       )}
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
-          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} canAct={caps.act} />
+          <HeldNote text={heldBy("runbook")} />
+          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading || heldBy("runbook") != null} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} canAct={caps.act} />
         </div>
       )}
 
@@ -960,6 +972,7 @@ export default function RunDetailPage() {
             canPushToPlm={canPushToPlm}
             onPushItemToPlm={onPromoteToPlm}
             canAct={caps.act && caps.rerun}
+            heldBy={heldBy("tests")}
             initial={committedSug ? { testCases: committedSug.testCases ?? [], testScript: committedSug.testScript ?? null } : null}
           />
         </div>
@@ -2069,5 +2082,20 @@ function ConfidenceStrip({ suggestions }: { suggestions: RunSuggestion[] }) {
         <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-3)", maxWidth: 300, textWrap: "pretty" }}>{b.confidenceReason}</span>
       )}
     </div>
+  );
+}
+
+/** True when someone other than the viewer holds an action on the run (TA-5). */
+function othersBusy(busy: RunBusy | null | undefined): boolean {
+  return Object.values(busy ?? {}).some((b) => b != null && !b.byMe);
+}
+
+/** "<name> is doing this now.", in amber, above the section it holds (TA-5). */
+function HeldNote({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <p role="status" style={{ margin: "0 0 8px", fontSize: "var(--fs-sm)", color: "var(--c-amber)" }}>
+      {text}
+    </p>
   );
 }

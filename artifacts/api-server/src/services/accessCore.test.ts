@@ -60,12 +60,12 @@ test("capabilities: delivery work is every member's, settings an admin's (TA-3, 
     sync: true,
     createWorkItem: true,
     editWorkItems: true,
-    actOnWorkItems: false,
+    actOnWorkItems: true,
     editProject: false,
     connectRepository: false,
   });
-  // The creator who is a member keeps running their items until TA-5, and
-  // no longer sets the project's settings.
+  // The creator who is a member runs items like any member (TA-5), and no
+  // longer sets the project's settings.
   const creator = decideProjectAccess(project, "creator", "member")!;
   assert.deepEqual(projectCapabilities(creator), {
     sync: true,
@@ -82,7 +82,7 @@ test("capabilities: delivery work is every member's, settings an admin's (TA-3, 
     sync: true,
     createWorkItem: true,
     editWorkItems: true,
-    actOnWorkItems: false,
+    actOnWorkItems: true,
     editProject: true,
     connectRepository: true,
   });
@@ -101,23 +101,31 @@ test("delivery work: members and admins of the project's workspace, or the creat
   assert.equal(worksOnProject({ shared: false, role: "creator", isCreator: false }), false);
 });
 
-test("run capabilities mirror the run routes", () => {
+test("run capabilities mirror the run routes (TA-5)", () => {
   const run = { userId: "starter", runByUserId: "starter" };
   const project = { teamId: A, requireSecondApprover: false };
-  assert.deepEqual(runCapabilities(run, project, { userId: "starter", teamId: A, teamRole: "member" }), { act: true, decidePlan: true, rerun: false });
-  assert.deepEqual(runCapabilities(run, project, { userId: "mem", teamId: A, teamRole: "member" }), { act: false, decidePlan: false, rerun: false });
-  // Without a second approver an admin may not decide someone else's plan.
-  assert.deepEqual(runCapabilities(run, project, { userId: "adm", teamId: A, teamRole: "admin" }), { act: false, decidePlan: false, rerun: false });
-  // With one, an admin of the project's workspace may, and the starter may not.
+  const p = shared("creator");
+  const asMember = (id: string) => decideProjectAccess(p, id, "member")!;
+  const asAdmin = (id: string) => decideProjectAccess(p, id, "admin")!;
+  const all = { act: true, decidePlan: true, rerun: true, cancel: true };
+  // The starter does everything on their run.
+  assert.deepEqual(runCapabilities(run, project, { userId: "starter", teamId: A, teamRole: "member" }, asMember("starter")), all);
+  // Another member does the delivery work, decides the plan with no second
+  // approver, and may not cancel.
+  assert.deepEqual(runCapabilities(run, project, { userId: "mem", teamId: A, teamRole: "member" }, asMember("mem")), { ...all, cancel: false });
+  // An admin of the project may cancel.
+  assert.deepEqual(runCapabilities(run, project, { userId: "adm", teamId: A, teamRole: "admin" }, asAdmin("adm")), all);
+  // With a second approver required, unchanged: an admin of the project's
+  // team may decide, the starter may not, and a plain member may not.
   const sod = { teamId: A, requireSecondApprover: true };
-  assert.deepEqual(runCapabilities(run, sod, { userId: "adm", teamId: A, teamRole: "admin" }), { act: false, decidePlan: true, rerun: false });
-  assert.deepEqual(runCapabilities(run, sod, { userId: "starter", teamId: A, teamRole: "admin" }), { act: true, decidePlan: false, rerun: false });
-  assert.deepEqual(runCapabilities(run, sod, { userId: "adm", teamId: B, teamRole: "admin" }), { act: false, decidePlan: false, rerun: false });
-  // Re-run follows the work item's owner, which can differ from the run's.
-  const actor = { userId: "itemOwner", teamId: A, teamRole: "member" };
-  assert.equal(runCapabilities(run, project, actor, "itemOwner").rerun, true);
-  assert.equal(runCapabilities(run, project, actor, "someoneElse").rerun, false);
-  assert.equal(runCapabilities(run, project, actor, null).rerun, false);
+  assert.equal(runCapabilities(run, sod, { userId: "adm", teamId: A, teamRole: "admin" }, asAdmin("adm")).decidePlan, true);
+  assert.equal(runCapabilities(run, sod, { userId: "starter", teamId: A, teamRole: "admin" }, asAdmin("starter")).decidePlan, false);
+  assert.equal(runCapabilities(run, sod, { userId: "mem", teamId: A, teamRole: "member" }, asMember("mem")).decidePlan, false);
+  // An admin whose ACTIVE workspace is another one: refused, as before TA-5.
+  assert.equal(runCapabilities(run, sod, { userId: "adm", teamId: B, teamRole: "admin" }, asAdmin("adm")).decidePlan, false);
+  // A project that is not shared: its creator, for everything.
+  const own = decideProjectAccess(personal("starter", A), "starter", null)!;
+  assert.deepEqual(runCapabilities(run, null, { userId: "starter", teamId: null, teamRole: null }, own), all);
 });
 
 test("repository capabilities follow the owning project's admins (TA-3)", () => {

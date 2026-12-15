@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { ROUTE_ACCESS, WORK_CHECK_CALLS } from "./routeAccess.js";
 
 /**
- * Every project-work route (TA-4) decides access from the project being acted
- * on, through services/projectWork.ts, and reads work items by project, never
- * by the caller. Source-level, like the other route guards.
+ * Every project-work route (TA-4, TA-5) decides access from the project being
+ * acted on, through services/projectWork.ts, and reads work items and runs by
+ * project, never by the caller. Source-level, like the other route guards.
  */
 
 const ROUTES = fileURLToPath(new URL(".", import.meta.url));
@@ -37,6 +37,7 @@ const FORBIDDEN = [
   /eq\(projectsTable\.userId, req\.userId\)/,
   /project\??\.teamId === req\.teamId/,
   /eq\(projectsTable\.teamId, req\.teamId/,
+  /eq\(runsTable\.userId, req\.userId\)/,
 ];
 
 /** The offenders among the given route bodies. */
@@ -61,8 +62,37 @@ test("the daily delivery routes are classified project-work", () => {
   ]) {
     assert.equal(ROUTE_ACCESS[key], "project-work", key);
   }
-  // Starting, scheduling and retrying a run is TA-5's.
-  assert.equal(ROUTE_ACCESS["POST /work-items/:id/runs"], "project-write");
+});
+
+test("the delivery work on a run is classified project-work (TA-5)", () => {
+  for (const key of [
+    "POST /work-items/:id/runs",
+    "POST /runs/:id/execute",
+    "GET /runs/:id/tree",
+    "POST /runs/:id/plan/revise",
+    "POST /runs/:id/plan/regenerate",
+    "POST /runs/:id/plan/approve",
+    "POST /runs/:id/plan/reject",
+    "POST /runs/:id/cancel",
+    "POST /runs/:id/commit",
+    "POST /runs/:id/review",
+    "POST /runs/:id/remediation-draft",
+    "POST /runs/:id/security",
+    "POST /runs/:id/runbook",
+    "POST /runs/:id/security/remediate",
+    "POST /runs/:runId/suggestions/:suggestionId/screen-mockup",
+    "POST /runs/:runId/suggestions/:suggestionId/behavior-table",
+    "POST /work-items/:id/sequence-check",
+    "POST /work-items/:id/sequence-check/:checkId/impact",
+    "POST /work-items/:id/sequence-check/:checkId/event",
+    "POST /work-items/:id/tests/generate",
+    "POST /work-items/:id/tests/commit-script",
+    "POST /work-items/:id/tests/push",
+  ]) {
+    assert.equal(ROUTE_ACCESS[key], "project-work", key);
+  }
+  // The gate override keeps its own policy.
+  assert.equal(ROUTE_ACCESS["POST /runs/:id/security/override"], "project-write");
 });
 
 test("every project-work route uses the project check and reads items by project", () => {
@@ -74,6 +104,8 @@ test("the guard catches a route that skips the check or filters by the caller", 
     ["A", `router.patch("/x", async (req, res) => { await db.select().from(tasksTable); })`],
     ["B", `router.patch("/y", async (req, res) => { await requireWorkItemWork(req.userId, res, 1); and(eq(tasksTable.userId, req.userId)); })`],
     ["C", `router.patch("/z", async (req, res) => { await requireWorkItemWork(req.userId, res, 1); })`],
+    ["D", `router.post("/r", async (req, res) => { await requireRunWork(req.userId, res, 1); and(eq(runsTable.userId, req.userId)); })`],
+    ["E", `router.post("/s", async (req, res) => { await requireRunWork(req.userId, res, 1); })`],
   ]);
-  assert.deepEqual(offenders(planted, ["A", "B", "C"]), ["A", "B"]);
+  assert.deepEqual(offenders(planted, ["A", "B", "C", "D", "E"]), ["A", "B", "D"]);
 });

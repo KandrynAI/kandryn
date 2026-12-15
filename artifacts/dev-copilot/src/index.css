@@ -354,6 +354,7 @@ a:hover { text-decoration: underline; }
   cursor: pointer; transition: background 100ms ease, color 100ms ease;
 }
 .bm-run:hover { background: var(--c-blue); color: #fff; }
+.bm-run:disabled, .bm-icon-btn:disabled { opacity: 0.5; cursor: default; background: transparent; color: var(--c-ink-4); border-color: var(--c-border); }
 
 @layer utilities {
   input[type="search"]::-webkit-search-cancel-button { @apply hidden; }

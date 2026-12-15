@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
-import { db, runsTable, runEventsTable, tasksTable, suggestionsTable, projectsTable } from "@workspace/db";
+import { db, runsTable, runEventsTable, tasksTable, suggestionsTable } from "@workspace/db";
 import { z } from "zod/v4";
 import { executeRun, commitFromSuggestion, reviseAndRegenerate, regenerateCurrentPlan, approvePlan, rejectPlan, RunError } from "../services/runService.js";
 import { kandrynRunsToday, dailyRunCap } from "../services/modelKey.js";
@@ -58,7 +58,17 @@ import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mo
 import { publicBehaviorPreview, requestBehaviorTable } from "../services/preview/behaviorTableService.js";
 import { splitCriteria } from "../services/preview/behaviorTableCore.js";
 import { projectAccess, runAccess, workItemAccess } from "../services/access.js";
-import { runCapabilities } from "../services/accessCore.js";
+import { cancelsRun, runCapabilities, runStarter } from "../services/accessCore.js";
+import { requireRunWork, requireWorkItemWork } from "../services/projectWork.js";
+import {
+  busyMap,
+  claimRunAction,
+  displayName,
+  recordRunAction,
+  releaseRunAction,
+  releaseRunActionAny,
+} from "../services/runClaims.js";
+import { actionBusyFailure, runActiveFailure } from "../services/failureCopy.js";
 
 const router: IRouter = Router();
 
@@ -143,22 +153,28 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
     return;
   }
 
-  const [workItem] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, params.data.id), eq(tasksTable.userId, req.userId)));
-  if (!workItem) {
-    res.status(404).json({ error: "Work item not found" });
-    return;
-  }
-  if (workItem.projectId == null) {
-    res.status(422).json({ error: "Work item is not attached to a project — cannot run." });
+  // Anyone who works on the item's project (TA-5): every member of a shared
+  // project's workspace, or the creator of one that is not shared. Anyone
+  // else is told the item does not exist.
+  const work = await requireWorkItemWork(req.userId, res, params.data.id);
+  if (!work) return;
+  const workItem = work.item;
+  const project = work.access.project;
+
+  // One run at a time on an item (TA-5). Checked here so a busy item does not
+  // open the run-order dialog, and again inside the transaction below, which
+  // is the check that holds.
+  const active = await activeRunOn(workItem.id);
+  if (active) {
+    const failure = runActiveFailure(await displayName(runStarter(active)));
+    res.status(409).json({ error: failure.sentence, failure, activeRunId: active.id });
     return;
   }
 
   // Snapshot the project's repository onto the run so execution and commit act on
-  // one fixed repo (0020). A project with no repo can't run.
-  const runRepo = await getProjectRepository(workItem.projectId, req.userId);
+  // one fixed repo (0020). A project with no repo can't run. Bound repositories
+  // carry the project creator's id (TA-3), so it is looked up by that.
+  const runRepo = await getProjectRepository(project.id, project.userId);
   if (!runRepo) {
     res.status(400).json({ error: "No repository is connected to this project. Connect one on the board first." });
     return;
@@ -166,12 +182,12 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
 
   const { refinePrompt, autoCommit, scheduledAt, parentRunId, triggerContext } = parsed.data;
 
-  // A remediation link must point at one of the user's own runs (multi-tenancy).
+  // A remediation link must point at a run in the same project (multi-tenancy).
   if (parentRunId != null) {
     const [parent] = await db
       .select({ id: runsTable.id })
       .from(runsTable)
-      .where(and(eq(runsTable.id, parentRunId), eq(runsTable.userId, req.userId)));
+      .where(and(eq(runsTable.id, parentRunId), eq(runsTable.projectId, project.id)));
     if (!parent) {
       res.status(404).json({ error: "Parent run not found." });
       return;
@@ -195,7 +211,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
     const [{ pending }] = await db
       .select({ pending: sql<number>`count(*)::int` })
       .from(runsTable)
-      .where(and(eq(runsTable.userId, req.userId), inArray(runsTable.status, ["scheduled", "queued"])));
+      .where(and(eq(runsTable.runByUserId, req.userId), inArray(runsTable.status, ["scheduled", "queued"])));
     if (pending >= MAX_PENDING_SCHEDULED) {
       res.status(429).json({ error: `You already have ${MAX_PENDING_SCHEDULED} pending runs. Wait for some to finish.` });
       return;
@@ -211,7 +227,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   //
   // Resolved from the PROJECT (TA-3): a shared project spends its workspace's
   // connections and nothing else, whoever starts the run.
-  const credProject = await loadCredentialProject(workItem.projectId);
+  const credProject = await loadCredentialProject(project.id);
   if (!credProject) {
     res.status(404).json({ error: "Work item not found" });
     return;
@@ -271,7 +287,18 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   // The run and the decision that authorises it are written together. The
   // decision is a record, not a log: if it cannot be stored, the run it would
   // have authorised must not start.
-  const { run, overrideId } = await db.transaction(async (tx) => {
+  //
+  // The item row is locked first and the active-run check repeated under the
+  // lock, so of two people starting a run on one item at once, one run is
+  // created and the other request is told who started it (TA-5).
+  const created_ = await db.transaction(async (tx) => {
+    await tx.select({ id: tasksTable.id }).from(tasksTable).where(eq(tasksTable.id, workItem.id)).for("update");
+    const [busy] = await tx
+      .select()
+      .from(runsTable)
+      .where(and(eq(runsTable.workItemId, workItem.id), inArray(runsTable.status, ACTIVE_RUN_STATUSES)))
+      .limit(1);
+    if (busy) return { busy, run: null, overrideId: null };
     const [created] = await tx
       .insert(runsTable)
       .values({
@@ -316,6 +343,13 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
       .returning({ id: sequenceOverridesTable.id });
     return { run: created, overrideId: ov.id };
   });
+  if (created_.busy) {
+    const failure = runActiveFailure(await displayName(runStarter(created_.busy)));
+    res.status(409).json({ error: failure.sentence, failure, activeRunId: created_.busy.id });
+    return;
+  }
+  const { run, overrideId } = created_;
+  if (!run) throw new Error("run insert returned no row");
 
   req.log.info(
     { runId: run.id, workItemId: workItem.id, scheduled, overrideId },
@@ -323,7 +357,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   );
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: scheduled ? "run.scheduled" : "run.triggered",
     entityType: "run",
     entityId: run.id,
@@ -341,7 +375,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   if (gate.outcome === "override" && overrideId != null) {
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: project.teamId ?? null,
       action: "sequence.override_confirmed",
       entityType: "run",
       entityId: run.id,
@@ -372,6 +406,25 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   // the same refusals it always did.
   res.status(202).json(publicRun(run));
 });
+
+/** A run counts as active on its item while it is queued or running (TA-5). */
+const ACTIVE_RUN_STATUSES: Array<"queued" | "running"> = ["queued", "running"];
+
+/** The active run on an item, if any. */
+async function activeRunOn(workItemId: number): Promise<typeof runsTable.$inferSelect | null> {
+  const [run] = await db
+    .select()
+    .from(runsTable)
+    .where(and(eq(runsTable.workItemId, workItemId), inArray(runsTable.status, ACTIVE_RUN_STATUSES)))
+    .limit(1);
+  return run ?? null;
+}
+
+/** A refused claim, answered in failureCopy's words with the holder's name. */
+async function sendBusy(res: import("express").Response, userId: string): Promise<void> {
+  const failure = actionBusyFailure(await displayName(userId));
+  res.status(409).json({ error: failure.sentence, failure });
+}
 
 // ---------------------------------------------------------------------------
 // GET /runs — list runs (optionally filtered by project / status)
@@ -487,7 +540,11 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       userId: req.userId,
       teamId: req.teamId ?? null,
       teamRole: req.teamRole ?? null,
-    }, item?.userId ?? null),
+    }, access),
+    // Who is doing what on this run right now (TA-5), by display name only,
+    // so the page can disable a button another person is already pressing.
+    busy: await busyMap(run.id, req.userId),
+    startedBy: await displayName(runStarter(run)),
   });
 });
 
@@ -639,16 +696,12 @@ router.post("/runs/:id/execute", async (req, res): Promise<void> => {
   }
   const runId = params.data.id;
 
-  // Owner-only, deliberately narrower than the read rule: starting work is not
-  // something a team member should do on someone else's run.
-  const [run] = await db
-    .select({ id: runsTable.id, status: runsTable.status, approvedByUserId: runsTable.approvedByUserId })
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found" });
-    return;
-  }
+  // Anyone who works on the run's project (TA-5). This is also what lets the
+  // second approver start a plan they approved: owner-only, their client's
+  // start call was refused and the approved run sat in `queued`.
+  const found = await requireRunWork(req.userId, res, runId);
+  if (!found) return;
+  const { run } = found;
 
   const claimed = await db
     .update(runsTable)
@@ -690,15 +743,12 @@ router.get("/runs/:id/tree", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid run id" });
     return;
   }
-  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, params.data.id));
-  if (!run) {
-    res.status(404).json({ error: "Run not found" });
-    return;
-  }
-  if (run.userId !== req.userId) {
-    res.status(403).json({ error: "Access denied." });
-    return;
-  }
+  // Calls the repository host, so TA-1 kept it the run owner's. It is the
+  // file list for editing a plan, which anyone who works on the project may
+  // now do (TA-5), with the project's own repository connection.
+  const found = await requireRunWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const { run } = found;
   const repo = await getRunRepository(run);
   if (!repo?.url) {
     res.json({ paths: [] });
@@ -746,12 +796,37 @@ router.post("/runs/:id/plan/revise", async (req, res): Promise<void> => {
     res.status(400).json({ error: "A plan needs at least one file, each with a path and rationale." });
     return;
   }
+  const found = await requireRunWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const teamId = found.access.project.teamId ?? null;
   try {
-    const result = await reviseAndRegenerate(params.data.id, req.userId!, body.data.files, {
-      teamId: req.teamId ?? null,
-      ipAddress: audit.getIp(req),
-    });
-    res.status(202).json(result);
+    const result = await reviseAndRegenerate(
+      params.data.id,
+      { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
+      body.data.files,
+      { teamId, ipAddress: audit.getIp(req) },
+    );
+    // Editing a parked plan is the decision to go ahead with it (TA-5), so it
+    // is recorded as one, with the same segregation-of-duties facts.
+    if (result.approved) {
+      audit.log({
+        userId: req.userId,
+        teamId,
+        action: "run.plan_approved",
+        entityType: "run",
+        entityId: params.data.id,
+        metadata: {
+          triggeredBy: result.approved.triggeredBy,
+          approvedBy: req.userId,
+          secondApprover: result.approved.secondApproverRequired,
+          distinct: result.approved.triggeredBy !== req.userId,
+          via: "edit",
+        },
+        ipAddress: audit.getIp(req),
+        userAgent: req.headers["user-agent"],
+      });
+    }
+    res.status(202).json({ planId: result.planId, revision: result.revision });
   } catch (err) {
     if (err instanceof RunError) {
       res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
@@ -777,15 +852,10 @@ router.post("/runs/:id/plan/regenerate", async (req, res): Promise<void> => {
   }
   const runId = params.data.id;
 
-  // Owner-only, matching /execute: starting work is not a team action.
-  const [run] = await db
-    .select({ id: runsTable.id, status: runsTable.status })
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found" });
-    return;
-  }
+  // Anyone who works on the run's project, matching /execute (TA-5).
+  const found = await requireRunWork(req.userId, res, runId);
+  if (!found) return;
+  const { run } = found;
 
   const claimed = await db
     .update(runsTable)
@@ -811,6 +881,9 @@ router.post("/runs/:id/plan/regenerate", async (req, res): Promise<void> => {
       return;
     }
     throw err;
+  } finally {
+    // The regeneration claim /plan/revise took (TA-5) ends with the work.
+    await releaseRunActionAny(runId, "regenerate");
   }
 
   const [finished] = await db.select({ status: runsTable.status }).from(runsTable).where(eq(runsTable.id, runId));
@@ -828,6 +901,10 @@ router.post("/runs/:id/plan/approve", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid run id" });
     return;
   }
+  // Outsiders are told the run does not exist (TA-5); who may decide is the
+  // plan rule in runService, second approver included.
+  const found = await requireRunWork(req.userId, res, params.data.id);
+  if (!found) return;
   try {
     const result = await approvePlan(params.data.id, {
       userId: req.userId!,
@@ -836,7 +913,7 @@ router.post("/runs/:id/plan/approve", async (req, res): Promise<void> => {
     });
     audit.log({
       userId: req.userId!,
-      teamId: req.teamId ?? null,
+      teamId: found.access.project.teamId ?? null,
       action: "run.plan_approved",
       entityType: "run",
       entityId: params.data.id,
@@ -867,6 +944,8 @@ router.post("/runs/:id/plan/reject", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid run id" });
     return;
   }
+  const found = await requireRunWork(req.userId, res, params.data.id);
+  if (!found) return;
   try {
     await rejectPlan(params.data.id, {
       userId: req.userId!,
@@ -875,7 +954,7 @@ router.post("/runs/:id/plan/reject", async (req, res): Promise<void> => {
     });
     audit.log({
       userId: req.userId!,
-      teamId: req.teamId ?? null,
+      teamId: found.access.project.teamId ?? null,
       action: "run.plan_rejected",
       entityType: "run",
       entityId: params.data.id,
@@ -902,12 +981,14 @@ router.post("/runs/:id/cancel", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid run id" });
     return;
   }
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, params.data.id), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found" });
+  // The person who started the run, or an admin of its project (TA-5).
+  // Another member reads it and is told why they cannot cancel it.
+  const found = await requireRunWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const { run } = found;
+  if (!cancelsRun(run, found.access, req.userId)) {
+    const failure = describeFailure("cancel_not_allowed");
+    res.status(403).json({ error: failure.sentence, failure });
     return;
   }
   if (run.status !== "scheduled" && run.status !== "queued") {
@@ -928,7 +1009,7 @@ router.post("/runs/:id/cancel", async (req, res): Promise<void> => {
   recordOverrideOutcome(run.id, "canceled");
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: found.access.project.teamId ?? null,
     action: "run.canceled",
     entityType: "run",
     entityId: run.id,
@@ -953,29 +1034,44 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
     return;
   }
 
+  // Anyone who works on the run's project (TA-5).
+  const found = await requireRunWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const teamId = found.access.project.teamId ?? null;
+
   // Enforce a single commit per run. (Commit is signalled by
   // committedSuggestionId — this codebase has no dedicated "committed" status;
-  // a committed run stays "succeeded".)
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, params.data.id), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found" });
-    return;
-  }
-  if (run.committedSuggestionId !== null) {
-    res.status(409).json({
-      error: "This run has already been committed.",
-      committedSuggestionId: run.committedSuggestionId,
-      prUrl: run.prUrl ?? null,
-    });
+  // a committed run stays "succeeded".) The commit claim (TA-5) is taken under
+  // the run row's lock: of two commits at once, one commits and opens the
+  // pull request, and the other is told who is committing. A run still
+  // generating, or being regenerated, cannot be committed.
+  const claim = await claimRunAction(params.data.id, "commit", req.userId, {
+    precondition: (r) =>
+      r.committedSuggestionId !== null ? "committed" : r.status !== "succeeded" ? "not_ready" : null,
+  });
+  if (!claim.ok) {
+    if (claim.kind === "missing") {
+      res.status(404).json({ error: "Run not found" });
+    } else if (claim.kind === "held") {
+      await sendBusy(res, claim.heldBy.userId);
+    } else if (claim.refusal === "committed") {
+      const failure = describeFailure("already_committed");
+      res.status(409).json({
+        error: failure.sentence,
+        failure,
+        committedSuggestionId: claim.run.committedSuggestionId,
+        prUrl: claim.run.prUrl ?? null,
+      });
+    } else {
+      const failure = describeFailure("run_not_ready");
+      res.status(409).json({ error: failure.sentence, failure });
+    }
     return;
   }
 
   try {
     const result = await commitFromSuggestion(
-      req.userId,
+      claim.run.userId,
       params.data.id,
       parsed.data.suggestionId,
       parsed.data.commitMessage,
@@ -995,7 +1091,7 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
     const committedPrimary = await suggestionPrimaryFile(parsed.data.suggestionId);
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId,
       action: "run.committed",
       entityType: "run",
       entityId: params.data.id,
@@ -1018,7 +1114,7 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
       const checks = [...new Set(findings.map((f) => f.check))].join(", ");
       audit.log({
         userId: req.userId,
-        teamId: req.teamId ?? null,
+        teamId,
         action: "run.override_committed",
         entityType: "run",
         entityId: params.data.id,
@@ -1039,6 +1135,8 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
       return;
     }
     throw err;
+  } finally {
+    await releaseRunAction(params.data.id, "commit", req.userId, claim.claimedAt);
   }
 });
 
@@ -1070,13 +1168,28 @@ router.post("/runs/:runId/suggestions/:suggestionId/screen-mockup", async (req, 
     res.status(400).json({ error: "Invalid request." });
     return;
   }
+  // Anyone who works on the run's project (TA-5); anyone else, 404.
+  const found = await requireRunWork(req.userId, res, params.data.runId, "Run not found.");
+  if (!found) return;
   const result = await requestScreenMockup({
     runId: params.data.runId,
     suggestionId: params.data.suggestionId,
     userId: req.userId,
-    isAdmin: req.teamRole === "admin",
+    mayAct: true,
     redraw: body.data.redraw === true,
   });
+  if (result.status === 200) {
+    audit.log({
+      userId: req.userId,
+      teamId: found.access.project.teamId ?? null,
+      action: "run.mockup_requested",
+      entityType: "run",
+      entityId: params.data.runId,
+      metadata: { suggestionId: params.data.suggestionId, redraw: body.data.redraw === true },
+      ipAddress: audit.getIp(req),
+      userAgent: req.headers["user-agent"],
+    });
+  }
   res.status(result.status).json(result.body);
 });
 
@@ -1099,13 +1212,27 @@ router.post("/runs/:runId/suggestions/:suggestionId/behavior-table", async (req,
     res.status(400).json({ error: "Invalid request." });
     return;
   }
+  const found = await requireRunWork(req.userId, res, params.data.runId, "Run not found.");
+  if (!found) return;
   const result = await requestBehaviorTable({
     runId: params.data.runId,
     suggestionId: params.data.suggestionId,
     userId: req.userId,
-    isAdmin: req.teamRole === "admin",
+    mayAct: true,
     redo: body.data.redo === true,
   });
+  if (result.status === 200) {
+    audit.log({
+      userId: req.userId,
+      teamId: found.access.project.teamId ?? null,
+      action: "run.behavior_table_requested",
+      entityType: "run",
+      entityId: params.data.runId,
+      metadata: { suggestionId: params.data.suggestionId, redo: body.data.redo === true },
+      ipAddress: audit.getIp(req),
+      userAgent: req.headers["user-agent"],
+    });
+  }
   res.status(result.status).json(result.body);
 });
 
@@ -1117,14 +1244,10 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
   }
   const runId = params.data.id;
 
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found." });
-    return;
-  }
+  // Anyone who works on the run's project (TA-5).
+  const found = await requireRunWork(req.userId, res, runId, "Run not found.");
+  if (!found) return;
+  const { run } = found;
 
   if (run.committedSuggestionId == null) {
     res.status(409).json({ error: "Veria requires a committed run. Commit a suggestion first." });
@@ -1144,17 +1267,21 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
   // "running" row with no claim time) may be taken again.
   const claimedAt = new Date();
   const staleBefore = new Date(claimedAt.getTime() - REVIEW_CLAIM_STALE_MS);
-  if (rowCount(await db.execute(claimReviewSql(runId, req.userId, claimedAt.toISOString(), staleBefore.toISOString()))) !== 1) {
+  if (rowCount(await db.execute(claimReviewSql(runId, run.userId, claimedAt.toISOString(), staleBefore.toISOString()))) !== 1) {
     res.status(202).json({ message: "Veria is already running on this run." });
     return;
   }
+  // Who holds it, for other viewers (TA-5); released whatever the outcome.
+  await recordRunAction(runId, "review", req.userId, claimedAt);
   // The review failed: the claim's time is cleared and the code is kept, so
   // the sentence and action beside Retry survive a reload (B3).
-  const reviewFailed = (code: FailureCode | null) =>
-    db
+  const reviewFailed = async (code: FailureCode | null) => {
+    await db
       .update(runsTable)
       .set({ reviewStatus: "failed", review: null, agentFailures: withAgentFailure(VERIA_AGENT, code) })
       .where(eq(runsTable.id, runId));
+    await releaseRunAction(runId, "review", req.userId, claimedAt);
+  };
 
   const [suggestion] = await db
     .select()
@@ -1166,10 +1293,7 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
     return;
   }
 
-  const [workItem] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, run.workItemId), eq(tasksTable.userId, req.userId)));
+  const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
 
   // acceptance_criteria is a single newline-separated text column → string[].
   const acceptanceCriteria = workItem?.acceptanceCriteria
@@ -1215,6 +1339,17 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
       .update(runsTable)
       .set({ review, reviewStatus: "done", agentFailures: withAgentFailure(VERIA_AGENT, null) })
       .where(eq(runsTable.id, runId));
+    await releaseRunAction(runId, "review", req.userId, claimedAt);
+    audit.log({
+      userId: req.userId,
+      teamId: found.access.project.teamId ?? null,
+      action: "veria.review_run",
+      entityType: "run",
+      entityId: runId,
+      metadata: { findings: review.findings.length },
+      ipAddress: audit.getIp(req),
+      userAgent: req.headers["user-agent"],
+    });
     // One event per finding: its TYPE, its severity and its file path — the
     // path already validated against the real change set by
     // `validateFindingPaths`. Never `title` or `detail`, both model prose.
@@ -1272,14 +1407,9 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
   }
   const runId = params.data.id;
 
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found." });
-    return;
-  }
+  const found = await requireRunWork(req.userId, res, runId, "Run not found.");
+  if (!found) return;
+  const { run } = found;
   if (run.reviewStatus !== "done" || !run.review) {
     res.status(409).json({ error: "Run Veria on this run before drafting a remediation prompt." });
     return;
@@ -1295,10 +1425,7 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
     return;
   }
 
-  const [workItem] = await db
-    .select({ title: tasksTable.title })
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, run.workItemId), eq(tasksTable.userId, req.userId)));
+  const [workItem] = await db.select({ title: tasksTable.title }).from(tasksTable).where(eq(tasksTable.id, run.workItemId));
 
   try {
     const draft = await buildVeriaRemediationDraft(
@@ -1332,14 +1459,11 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   }
   const runId = params.data.id;
 
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found." });
-    return;
-  }
+  // Anyone who works on the run's project (TA-5). Scan again keeps its own
+  // refusal below, unchanged.
+  const found = await requireRunWork(req.userId, res, runId, "Run not found.");
+  if (!found) return;
+  const { run } = found;
   if (run.committedSuggestionId == null) {
     res.status(409).json({ error: "Aegis requires a committed run. Commit a suggestion first." });
     return;
@@ -1366,7 +1490,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   const claimedAt = new Date();
   const staleBefore = new Date(claimedAt.getTime() - REVIEW_CLAIM_STALE_MS);
   const claim = await db.execute(
-    claimSecuritySql(runId, req.userId, again, claimedAt.toISOString(), staleBefore.toISOString()),
+    claimSecuritySql(runId, run.userId, again, claimedAt.toISOString(), staleBefore.toISOString()),
   );
   const claimRows = (Array.isArray(claim) ? claim : (claim as { rows?: unknown[] }).rows ?? []) as Array<{
     securityScan: (AegisScanResult & { claimedAt?: string }) | null;
@@ -1382,6 +1506,9 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
     res.status(202).json({ message: "Aegis is already scanning." });
     return;
   }
+  // Who holds it, for other viewers (TA-5); released whatever the outcome.
+  await recordRunAction(runId, "security", req.userId, claimedAt);
+  const releaseScan = () => releaseRunAction(runId, "security", req.userId, claimedAt);
   // The previous result, without the claim's time; null on a first scan.
   const previous: AegisScanResult | null = (() => {
     const stored = claimRows[0].securityScan;
@@ -1392,8 +1519,8 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   const previousGate = claimRows[0].securityGate;
   // A scan that did not finish: a first scan leaves no result and no gate, as
   // before; a scan again keeps the previous result and its gate.
-  const scanFailed = () =>
-    db
+  const scanFailed = async () => {
+    await db
       .update(runsTable)
       .set(
         previous
@@ -1401,6 +1528,8 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
           : { securityScanStatus: "failed", securityScan: null, securityGate: null },
       )
       .where(eq(runsTable.id, runId));
+    await releaseScan();
+  };
 
   const [suggestion] = await db
     .select()
@@ -1412,18 +1541,12 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
     return;
   }
 
-  const [workItem] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, run.workItemId), eq(tasksTable.userId, req.userId)));
+  const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
   const acceptanceCriteria = workItem?.acceptanceCriteria
     ? workItem.acceptanceCriteria.split(/\n/).map((s) => s.trim()).filter(Boolean)
     : [];
 
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, run.projectId), eq(projectsTable.userId, req.userId)));
+  const project = found.access.project;
   // Resolve the run's repo via the snapshot / project_id (0020), not the
   // deprecated projects.repository_id.
   const repo = await getRunRepository(run);
@@ -1492,7 +1615,9 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
           parentTitle: workItem.title,
           project: { ...project, plmProvider: project.plmProvider as PlmProvider },
           actor: { userId: req.userId },
-          userId: req.userId,
+          // The mirrored task carries the project creator's id, like every
+          // item on the board (TA-4); who filed it is the actor above.
+          userId: project.userId,
           projectId: project.id,
           repositoryId: repo?.id ?? null,
           parentTaskId: workItem.id,
@@ -1509,6 +1634,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
       .update(runsTable)
       .set({ securityScan: scan, securityScanStatus: "done", securityGate: scan.gateDecision })
       .where(eq(runsTable.id, runId));
+    await releaseScan();
 
     // Timeline (0044). One event per finding — the OWASP category's ID only,
     // because the full label carries a space and the timeline's `token` kind
@@ -1585,7 +1711,7 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
     // control ran on every changed file, not just asserted in the moment.
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: project.teamId ?? null,
       action: "aegis.scan_run",
       entityType: "run",
       entityId: run.id,
@@ -1666,14 +1792,10 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
   const runId = params.data.id;
   const target: RunbookTarget = parsedBody.data.target;
 
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found." });
-    return;
-  }
+  // Anyone who works on the run's project (TA-5).
+  const found = await requireRunWork(req.userId, res, runId, "Run not found.");
+  if (!found) return;
+  const { run } = found;
   if (run.committedSuggestionId == null) {
     res.status(409).json({ error: "Narratia requires a committed run." });
     return;
@@ -1695,18 +1817,22 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
   if (
     rowCount(
       await db.execute(
-        claimRunbookSql(runId, req.userId, target, runbookClaimedAt.toISOString(), runbookStaleBefore.toISOString()),
+        claimRunbookSql(runId, run.userId, target, runbookClaimedAt.toISOString(), runbookStaleBefore.toISOString()),
       ),
     ) !== 1
   ) {
     res.status(202).json({ message: "Narratia is already generating." });
     return;
   }
-  const runbookFailed = (code: FailureCode | null) =>
-    db
+  // Who holds it, for other viewers (TA-5); released whatever the outcome.
+  await recordRunAction(runId, "runbook", req.userId, runbookClaimedAt);
+  const runbookFailed = async (code: FailureCode | null) => {
+    await db
       .update(runsTable)
       .set({ runbookStatus: "failed", agentFailures: withAgentFailure(NARRATIA_AGENT, code) })
       .where(eq(runsTable.id, runId));
+    await releaseRunAction(runId, "runbook", req.userId, runbookClaimedAt);
+  };
 
   const [suggestion] = await db
     .select()
@@ -1718,18 +1844,11 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     return;
   }
 
-  const [workItem] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, run.workItemId), eq(tasksTable.userId, req.userId)));
+  const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
   const acceptanceCriteria = workItem?.acceptanceCriteria
     ? workItem.acceptanceCriteria.split(/\n/).map((s) => s.trim()).filter(Boolean)
     : [];
 
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, run.projectId), eq(projectsTable.userId, req.userId)));
   // Resolve the run's repo via the snapshot / project_id (0020), not the
   // deprecated projects.repository_id.
   const repo = await getRunRepository(run);
@@ -1836,6 +1955,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
         agentFailures: withAgentFailure(NARRATIA_AGENT, null),
       })
       .where(eq(runsTable.id, runId));
+    await releaseRunAction(runId, "runbook", req.userId, runbookClaimedAt);
 
     // A section "name" is the model's own `## ` heading, so it is MATCHED
     // against the eight known sections rather than passed through;
@@ -1858,7 +1978,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
     req.log.info({ runId, target, pushed: pushedUrl != null }, "Narratia runbook generated");
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: found.access.project.teamId ?? null,
       action: "narratia.runbook_generated",
       entityType: "run",
       entityId: run.id,
@@ -1910,14 +2030,10 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
   const runId = params.data.id;
   const { findingId, action } = parsed.data;
 
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, req.userId)));
-  if (!run) {
-    res.status(404).json({ error: "Run not found." });
-    return;
-  }
+  // Anyone who works on the run's project (TA-5).
+  const found = await requireRunWork(req.userId, res, runId, "Run not found.");
+  if (!found) return;
+  const { run } = found;
   if (!run.securityScan) {
     res.status(409).json({ error: "No security scan found on this run." });
     return;
@@ -1936,24 +2052,14 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
     return;
   }
 
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, run.projectId), eq(projectsTable.userId, req.userId)));
-  if (!project) {
-    res.status(409).json({ error: "No project found for this run." });
-    return;
-  }
+  const project = found.access.project;
   // The run's repository via snapshot / project_id (0020).
   const repo = await getRunRepository(run);
   if (project.plmProvider !== "jira" && project.plmProvider !== "azure-devops") {
     res.status(409).json({ error: "This project's tracker doesn't support ticket creation." });
     return;
   }
-  const [workItem] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, run.workItemId), eq(tasksTable.userId, req.userId)));
+  const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
 
   // STEP A: ensure a PLM ticket + mirrored board task exist for this finding.
   let ticketKey: string;
@@ -1966,7 +2072,8 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
       ticketKey = finding.plmTicketKey;
       ticketUrl = finding.plmTicketUrl;
       internalTaskId = await ensureFindingTask({
-        userId: req.userId,
+        // The project creator's id, like every item on the board (TA-4).
+        userId: project.userId,
         projectId: project.id,
         repositoryId: repo?.id ?? null,
         parentTaskId: workItem?.id ?? null,
@@ -1994,7 +2101,7 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
         parentTitle: workItem?.title ?? "",
         project: { ...project, plmProvider: project.plmProvider as PlmProvider },
         actor: { userId: req.userId },
-        userId: req.userId,
+        userId: project.userId,
         projectId: project.id,
         repositoryId: repo?.id ?? null,
         parentTaskId: workItem?.id ?? null,
@@ -2048,6 +2155,9 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
         .insert(runsTable)
         .values({
           userId: req.userId,
+          // Started by whoever pressed Remediate now (TA-5): the run and its
+          // emails are theirs.
+          runByUserId: req.userId,
           projectId: project.id,
           workItemId: internalTaskId,
           // Scheduled for immediate pickup by the cron dispatcher, which runs it
@@ -2077,7 +2187,7 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
 
       audit.log({
         userId: req.userId,
-        teamId: req.teamId ?? null,
+        teamId: project.teamId ?? null,
         action: "aegis.remediation_started",
         entityType: "run",
         entityId: newRun.id,
@@ -2140,6 +2250,13 @@ router.post("/runs/:id/security/override", async (req, res): Promise<void> => {
     res.status(400).json({ error: "A reason is required to override a security gate." });
     return;
   }
+  // Outside the run's project the run does not exist (TA-5): 404, not the
+  // policy's 403. Who may override inside it is the policy, unchanged.
+  const readable = await runAccess(req.userId, params.data.id);
+  if (!readable) {
+    res.status(404).json({ error: "Run not found" });
+    return;
+  }
   try {
     const result = await overrideSecurityGate(params.data.id, body.data.reason, {
       userId: req.userId,
@@ -2151,7 +2268,7 @@ router.post("/runs/:id/security/override", async (req, res): Promise<void> => {
     // waved through without joining back to the run, whose scan can be overwritten.
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: readable.access.project.teamId ?? null,
       action: "aegis.gate_overridden",
       entityType: "run",
       entityId: params.data.id,

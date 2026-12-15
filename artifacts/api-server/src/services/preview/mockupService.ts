@@ -428,7 +428,12 @@ export interface MockupRequest {
   runId: number;
   suggestionId: number;
   userId: string;
-  isAdmin: boolean;
+  /**
+   * Whether the caller works on the run's project (TA-5), decided by the
+   * route through `requireRunWork`'s rule. Anyone else is told the run does
+   * not exist.
+   */
+  mayAct: boolean;
   redraw: boolean;
 }
 
@@ -440,7 +445,7 @@ export interface MockupResponse {
 /**
  * POST /runs/:runId/suggestions/:suggestionId/screen-mockup, minus Express.
  *
- * Owner-only to generate, as Veria is: drawing spends the run owner's key.
+ * Anyone who works on the run's project (TA-5); it spends the project's key.
  * 200 with a stored drawing, 202 while one is being drawn elsewhere, and the
  * drawing itself is awaited here, so the request that claimed it answers 200
  * with the result.
@@ -448,9 +453,7 @@ export interface MockupResponse {
 export async function requestScreenMockup(req: MockupRequest, deps: MockupDeps = defaultMockupDeps): Promise<MockupResponse> {
   const run = await deps.loadRun(req.runId);
   if (!run) return { status: 404, body: { error: "Run not found." } };
-  if (run.userId !== req.userId) {
-    return { status: 403, body: { error: "Only the run owner can draw a screen mockup." } };
-  }
+  if (!req.mayAct) return { status: 404, body: { error: "Run not found." } };
   const suggestion = await deps.loadSuggestion(req.runId, req.suggestionId);
   if (!suggestion) return { status: 404, body: { error: "Suggestion not found." } };
 

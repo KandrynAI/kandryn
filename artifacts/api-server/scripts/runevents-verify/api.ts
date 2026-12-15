@@ -183,8 +183,10 @@ async function main() {
     CURRENT = { userId: "teammate", teamId: CURRENT.teamId, teamRole: "member" };
     await db.update(runsTable).set({ status: "queued" }).where(eq(runsTable.id, run.id));
     const byMember = await call("POST", `/runs/${run.id}/execute`);
-    t("5d. execute is owner-only — a team member who can READ it cannot start it",
-      byMember.status === 404, String(byMember.status));
+    // TA-5: execute is open to anyone who works on the project, so a member of
+    // its workspace may start a queued run another member created.
+    t("5d. a team member who works on the project may start the queued run",
+      byMember.status === 200, String(byMember.status));
   }
 
   await db.delete(runEventsTable);

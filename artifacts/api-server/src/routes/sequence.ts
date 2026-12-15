@@ -7,6 +7,7 @@ import { buildImpact } from "../services/sequenceImpactService.js";
 import { requireAdmin } from "../middlewares/team.js";
 import * as audit from "../services/auditService.js";
 import { projectAccess } from "../services/access.js";
+import { requireWorkItemWork } from "../services/projectWork.js";
 
 const router: IRouter = Router();
 
@@ -32,6 +33,9 @@ router.post("/work-items/:id/sequence-check", async (req, res): Promise<void> =>
     res.status(400).json({ error: "Invalid work item id" });
     return;
   }
+  // Anyone who works on the item's project may check its order before a run
+  // (TA-5); who may override is still the workspace's policy.
+  if (!(await requireWorkItemWork(req.userId, res, params.data.id))) return;
   res.json(await analyzeWorkItem(params.data.id, actorOf(req)));
 });
 
@@ -41,6 +45,7 @@ router.post("/work-items/:id/sequence-check/:checkId/impact", async (req, res): 
     res.status(400).json({ error: "Invalid id" });
     return;
   }
+  if (!(await requireWorkItemWork(req.userId, res, params.data.id))) return;
   // buildImpact scopes the check to the caller, so a checkId from another
   // account reads as not found rather than leaking that it exists.
   const [check] = await db
@@ -72,6 +77,8 @@ router.post("/work-items/:id/sequence-check/:checkId/event", async (req, res): P
     res.status(400).json({ error: "Invalid submission" });
     return;
   }
+  const work = await requireWorkItemWork(req.userId, res, params.data.id);
+  if (!work) return;
   const [check] = await db
     .select({ id: sequenceChecksTable.id, verdict: sequenceChecksTable.verdict })
     .from(sequenceChecksTable)
@@ -83,7 +90,7 @@ router.post("/work-items/:id/sequence-check/:checkId/event", async (req, res): P
 
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: work.access.project.teamId ?? null,
     action: body.data.event === "heeded" ? "sequence.heeded" : "sequence.canceled",
     entityType: "work_item",
     entityId: params.data.id,

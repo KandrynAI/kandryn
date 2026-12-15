@@ -27,7 +27,9 @@ import {
 } from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
-import { canAdminister } from "./resourceAdmin.js";
+import { decidesPlan, worksOnProject } from "./accessCore.js";
+import { projectAccess } from "./access.js";
+import { claimRunAction, displayName, releaseRunAction } from "./runClaims.js";
 import { PR_TITLE_PREFIX } from "../../../../shared/types/branding.js";
 import {
   runPlanning,
@@ -54,7 +56,7 @@ import {
 import { pullRequestBody } from "./prAttribution.js";
 import { requesterName } from "./requester.js";
 import { sendRunCompleted, sendRunFailed, sendRunParked } from "./emailService.js";
-import { classifyRunError, describeFailure, storedFailures, type FailureCopy } from "./failureCopy.js";
+import { actionBusyFailure, classifyRunError, describeFailure, storedFailures, type FailureCopy } from "./failureCopy.js";
 import { confidenceReason } from "./confidence.js";
 import { recordOverrideOutcome } from "./sequenceGate.js";
 import { extractKeywords, dbTaskToDevCopilotTask } from "../routes/taskActions.js";
@@ -992,7 +994,19 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
 
     // If this run was authorised past a run-order warning, record how it went.
     // A no-op for the overwhelming majority of runs, which nobody overrode.
-    if (committedSuggestionId != null) recordOverrideOutcome(runId, "committed", { autoCommit: true });
+    if (committedSuggestionId != null) {
+      recordOverrideOutcome(runId, "committed", { autoCommit: true });
+      // An auto commit is the act of whoever started the run with auto
+      // commit on (TA-5), scheduled or not, as the pull request already says.
+      audit.log({
+        userId: run.runByUserId ?? run.userId,
+        teamId,
+        action: "run.committed",
+        entityType: "run",
+        entityId: runId,
+        metadata: { autoCommit: true, prUrl },
+      });
+    }
 
     if (run.trigger === "scheduled") {
       const email = await primaryEmail(userId);
@@ -1069,28 +1083,34 @@ export interface ApprovalResult {
   secondApproverRequired: boolean;
 }
 
-/** Load a run's team + second-approver setting, plus who's authorized to review it. */
+/**
+ * Who may decide this parked run (TA-5). Decided from the run's PROJECT: a
+ * caller who cannot read it is told the run does not exist. With the
+ * project's second approver rule off, anyone who works on the project; with
+ * it on, unchanged (`decidesPlan`). Throws RunError 404 for an outsider.
+ */
 async function reviewContext(run: typeof runsTable.$inferSelect, actor: ReviewActor) {
-  const [proj] = run.projectId
-    ? await db
-        .select({ teamId: projectsTable.teamId, requireSecondApprover: projectsTable.requireSecondApprover })
-        .from(projectsTable)
-        .where(eq(projectsTable.id, run.projectId))
-    : [];
-  const requireSecond = proj?.requireSecondApprover ?? false;
-  const isOwner = run.userId === actor.userId;
-  // The admin half of the rule, via the shared helper. Equivalent to the inline
-  // check it replaces: on a team project canAdminister is "admin of THAT team",
-  // exactly what this asked; on a project with no team it returns isOwner, and
-  // it is only ever OR-ed with isOwner here, so that case is unchanged too.
-  const isTeamAdmin = canAdminister(actor, { ownerUserId: run.userId, teamId: proj?.teamId ?? null });
-  // Base behavior (SoD off) is owner-only. With SoD on, a team admin may also
-  // review, so a second person can approve. Deliberately NOT canAdminister on
-  // its own: that would let any team admin approve with SoD off, which is a
-  // wider rule than this path has ever had.
-  const authorized = requireSecond ? isOwner || isTeamAdmin : isOwner;
-  const triggeredBy = run.runByUserId ?? run.userId;
-  return { requireSecond, authorized, triggeredBy };
+  const access = await projectAccess(actor.userId, run.projectId);
+  if (!access) throw new RunError("Run not found", 404);
+  return decidesPlan(
+    run,
+    { teamId: access.project.teamId, requireSecondApprover: access.project.requireSecondApprover },
+    actor,
+    worksOnProject(access),
+  );
+}
+
+/** The second approver rule's refusal, or null (shared by approve and edit-then-approve). */
+function secondApproverRefusal(
+  ctx: { authorized: boolean; requireSecond: boolean; triggeredBy: string | null },
+  actor: ReviewActor,
+  verb: "approve" | "reject",
+): RunError | null {
+  if (!ctx.authorized) return new RunError(`You are not authorized to ${verb} this run.`, 403);
+  if (verb === "approve" && ctx.requireSecond && ctx.triggeredBy && ctx.triggeredBy === actor.userId) {
+    return new RunError("This run was triggered by you; a different approver is required.", 403);
+  }
+  return null;
 }
 
 export async function approvePlan(runId: number, actor: ReviewActor): Promise<ApprovalResult> {
@@ -1098,19 +1118,10 @@ export async function approvePlan(runId: number, actor: ReviewActor): Promise<Ap
   if (!run) throw new RunError("Run not found", 404);
   if (run.status !== "awaiting_review") throw new RunError("This run is not awaiting review.", 409);
 
-  const { requireSecond, authorized, triggeredBy } = await reviewContext(run, actor);
-  // Preserve the pre-SoD 404 for a non-owner when SoD is off (don't leak existence).
-  if (!authorized) throw new RunError(requireSecond ? "You are not authorized to approve this run." : "Run not found", requireSecond ? 403 : 404);
-  if (requireSecond) {
-    if (triggeredBy && triggeredBy === actor.userId) {
-      throw new RunError("This run was triggered by you; a different approver is required.", 403);
-    }
-    if (!triggeredBy) {
-      // Allow-with-log: we can't identify the trigger-er, so SoD can't be
-      // enforced on this (legacy) run — proceed but record it.
-      logger.warn({ runId, approver: actor.userId }, "SoD: run trigger-er unknown; allowing approval");
-    }
-  }
+  const ctx = await reviewContext(run, actor);
+  const { requireSecond, triggeredBy } = ctx;
+  const refusal = secondApproverRefusal(ctx, actor, "approve");
+  if (refusal) throw refusal;
 
   // Record the approver and leave the run `queued` for POST /runs/:id/execute,
   // which the client fires without awaiting it. `queued` is already the
@@ -1124,10 +1135,15 @@ export async function approvePlan(runId: number, actor: ReviewActor): Promise<Ap
   // until the dispatcher's 20-minute sweep failed it with a timeout message
   // that described neither the cause nor the remedy. The remediation path
   // already records the same reasoning (routes/runs.ts, STEP C).
-  await db
+  //
+  // Conditional on the run still being parked (TA-5): of two people approving
+  // at once, one records the decision and the other is told it was taken.
+  const approved = await db
     .update(runsTable)
     .set({ status: "queued", approvedByUserId: actor.userId, approvedAt: new Date() })
-    .where(eq(runsTable.id, runId));
+    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "awaiting_review")))
+    .returning({ id: runsTable.id });
+  if (approved.length === 0) throw new RunError("Someone has already decided this plan.", 409);
   return { triggeredBy, approvedBy: actor.userId, secondApproverRequired: requireSecond };
 }
 
@@ -1143,10 +1159,15 @@ export async function rejectPlan(runId: number, actor: ReviewActor): Promise<voi
   if (!run) throw new RunError("Run not found", 404);
   if (run.status !== "awaiting_review") throw new RunError("This run is not awaiting review.", 409);
 
-  const { requireSecond, authorized } = await reviewContext(run, actor);
-  if (!authorized) throw new RunError(requireSecond ? "You are not authorized to reject this run." : "Run not found", requireSecond ? 403 : 404);
+  const refusal = secondApproverRefusal(await reviewContext(run, actor), actor, "reject");
+  if (refusal) throw refusal;
 
-  await db.update(runsTable).set({ status: "canceled", finishedAt: new Date() }).where(eq(runsTable.id, runId));
+  const rejected = await db
+    .update(runsTable)
+    .set({ status: "canceled", finishedAt: new Date() })
+    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "awaiting_review")))
+    .returning({ id: runsTable.id });
+  if (rejected.length === 0) throw new RunError("Someone has already decided this plan.", 409);
 }
 
 /**
@@ -1166,10 +1187,9 @@ export async function commitFromSuggestion(
    */
   actor?: CredentialActor,
 ): Promise<{ commitHash: string; prUrl: string }> {
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, userId)));
+  // Access was decided by the route on the run's project (TA-5), and the
+  // route holds the run's commit claim for the length of this call.
+  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
   if (!run) throw new RunError("Run not found", 404);
 
   const [sug] = await db
@@ -1177,6 +1197,9 @@ export async function commitFromSuggestion(
     .from(suggestionsTable)
     .where(and(eq(suggestionsTable.id, suggestionId), eq(suggestionsTable.runId, runId)));
   if (!sug) throw new RunError("Suggestion not found", 404);
+  // A suggestion an edited plan replaced is kept for the record and is never
+  // committed: what the reviewer sees is the current revision.
+  if (sug.superseded) throw new RunError("That suggestion was replaced when the plan was edited. Choose one of the current suggestions.", 409);
   // The change set lives in suggestion_files (0022), not sug.code/file_path.
   const sugFiles = await loadSuggestionFiles(sug.id);
   if (sugFiles.length === 0) throw new RunError("Suggestion has no files to commit.", 422);
@@ -1420,39 +1443,84 @@ export async function regenerateCurrentPlan(runId: number): Promise<void> {
  */
 export async function reviseAndRegenerate(
   runId: number,
-  userId: string,
+  actor: ReviewActor,
   files: RevisionFileInput[],
   auditCtx?: { teamId: number | null; ipAddress?: string },
-): Promise<{ planId: number; revision: number }> {
-  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
-  if (!run) throw new RunError("Run not found", 404);
-  if (run.userId !== userId) throw new RunError("Access denied.", 403);
-  if (run.committedSuggestionId != null) {
-    throw new RunError("This run has already been committed — its plan can't be edited.", 409);
+): Promise<{ planId: number; revision: number; approved: { triggeredBy: string; secondApproverRequired: boolean } | null }> {
+  const userId = actor.userId;
+  const [found] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
+  if (!found) throw new RunError("Run not found", 404);
+  // Anyone who works on the project may edit a finished run's plan (TA-5). On
+  // a PARKED run an edit is also the decision to go ahead, so the plan rule
+  // applies, second approver included: before TA-5 this path skipped it.
+  const access = await projectAccess(userId, found.projectId);
+  if (!access || !worksOnProject(access)) throw new RunError("Run not found", 404);
+  let approval: { triggeredBy: string; secondApproverRequired: boolean } | null = null;
+  if (found.status === "awaiting_review") {
+    const ctx = await reviewContext(found, actor);
+    const refusal = secondApproverRefusal(ctx, actor, "approve");
+    if (refusal) throw refusal;
+    approval = { triggeredBy: ctx.triggeredBy, secondApproverRequired: ctx.requireSecond };
   }
 
-  const prior = await loadCurrentPlanRow(runId);
-  if (!prior) throw new RunError("This run has no plan to edit.", 409);
-  const priorFiles = await loadPlanFiles(prior.id);
+  // The regeneration claim (TA-5), taken under the run row's lock together
+  // with the move to `queued`: never while the run is still working, never
+  // beside a commit in progress, and never on a committed run. The claim is
+  // released when /plan/regenerate finishes, or goes stale after 20 minutes.
+  const parkedAtCheck = found.status === "awaiting_review";
+  const claim = await claimRunAction(runId, "regenerate", userId, {
+    precondition: (run) => {
+      if (run.committedSuggestionId != null) return "This run has already been committed — its plan can't be edited.";
+      if (!["awaiting_review", "succeeded", "failed"].includes(run.status)) {
+        return "This run is still working, so its plan can't be edited yet.";
+      }
+      // Parked when checked above, decided since: the decision was someone else's.
+      if (parkedAtCheck !== (run.status === "awaiting_review")) return "Someone has already decided this plan.";
+      return null;
+    },
+    onClaim: async (tx) => {
+      await tx
+        .update(runsTable)
+        .set(
+          parkedAtCheck
+            ? { status: "queued", error: null, approvedByUserId: userId, approvedAt: new Date() }
+            : { status: "queued", error: null },
+        )
+        .where(eq(runsTable.id, runId));
+    },
+  });
+  if (!claim.ok) {
+    if (claim.kind === "missing") throw new RunError("Run not found", 404);
+    if (claim.kind === "state") throw new RunError(claim.refusal, 409);
+    const busy = actionBusyFailure(await displayName(claim.heldBy.userId));
+    throw new RunError(busy.sentence, 409, busy);
+  }
+  const run = claim.run;
 
-  const { planId, revision } = await createPlanRevision(prior, files);
+  let planId: number;
+  let revision: number;
+  let prior: Awaited<ReturnType<typeof loadCurrentPlanRow>>;
+  let priorFiles: Awaited<ReturnType<typeof loadPlanFiles>>;
+  try {
+    prior = await loadCurrentPlanRow(runId);
+    if (!prior) throw new RunError("This run has no plan to edit.", 409);
+    priorFiles = await loadPlanFiles(prior.id);
+    ({ planId, revision } = await createPlanRevision(prior, files));
+    await db
+      .update(suggestionsTable)
+      .set({ superseded: true })
+      .where(and(eq(suggestionsTable.runId, runId), eq(suggestionsTable.superseded, false)));
+  } catch (err) {
+    // Put the run back as it was and let go of the claim, so nothing is left
+    // half-edited and the next attempt is not refused as busy.
+    await db
+      .update(runsTable)
+      .set({ status: run.status, error: run.error, approvedByUserId: run.approvedByUserId, approvedAt: run.approvedAt })
+      .where(eq(runsTable.id, runId));
+    await releaseRunAction(runId, "regenerate", userId, claim.claimedAt);
+    throw err;
+  }
 
-  // Supersede the current suggestions (retained for the prior revision).
-  await db
-    .update(suggestionsTable)
-    .set({ superseded: true })
-    .where(and(eq(suggestionsTable.runId, runId), eq(suggestionsTable.superseded, false)));
-
-  // Queue the regeneration for POST /runs/:id/plan/regenerate, which the client
-  // fires without awaiting it. Not started here, for the reason approvePlan
-  // records: work begun after the response is sent does not survive on
-  // serverless. `startedAt` is left alone — the regenerate route stamps it when
-  // it claims the row.
-  await db.update(runsTable).set({ status: "queued", error: null }).where(eq(runsTable.id, runId));
-
-  // Audit the edit as the diff between revisions (§4.1). Fire-and-forget.
-  // in_candidates distinguishes a retrieval miss (false) from a planner miss
-  // (true) for a user-added file — sourced from the ORIGINAL retrieval set.
   const teamId = auditCtx?.teamId ?? null;
   const ipAddress = auditCtx?.ipAddress;
   const candidatePaths = new Set((prior.candidateFiles ?? []).map((c) => c.path));
@@ -1499,5 +1567,5 @@ export async function reviseAndRegenerate(
     metadata: { runId, revision },
   });
 
-  return { planId, revision };
+  return { planId, revision, approved: approval };
 }

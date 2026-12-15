@@ -22,6 +22,7 @@ import { requireProjectWork } from "../services/projectWork.js";
 import { ensureUserHasTeam } from "../services/teamService.js";
 import { projectAccess, readableProjectCondition } from "../services/access.js";
 import { decideProjectAccess, projectCapabilities } from "../services/accessCore.js";
+import { displayName } from "../services/runClaims.js";
 
 const router: IRouter = Router();
 
@@ -696,7 +697,31 @@ router.get("/projects/:id/work-items", async (req, res): Promise<void> => {
     .from(tasksTable)
     .where(eq(tasksTable.projectId, access.project.id))
     .orderBy(tasksTable.createdAt);
-  res.json(items);
+  // The run in flight on each item, and who started it (TA-5), so the board
+  // can say "Running now, started by <name>" and hold Run, Schedule and Retry.
+  // Display names only; the server refuses a second run whatever the page shows.
+  const active = await db
+    .select({
+      id: runsTable.id,
+      workItemId: runsTable.workItemId,
+      status: runsTable.status,
+      userId: runsTable.userId,
+      runByUserId: runsTable.runByUserId,
+    })
+    .from(runsTable)
+    .where(and(eq(runsTable.projectId, access.project.id), inArray(runsTable.status, ["queued", "running"])));
+  const activeByItem = new Map<number, { runId: number; status: string; startedBy: string; startedByMe: boolean }>();
+  for (const r of active) {
+    if (activeByItem.has(r.workItemId)) continue;
+    const starter = r.runByUserId ?? r.userId;
+    activeByItem.set(r.workItemId, {
+      runId: r.id,
+      status: r.status,
+      startedBy: await displayName(starter),
+      startedByMe: starter === req.userId,
+    });
+  }
+  res.json(items.map((t) => ({ ...t, activeRun: activeByItem.get(t.id) ?? null })));
 });
 
 // --- Create a work item (Phase 4) -------------------------------------------

@@ -39,6 +39,7 @@ export function TestStage({
   onPushItemToPlm,
   initial,
   canAct,
+  heldBy = null,
 }: {
   workItemId: number;
   /**
@@ -51,6 +52,11 @@ export function TestStage({
   onPushItemToPlm?: () => Promise<void>;
   /** Persisted tests for this run (cases + script + push status) to rehydrate. */
   initial?: { testCases: TestCase[]; testScript: TestScript | null } | null;
+  /**
+   * "<name> is doing this now." when another person holds this run's tests
+   * (TA-5). The buttons wait; the server refuses a forced request anyway.
+   */
+  heldBy?: string | null;
 }) {
   const { toast } = useToast();
   const hasInitial = (initial?.testCases?.length ?? 0) > 0 || Boolean(initial?.testScript);
@@ -195,12 +201,16 @@ export function TestStage({
           <span style={{ fontSize: "var(--fs-lg)", fontWeight: 600 }}>Tests</span>
         </div>
         {!tests && canAct && (
-          <button className="bm-primary" onClick={generate} disabled={generating}>
+          <button className="bm-primary" onClick={generate} disabled={generating || heldBy != null} title={heldBy ?? undefined}>
             {generating ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
             {generating ? "Generating…" : "Generate tests"}
           </button>
         )}
       </div>
+
+      {heldBy && (
+        <p role="status" style={{ margin: 0, padding: "8px 14px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)" }}>{heldBy}</p>
+      )}
 
       {!tests ? (
         <p style={{ padding: "22px 14px", textAlign: "center", fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>
@@ -217,10 +227,10 @@ export function TestStage({
                 Test script{tests.testScript.framework ? ` · ${tests.testScript.framework}` : ""}
               </span>
               {canAct && <div style={{ display: "flex", gap: 6 }}>
-                <button className="bm-ghost" onClick={generate} disabled={generating}>
+                <button className="bm-ghost" onClick={generate} disabled={generating || heldBy != null} title={heldBy ?? undefined}>
                   <RotateCcw size={12} />Regenerate
                 </button>
-                <button className="bm-primary" onClick={commit} disabled={committing || committed}>
+                <button className="bm-primary" onClick={commit} disabled={committing || committed || heldBy != null} title={heldBy ?? undefined}>
                   {committing ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}
                   {committed ? "Committed" : "Commit to PR"}
                 </button>
@@ -249,8 +259,8 @@ export function TestStage({
                 <button
                   className="bm-primary"
                   onClick={push}
-                  disabled={pushing || selectedCount === 0 || !canPushToPlm}
-                  title={canPushToPlm ? undefined : "This work item isn't linked to a PLM story"}
+                  disabled={pushing || selectedCount === 0 || !canPushToPlm || heldBy != null}
+                  title={heldBy ?? (canPushToPlm ? undefined : "This work item isn't linked to a PLM story")}
                 >
                   {pushing ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
                   {pushing ? `Pushing ${selectedCount}…` : `Push selected to PLM`}

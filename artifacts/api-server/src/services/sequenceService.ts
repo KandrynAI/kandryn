@@ -13,6 +13,8 @@ import {
 } from "@workspace/db";
 import * as audit from "./auditService.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { worksOnProject } from "./accessCore.js";
+import { projectAccess } from "./access.js";
 import {
   directPrerequisites,
   transitivePrerequisites,
@@ -94,12 +96,14 @@ export interface ComputedCheck {
  * caller persists only when there is something a human will have to answer for.
  */
 export async function computeCheck(workItemId: number, actor: SequenceActor): Promise<ComputedCheck> {
-  const [item] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, workItemId), eq(tasksTable.userId, actor.userId)));
+  // Anyone who works on the item's project (TA-5); anyone else is told it
+  // does not exist. The board itself is read by the project owner's id,
+  // which every item and tracker link carries (TA-4).
+  const [item] = await db.select().from(tasksTable).where(eq(tasksTable.id, workItemId));
   if (!item) throw new SequenceError("Work item not found", 404);
   if (item.projectId == null) throw new SequenceError("Work item is not attached to a project.", 422);
+  const access = await projectAccess(actor.userId, item.projectId);
+  if (!access || !worksOnProject(access)) throw new SequenceError("Work item not found", 404);
 
   const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, item.projectId));
   if (!project) throw new SequenceError("Project not found", 404);
@@ -118,7 +122,7 @@ export async function computeCheck(workItemId: number, actor: SequenceActor): Pr
   const siblings = await db
     .select()
     .from(tasksTable)
-    .where(and(eq(tasksTable.projectId, item.projectId), eq(tasksTable.userId, actor.userId)));
+    .where(and(eq(tasksTable.projectId, item.projectId), eq(tasksTable.userId, item.userId)));
   const byId = new Map(siblings.map((t) => [t.id, t]));
 
   const links = await db
@@ -127,7 +131,7 @@ export async function computeCheck(workItemId: number, actor: SequenceActor): Pr
     .where(
       and(
         eq(workItemLinksTable.projectId, item.projectId),
-        eq(workItemLinksTable.userId, actor.userId),
+        eq(workItemLinksTable.userId, item.userId),
         eq(workItemLinksTable.linkType, "blocks"),
       ),
     );

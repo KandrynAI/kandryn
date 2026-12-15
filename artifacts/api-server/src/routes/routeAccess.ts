@@ -17,8 +17,13 @@
  * - project-work:  a project's daily delivery work (TA-4): sync, and create,
  *                  edit, close, break down and push work items. Every member
  *                  of a shared project's workspace, or the creator of one that
- *                  is not shared. Each calls one of WORK_CHECK_CALLS
- *                  (projectWork.guard.test.ts) and reads items by project.
+ *                  is not shared. Since TA-5 also the delivery work on a run:
+ *                  start, execute, approve or edit a plan, regenerate, commit,
+ *                  review, scan, tests, runbook, previews, the run-order check.
+ *                  Each calls one of WORK_CHECK_CALLS (projectWork.guard.test.ts)
+ *                  and reads items and runs by project. Who may approve under
+ *                  a second-approver rule, override a gate or the run order,
+ *                  or cancel someone else's run is decided inside the route.
  * - project-write: changes a project's data or spends a credential on it. Each
  *                  keeps the check it had before TA-1; later PRs move them.
  * - admin:         a workspace admin's collection (requireAdmin or its equivalent),
@@ -127,35 +132,39 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "PATCH /work-items/:id": "project-work",
   "POST /work-items/:id/breakdown": "project-work",
   "POST /work-items/:id/push-to-plm": "project-work",
+  // Runs for members (TA-5). The file tree reads the repository host, with the
+  // project workspace's connection, so it opens to those who may act on the run.
+  "GET /runs/:id/tree": "project-work",
+  "POST /work-items/:id/runs": "project-work",
+  "POST /work-items/:id/sequence-check": "project-work",
+  "POST /work-items/:id/sequence-check/:checkId/impact": "project-work",
+  "POST /work-items/:id/sequence-check/:checkId/event": "project-work",
+  "POST /work-items/:id/tests/generate": "project-work",
+  "POST /work-items/:id/tests/commit-script": "project-work",
+  "POST /work-items/:id/tests/push": "project-work",
+  "POST /runs/:id/execute": "project-work",
+  "POST /runs/:id/plan/revise": "project-work",
+  "POST /runs/:id/plan/regenerate": "project-work",
+  "POST /runs/:id/plan/approve": "project-work",
+  "POST /runs/:id/plan/reject": "project-work",
+  "POST /runs/:id/cancel": "project-work",
+  "POST /runs/:id/commit": "project-work",
+  "POST /runs/:runId/suggestions/:suggestionId/screen-mockup": "project-work",
+  "POST /runs/:runId/suggestions/:suggestionId/behavior-table": "project-work",
+  "POST /runs/:id/review": "project-work",
+  "POST /runs/:id/remediation-draft": "project-work",
+  "POST /runs/:id/security": "project-work",
+  "POST /runs/:id/runbook": "project-work",
+  "POST /runs/:id/security/remediate": "project-work",
 
   // --- project writes: unchanged checks ---
-  // Three GETs are here, not under project-read, because each calls a tracker
-  // or a repository host with someone's credentials (TA-1 rule 1e).
-  "GET /runs/:id/tree": "project-write",
+  // Two GETs are here, not under project-read, because each calls a
+  // repository host with someone's credentials (TA-1 rule 1e).
   // The two scan pre-flights read the repository host to count files.
   "GET /repositories/:repoId/baseline/estimate": "project-write",
   "GET /repositories/:repoId/review/estimate": "project-write",
-  "POST /work-items/:id/runs": "project-write",
-  "POST /work-items/:id/sequence-check": "project-write",
-  "POST /work-items/:id/sequence-check/:checkId/impact": "project-write",
-  "POST /work-items/:id/sequence-check/:checkId/event": "project-write",
-  "POST /work-items/:id/tests/generate": "project-write",
-  "POST /work-items/:id/tests/commit-script": "project-write",
-  "POST /work-items/:id/tests/push": "project-write",
-  "POST /runs/:id/execute": "project-write",
-  "POST /runs/:id/plan/revise": "project-write",
-  "POST /runs/:id/plan/regenerate": "project-write",
-  "POST /runs/:id/plan/approve": "project-write",
-  "POST /runs/:id/plan/reject": "project-write",
-  "POST /runs/:id/cancel": "project-write",
-  "POST /runs/:id/commit": "project-write",
-  "POST /runs/:runId/suggestions/:suggestionId/screen-mockup": "project-write",
-  "POST /runs/:runId/suggestions/:suggestionId/behavior-table": "project-write",
-  "POST /runs/:id/review": "project-write",
-  "POST /runs/:id/remediation-draft": "project-write",
-  "POST /runs/:id/security": "project-write",
-  "POST /runs/:id/runbook": "project-write",
-  "POST /runs/:id/security/remediate": "project-write",
+  // The gate override is its own policy (aegisOverrideService), unchanged;
+  // outside the run's project it now answers 404 before the policy runs.
   "POST /runs/:id/security/override": "project-write",
   "POST /repositories/:repoId/baseline": "project-write",
   "POST /baseline-findings/:id/acknowledge": "project-write",
@@ -231,7 +240,7 @@ export const SHARED_CHECK_CALLS = [
 ] as const;
 
 /** The check a project-work route must make (projectWork.guard.test.ts). */
-export const WORK_CHECK_CALLS = ["requireProjectWork(", "requireWorkItemWork("] as const;
+export const WORK_CHECK_CALLS = ["requireProjectWork(", "requireWorkItemWork(", "requireRunWork("] as const;
 
 /** The checks an admin route must make (adminRoutes.guard.test.ts). */
 export const ADMIN_CHECK_CALLS = [

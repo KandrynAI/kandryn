@@ -60,6 +60,9 @@ export const AUDIT_ACTIONS = [
   // Confidence gate (Phase 4)
   'run.plan_approved',
   'run.plan_rejected',
+  // Previews requested on a run (TA-5): who asked, now that any member can.
+  'run.mockup_requested',
+  'run.behavior_table_requested',
 
   // Baseline security scan (0035) — an existing codebase, no gate, no commit.
   'baseline.scan_started',

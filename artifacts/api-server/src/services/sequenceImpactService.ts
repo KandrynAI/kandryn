@@ -100,10 +100,10 @@ async function assembleFacts(args: {
   const siblings = await db
     .select()
     .from(tasksTable)
-    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.userId, actor.userId)));
+    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.userId, item.userId)));
   const byKey = new Map(siblings.map((t) => [t.externalId ?? `#${t.id}`, t]));
 
-  const repo = await getProjectRepository(projectId, actor.userId).catch(() => null);
+  const repo = await getProjectRepository(projectId, project.userId).catch(() => null);
   const defaultBranch = repo?.defaultBranch ?? "main";
 
   // Blockers named by the findings — the check already decided who they are.
@@ -153,7 +153,7 @@ async function assembleFacts(args: {
     .where(
       and(
         eq(workItemLinksTable.projectId, projectId),
-        eq(workItemLinksTable.userId, actor.userId),
+        eq(workItemLinksTable.userId, item.userId),
         eq(workItemLinksTable.linkType, "blocks"),
         eq(workItemLinksTable.fromItemId, item.id),
       ),
@@ -173,7 +173,7 @@ async function assembleFacts(args: {
 
   const openPrCountInSharedDirs = await countOpenPrsInDirs(
     projectId,
-    actor.userId,
+    item.userId,
     item.id,
     (overlapFinding?.evidence.files ?? []).map(dirOf),
   );

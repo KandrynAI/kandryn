@@ -121,7 +121,7 @@ const req = (over: Partial<Parameters<typeof requestScreenMockup>[0]> = {}) => (
   runId: 1,
   suggestionId: 5,
   userId: OWNER,
-  isAdmin: false,
+  mayAct: true,
   redraw: false,
   ...over,
 });
@@ -138,10 +138,10 @@ test("the owner draws: 200 with a ready drawing, stored, context recorded by pat
   assert.equal(m?.screens[0].before?.bodyHtml, '<div style="background: var(--card)">Alex Sample</div>');
 });
 
-test("generate is owner-only: a team member gets 403 and nothing is claimed or called", async () => {
+test("a caller who does not work on the project gets 404 and nothing is claimed or called (TA-5)", async () => {
   const w = world();
-  const r = await requestScreenMockup(req({ userId: "teammate" }), w.deps);
-  assert.equal(r.status, 403);
+  const r = await requestScreenMockup(req({ userId: "outsider", mayAct: false }), w.deps);
+  assert.equal(r.status, 404);
   assert.equal(w.claims.length, 0);
   assert.equal(w.calls.length, 0);
 });
@@ -179,7 +179,7 @@ test("a fresh drawing answers 202; one older than three minutes is reclaimed", a
 
 test("no agent key: 424 with the project's refusal in words, and no claim and no call", async () => {
   const w = world({ resolveKey: async () => ({ key: undefined, refusal: describeFailure("workspace_model_missing") }) });
-  const r = await requestScreenMockup(req({ isAdmin: true }), w.deps);
+  const r = await requestScreenMockup(req(), w.deps);
   assert.equal(r.status, 424);
   assert.match((r.body as { error: string }).error, /no agent credentials/);
   assert.equal((r.body as { failure?: { code: string } }).failure?.code, "workspace_model_missing");

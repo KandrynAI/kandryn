@@ -364,28 +364,30 @@ async function main() {
     check("member's runs list includes the creator's run", runsList.text.includes(`"id":${A.run.id}`));
     const runPage = await call(U.memA, "GET", `/runs/${A.run.id}`);
     check("member's run page carries the suggestions", runPage.text.includes(`${P}alpha explanation`));
-    check("member's run page says they may act on nothing", runPage.text.includes(`"capabilities":{"act":false,"decidePlan":false,"rerun":false}`));
+    // TA-5 opened a shared project's runs to its members: they may act, decide
+    // a plan (no second approver here) and re-run, but cancel only their own.
+    check("member's run page: may act, decide and re-run, not cancel another's run", runPage.text.includes(`"capabilities":{"act":true,"decidePlan":true,"rerun":true,"cancel":false}`));
     const creatorRun = await call(U.adminA, "GET", `/runs/${A.run.id}`);
-    check("creator's run page says they may act and re-run", creatorRun.text.includes(`"capabilities":{"act":true,"decidePlan":true,"rerun":true}`));
+    check("creator's run page says they may act, re-run and cancel", creatorRun.text.includes(`"capabilities":{"act":true,"decidePlan":true,"rerun":true,"cancel":true}`));
     const memberRepo = await call(U.memA, "GET", `/repositories/${A.repo.id}`);
     check("member's repository page offers no edit", memberRepo.text.includes(`"capabilities":{"edit":false,"rebuildGraph":false}`));
     const projectPage = await call(U.memA, "GET", `/projects/${A.project.id}`);
     check(
-      // TA-4 opened a shared project's daily work to its members; runs and
-      // settings stay closed (workitems-verify checks the routes themselves).
-      "member's project payload: role member, work items open, runs and settings closed",
+      // TA-4 opened a shared project's daily work to its members and TA-5 its
+      // runs; settings stay closed (workitems-verify and runs-verify check the routes).
+      "member's project payload: role member, work items and runs open, settings closed",
       projectPage.text.includes(`"role":"member"`) &&
         projectPage.text.includes(
-          `"capabilities":{"sync":true,"createWorkItem":true,"editWorkItems":true,"actOnWorkItems":false,"editProject":false,"connectRepository":false}`,
+          `"capabilities":{"sync":true,"createWorkItem":true,"editWorkItems":true,"actOnWorkItems":true,"editProject":false,"connectRepository":false}`,
         ),
     );
     const list = await call(U.memA, "GET", "/projects");
     check("member's project list has A's project and counts by project", list.text.includes(`${P}alpha"`) && /"open":1/.test(list.text));
     const listRow = (JSON.parse(list.text) as Array<{ id: number; capabilities?: Record<string, boolean> }>).find((p) => p.id === A.project.id);
     check(
-      "member's project list row: work items on, runs and settings off",
+      "member's project list row: work items and runs on, settings off",
       listRow?.capabilities != null &&
-        Object.entries(listRow.capabilities).every(([k, v]) => v === ["sync", "createWorkItem", "editWorkItems"].includes(k)),
+        Object.entries(listRow.capabilities).every(([k, v]) => v === ["sync", "createWorkItem", "editWorkItems", "actOnWorkItems"].includes(k)),
     );
     const creatorList = await call(U.adminA, "GET", "/projects");
     const creatorRow = (JSON.parse(creatorList.text) as Array<{ id: number; capabilities?: Record<string, boolean> }>).find((p) => p.id === A.project.id);

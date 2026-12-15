@@ -51,6 +51,8 @@ const ACTION_LABELS: Record<string, string> = {
   "run.override_committed": "Committed past coherence gate",
   "run.canceled": "Run canceled",
   "run.failed": "Run failed",
+  "run.mockup_requested": "Screen mockup requested",
+  "run.behavior_table_requested": "Behavior table requested",
   "plan.generated": "Plan generated",
   "plan.edited": "Plan edited",
   "plan.file_removed": "Plan file removed",

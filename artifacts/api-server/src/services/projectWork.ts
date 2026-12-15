@@ -17,7 +17,7 @@ import type { Response } from "express";
 import { eq } from "drizzle-orm";
 import { db, tasksTable } from "@workspace/db";
 import { worksOnProject } from "./accessCore.js";
-import { projectAccess, type ProjectAccess } from "./access.js";
+import { projectAccess, runAccess, type ProjectAccess, type Run } from "./access.js";
 
 export type WorkItem = typeof tasksTable.$inferSelect;
 
@@ -54,4 +54,25 @@ export async function requireWorkItemWork(
     return null;
   }
   return { item, access };
+}
+
+/**
+ * A run and its project when the caller works on that project (TA-5);
+ * otherwise answers 404 and returns null. The delivery work on a run is every
+ * member's on a shared project and the creator's on one that is not, whoever
+ * started the run. Policies (second approver, security override, run order)
+ * are applied on top by the action itself.
+ */
+export async function requireRunWork(
+  userId: string,
+  res: Response,
+  runId: number,
+  notFound = "Run not found",
+): Promise<{ run: Run; access: ProjectAccess } | null> {
+  const found = await runAccess(userId, runId);
+  if (!found || !worksOnProject(found.access)) {
+    res.status(404).json({ error: notFound });
+    return null;
+  }
+  return found;
 }

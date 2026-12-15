@@ -18,7 +18,7 @@ import {
   type WorkItem,
 } from "@/services/api";
 import { useAuth } from "@clerk/react";
-import { ownsRun, projectCaps } from "@/lib/capabilities";
+import { mayCancelRunRow, projectCaps } from "@/lib/capabilities";
 
 const STATUS_META: Record<RunStatus, { label: string; className: string; icon: typeof Clock }> = {
   scheduled: { label: "Scheduled", className: "text-amber-700 border-amber-600/40", icon: Clock },
@@ -274,7 +274,7 @@ export default function RunsPage() {
                       Re-run
                     </button>
                   )}
-                  {CANCELABLE.includes(run.status) && ownsRun(run, viewerId) && (
+                  {CANCELABLE.includes(run.status) && mayCancelRunRow(run, viewerId, caps) && (
                     <Button
                       variant="ghost"
                       size="icon"

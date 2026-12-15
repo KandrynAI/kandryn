@@ -103,9 +103,8 @@ export interface ProjectCapabilities {
    */
   editWorkItems: boolean;
   /**
-   * Run, schedule, retry and the run-order check before a run: the run routes
-   * still filter `tasks.user_id = caller`, and every item in a project carries
-   * the project creator's id, so that is the creator until TA-5.
+   * Run, schedule, retry and the run-order check before a run: anyone who
+   * works on the project (TA-5), `worksOnProject`.
    */
   actOnWorkItems: boolean;
   /**
@@ -127,44 +126,76 @@ export function projectCapabilities(
     sync: works,
     createWorkItem: works,
     editWorkItems: works,
-    actOnWorkItems: creator,
+    actOnWorkItems: works,
     editProject: administers,
     connectRepository: administers,
   };
 }
 
 /**
- * What the caller may do on one run, mirroring the run routes. Every action
- * on a run today checks `runs.user_id = caller` (execute, cancel, commit,
- * review, security, runbook, remediation, tests, mockup, behavior table, plan
- * revise and regenerate). Deciding a parked plan is wider under segregation of
- * duties: `runService.reviewContext` lets an admin of the project's team
- * (by the active workspace, as today) decide, but never the person who
- * triggered the run. The security override keeps its own `policy`.
+ * What the caller may do on one run (TA-5), mirroring the run routes.
+ *
+ * - `act`: the delivery work on the run (execute, regenerate, edit a plan
+ *   that is not parked, commit, review, security scan, tests, runbook,
+ *   previews, remediation). Anyone who works on the project, `worksOnProject`.
+ * - `decidePlan`: approve, reject, or edit-then-approve a parked plan. With
+ *   the project's second approver rule off, anyone who works on the project.
+ *   With it on, unchanged from before TA-5: the run owner or an admin of the
+ *   project's team (`canAdminister`, by the active workspace as before), and
+ *   never the person who triggered the run.
+ * - `rerun`: start a new run on the run's work item: anyone who works on it.
+ * - `cancel`: the person who started the run, or an admin of the project
+ *   (`administersProject`).
+ * The security override keeps its own `policy` (aegisOverrideService).
  */
 export interface RunCapabilities {
   act: boolean;
   decidePlan: boolean;
-  /**
-   * Start a new run on the run's work item (Re-run, Re-run with fixes):
-   * POST /work-items/:id/runs filters `tasks.user_id = caller`, which is not
-   * always the run's owner.
-   */
   rerun: boolean;
+  cancel: boolean;
+}
+
+/** Who started a run: `run_by_user_id`, or the owner on runs from before 0032. */
+export function runStarter(run: { userId: string; runByUserId: string | null }): string {
+  return run.runByUserId ?? run.userId;
+}
+
+/** The second approver rule and the base rule for deciding a parked plan. */
+export function decidesPlan(
+  run: { userId: string; runByUserId: string | null },
+  project: { teamId: number | null; requireSecondApprover: boolean } | null,
+  actor: ActiveActor,
+  works: boolean,
+): { authorized: boolean; requireSecond: boolean; triggeredBy: string } {
+  const requireSecond = project?.requireSecondApprover ?? false;
+  const isOwner = run.userId === actor.userId;
+  const isTeamAdmin = canAdminister(actor, { ownerUserId: run.userId, teamId: project?.teamId ?? null });
+  return {
+    authorized: requireSecond ? isOwner || isTeamAdmin : works,
+    requireSecond,
+    triggeredBy: runStarter(run),
+  };
+}
+
+/** Cancel (brief 3c): the starter, or whoever administers the project. */
+export function cancelsRun(
+  run: { userId: string; runByUserId: string | null },
+  access: Pick<ProjectAccessDecision, "isCreator" | "shared" | "role">,
+  userId: string,
+): boolean {
+  return runStarter(run) === userId || administersProject(access);
 }
 
 export function runCapabilities(
   run: { userId: string; runByUserId: string | null },
   project: { teamId: number | null; requireSecondApprover: boolean } | null,
   actor: ActiveActor,
-  workItemUserId: string | null = null,
+  access: Pick<ProjectAccessDecision, "isCreator" | "shared" | "role">,
 ): RunCapabilities {
-  const isOwner = run.userId === actor.userId;
-  const requireSecond = project?.requireSecondApprover ?? false;
-  const isTeamAdmin = canAdminister(actor, { ownerUserId: run.userId, teamId: project?.teamId ?? null });
-  const triggeredBy = run.runByUserId ?? run.userId;
-  const decidePlan = requireSecond ? (isOwner || isTeamAdmin) && triggeredBy !== actor.userId : isOwner;
-  return { act: isOwner, decidePlan, rerun: workItemUserId != null && workItemUserId === actor.userId };
+  const works = worksOnProject(access);
+  const plan = decidesPlan(run, project, actor, works);
+  const decidePlan = works && plan.authorized && (!plan.requireSecond || plan.triggeredBy !== actor.userId);
+  return { act: works, decidePlan, rerun: works, cancel: works && cancelsRun(run, access, actor.userId) };
 }
 
 /**

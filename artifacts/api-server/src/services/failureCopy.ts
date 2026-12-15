@@ -100,6 +100,12 @@ export type FailureCode =
   | "connection_move_exists"
   // A workspace or project setting a member tried to change (TA-3).
   | "admin_only"
+  // Two people on one run or one item (TA-5).
+  | "run_active"
+  | "action_busy"
+  | "cancel_not_allowed"
+  | "already_committed"
+  | "run_not_ready"
   | "unknown";
 
 export interface FailureCopy {
@@ -390,11 +396,44 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "Only an admin of this workspace can change this setting.",
     action: "Ask a workspace admin to make the change.",
   },
+  run_active: {
+    sentence: "This item is running now.",
+    action: "Wait for that run to finish, then start another.",
+  },
+  action_busy: {
+    sentence: "Someone else is doing this now.",
+    action: "Wait for them to finish, then try again.",
+  },
+  cancel_not_allowed: {
+    sentence: "Only the person who started this run, or a workspace admin, can cancel it.",
+    action: "Ask them to cancel it.",
+  },
+  already_committed: {
+    sentence: "This run has already been committed.",
+    action: "Open its pull request.",
+  },
+  run_not_ready: {
+    sentence: "This run is still working, so that cannot be done yet.",
+    action: "Wait for it to finish, then try again.",
+  },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",
     action: RERUN,
   },
 };
+
+/**
+ * The two refusals that name a person (TA-5). The name is a display name from
+ * Clerk (`displayNameOf`), never an email address; everything around it is
+ * fixed text.
+ */
+export function runActiveFailure(name: string): FailureCopy {
+  return { code: "run_active", sentence: `Running now, started by ${name}.`, action: FAILURE_COPY.run_active.action };
+}
+
+export function actionBusyFailure(name: string): FailureCopy {
+  return { code: "action_busy", sentence: `${name} is doing this now.`, action: FAILURE_COPY.action_busy.action };
+}
 
 export const FAILURE_CODES = Object.keys(FAILURE_COPY) as FailureCode[];
 

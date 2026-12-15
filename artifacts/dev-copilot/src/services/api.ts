@@ -2,7 +2,7 @@ import type { StackProfile } from '@/components/dc';
 import type { RunEventDTO } from '../../../../shared/types/runEvent';
 import type { RepoSetupChoice } from '../../../../shared/types/repoSetup';
 import type { ChangePreview, ChangePreviewStatus } from '../../../../shared/types/changePreview';
-import type { ProjectCapabilities, RepositoryCapabilities, RunCapabilities } from '@/lib/capabilities';
+import type { ActiveRun, ProjectCapabilities, RepositoryCapabilities, RunBusy, RunCapabilities } from '@/lib/capabilities';
 
 /**
  * A timeline event (0044). Imported from shared/types rather than redeclared:
@@ -298,6 +298,8 @@ export interface WorkItem {
   plmStatus: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The run queued or running on this item, and who started it (TA-5). Board list only. */
+  activeRun?: ActiveRun | null;
 }
 
 export function fetchProjects(): Promise<Project[]> {
@@ -803,6 +805,10 @@ export interface RunDetail {
   plan?: RunPlan | null;
   /** What the viewer may do on this run (TA-1). Read through `runCaps`. */
   capabilities?: RunCapabilities;
+  /** Actions another person is doing on this run right now (TA-5), by display name. */
+  busy?: RunBusy;
+  /** The display name of the person who started the run (TA-5). */
+  startedBy?: string | null;
 }
 
 /**

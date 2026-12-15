@@ -10,7 +10,7 @@ import { WorkItemPanel } from "@/components/board/WorkItemPanel";
 import { RunOrderView } from "@/components/board/RunOrderView";
 import { useTopBarActions } from "@/context/TopBarContext";
 import { useRightPanel } from "@/context/RightPanelContext";
-import { emptyBoardMessage, projectCaps } from "@/lib/capabilities";
+import { activeRunReason, emptyBoardMessage, projectCaps } from "@/lib/capabilities";
 import {
   fetchProject,
   fetchProjectWorkItems,
@@ -133,7 +133,7 @@ export default function ProjectBoard() {
   useEffect(() => {
     if (!Number.isFinite(projectId)) return;
     let cancelled = false;
-    const loadRuns = () =>
+    const loadRuns = () => {
       fetchRuns({ projectId })
         .then((runs) => {
           if (cancelled) return;
@@ -143,6 +143,14 @@ export default function ProjectBoard() {
           setRunByWorkItem(map);
         })
         .catch(() => {});
+      // The items too, quietly: each carries the run in flight on it and who
+      // started it (TA-5), which is what holds Run for everyone else.
+      fetchProjectWorkItems(projectId)
+        .then((it) => {
+          if (!cancelled) setItems(it);
+        })
+        .catch(() => {});
+    };
     loadRuns();
     const iv = setInterval(loadRuns, 5000);
     return () => {
@@ -328,6 +336,7 @@ export default function ProjectBoard() {
                     waitsOn={waitsOnByItem.get(it.id) ?? []}
                     activeRun={runByWorkItem.get(it.id)}
                     canAct={caps.actOnWorkItems}
+                    heldReason={activeRunReason(it.activeRun)}
                     canEdit={caps.editWorkItems}
                     onOpen={() => setSelectedItem(it)}
                     onRun={() => openRun(it, false)}
@@ -344,7 +353,7 @@ export default function ProjectBoard() {
       )}
 
       <WorkItemPanel
-        item={selectedItem}
+        item={selectedItem ? (items?.find((i) => i.id === selectedItem.id) ?? selectedItem) : null}
         projectId={projectId}
         onClose={() => setSelectedItem(null)}
         canAct={caps.actOnWorkItems}
@@ -432,6 +441,7 @@ function WorkItemCard({
   waitsOn,
   activeRun,
   canAct,
+  heldReason,
   canEdit,
   onOpen,
   onRun,
@@ -444,8 +454,10 @@ function WorkItemCard({
   /** Keys of unmet blockers; empty when this item is clear to run. */
   waitsOn: string[];
   activeRun: Run | undefined;
-  /** Run, schedule and retry are the item owner's until TA-5. */
+  /** Run, schedule and retry: every member of a shared project's workspace (TA-5). */
   canAct: boolean;
+  /** "Running now, started by <name>." while a run is in flight on the item (TA-5). */
+  heldReason: string | null;
   /** Break down is project work, open to every member (TA-4). */
   canEdit: boolean;
   onOpen: () => void;
@@ -541,7 +553,7 @@ function WorkItemCard({
               <X size={10} strokeWidth={3} />{securityBlocked ? "Security blocked" : "Failed"}
             </span>
             <button onClick={stop(() => activeRun && onViewRun(activeRun.id))} style={{ ...linkBtn, color: "var(--c-ink-4)" }}>View →</button>
-            {runnable && <button onClick={stop(onRun)} style={linkBtn}>Retry</button>}
+            {runnable && <button onClick={stop(onRun)} style={linkBtn} disabled={heldReason != null} title={heldReason ?? undefined}>Retry</button>}
           </div>
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
@@ -552,10 +564,10 @@ function WorkItemCard({
             )}
             {runnable && (
               <>
-                <button className="bm-icon-btn" onClick={stop(onSchedule)} title="Schedule run">
+                <button className="bm-icon-btn" onClick={stop(onSchedule)} title={heldReason ?? "Schedule run"} disabled={heldReason != null}>
                   <Clock size={12} />
                 </button>
-                <button className="bm-run" onClick={stop(onRun)} title="Run agents">Run</button>
+                <button className="bm-run" onClick={stop(onRun)} title={heldReason ?? "Run agents"} disabled={heldReason != null}>Run</button>
               </>
             )}
             {item.itemType === "epic" && canAct && (
@@ -566,6 +578,10 @@ function WorkItemCard({
           </div>
         )}
       </div>
+
+      {heldReason && (
+        <p role="status" style={{ margin: "6px 0 0", fontSize: "var(--fs-xs)", color: "var(--c-ink-3)" }}>{heldReason}</p>
+      )}
 
       {/* Indeterminate progress bar while a run is in flight. */}
       {runState === "running" && (

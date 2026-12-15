@@ -166,12 +166,13 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters
       return json({ id: String(nextIssue), key }, 201);
     }
     if (/\/rest\/api\/3\/issue\/[^/]+\/transitions$/.test(url.pathname)) {
-      // Real Jira answers the transition POST 204 with no body, which
-      // JiraAdapter.request cannot parse (it calls .json() on every reply), so
-      // a close from Kandryn reports 502 after Jira has already moved the
-      // issue. Pre-existing, reported with TA-4, not fixed here; the fake
-      // answers 200 so the access and credential path can be checked.
-      return method === "GET" ? json({ transitions: [{ id: "31", name: "Done", to: { name: "Done" } }] }) : json({});
+      // Real Jira answers the transition POST 204 with no body. Until TA-5
+      // JiraAdapter.request called .json() on every reply, so a close reported
+      // an error after Jira had already moved the issue; the fake now answers
+      // exactly as Jira does, and the close check below holds the fix.
+      return method === "GET"
+        ? json({ transitions: [{ id: "31", name: "Done", to: { name: "Done" } }] })
+        : new Response(null, { status: 204 });
     }
     if (/\/rest\/api\/3\/issue\/[^/]+\/comment$/.test(url.pathname)) return json({ id: "1" }, 201);
     return json({ errorMessages: ["not faked"] }, 404);
@@ -533,7 +534,9 @@ async function main() {
       check(`member refused a sync or connection setting: ${method} ${path}`, r.status === 403 || r.status === 404, `status ${r.status}`);
     }
 
-    // ---- 6. run start, schedule and retry stay the owner's (TA-5) -------------------------
+    // ---- 6. run start, schedule and retry are a member's too since TA-5 -------------------
+    // This seed holds no repository connection, so each request gets past the
+    // access check and stops at the connection (424); runs-verify covers runs.
     const runItem = await byKey(PA.id, "PA-3");
     const runsBefore = (await db.select().from(runsTable).where(eq(runsTable.workItemId, runItem.id))).length;
     const runNow = await call(U.member, "POST", `/work-items/${runItem.id}/runs`, {});
@@ -545,15 +548,15 @@ async function main() {
     const execute = await call(U.member, "POST", `/runs/${ownRun.id}/execute`);
     const runsAfter = (await db.select().from(runsTable).where(eq(runsTable.workItemId, runItem.id))).length;
     check(
-      "member: run now, schedule and retry refused, start of the owner's run refused",
-      [runNow.status, schedule.status].every((s) => s === 404 || s === 403) && (execute.status === 404 || execute.status === 403) && runsAfter === runsBefore + 1,
+      "member: run now and schedule reach the connection check, starting another's run is allowed (TA-5)",
+      [runNow.status, schedule.status].every((s) => s === 424) && execute.status === 200 && runsAfter === runsBefore + 1,
       `${runNow.status}/${schedule.status}/${execute.status}`,
     );
     const ownCaps = await call(U.member, "GET", `/projects/${PA.id}`);
     const caps = ownCaps.body.capabilities as Record<string, boolean> | undefined;
     check(
-      "member capabilities: sync, create and edit on; run and settings off",
-      !!caps && caps.sync && caps.createWorkItem && caps.editWorkItems && !caps.actOnWorkItems && !caps.editProject && !caps.connectRepository,
+      "member capabilities: sync, create, edit and run on; settings off",
+      !!caps && caps.sync && caps.createWorkItem && caps.editWorkItems && caps.actOnWorkItems && !caps.editProject && !caps.connectRepository,
       JSON.stringify(caps ?? ownCaps.status),
     );
 

@@ -141,7 +141,11 @@ export class JiraAdapter implements PLMAdapter {
       throw new Error(`Jira API error ${response.status} at ${path}: ${body}`);
     }
 
-    return response.json() as Promise<T>;
+    // A write such as a Jira transition answers 204 with no body. Reading
+    // that as JSON threw after the change had been made, so the caller
+    // reported a failure for an item the tracker had already closed.
+    const text = await response.text();
+    return (text.trim() === "" ? undefined : JSON.parse(text)) as T;
   }
 
   private async discoverAcFieldId(): Promise<string | null> {
