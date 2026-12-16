@@ -116,6 +116,13 @@ export type FailureCode =
   | "held_item_busy"
   | "held_starter_left"
   | "decision_never_started"
+  // Deleting a project and managing members (TA-7).
+  | "project_name_mismatch"
+  | "project_run_in_flight"
+  | "project_documents_storage"
+  | "project_documents_not_removed"
+  | "last_admin"
+  | "member_not_found"
   // The global error handler's answer to anything unexpected.
   | "server_error"
   | "request_failed"
@@ -454,6 +461,30 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   decision_never_started: {
     sentence: "This run's plan was approved or edited, but the run never started.",
     action: RERUN,
+  },
+  project_name_mismatch: {
+    sentence: "The name typed does not match this project's name, so nothing was deleted.",
+    action: "Type the project's name exactly as shown, then delete again.",
+  },
+  project_run_in_flight: {
+    sentence: "A run on this project is in progress, so the project was not deleted.",
+    action: "Wait for the run to finish or cancel it, then delete again.",
+  },
+  project_documents_storage: {
+    sentence: "This project has uploaded documents and document storage is not set up, so they cannot be removed. Nothing was deleted.",
+    action: "Ask the person who runs this deployment to set up document storage, then delete again.",
+  },
+  project_documents_not_removed: {
+    sentence: "Kandryn could not remove this project's uploaded documents from storage, so the project was not deleted.",
+    action: "Try again. Documents already removed stay removed, and the rest are kept until the delete completes.",
+  },
+  last_admin: {
+    sentence: "This person is the workspace's last admin, so they cannot be removed or made a member.",
+    action: "Make another member an admin first.",
+  },
+  member_not_found: {
+    sentence: "That person is not a member of this workspace.",
+    action: "Reload the member list.",
   },
   server_error: {
     sentence: "Something went wrong on our side and the request did not complete.",

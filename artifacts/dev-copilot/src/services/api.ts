@@ -362,15 +362,21 @@ export function updateProject(
   });
 }
 
-export async function deleteProject(id: number): Promise<void> {
-  const res = await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+export async function deleteProject(id: number, confirmName: string): Promise<void> {
+  const res = await fetch(`/api/projects/${id}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmName }),
+  });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let body: unknown;
     try {
-      const body = (await res.json()) as { error?: string };
-      if (body?.error) msg = body.error;
+      body = await res.json();
+      const error = (body as { error?: unknown } | null)?.error;
+      if (typeof error === 'string') msg = error;
     } catch { /* ignore */ }
-    throw new ApiError(msg, res.status);
+    throw new ApiError(msg, res.status, body);
   }
 }
 
@@ -2038,9 +2044,15 @@ export function createTeamInvite(
 
 export interface TeamMemberRow {
   id: number;
+  /** The handle the change and remove calls take. Never shown. */
   userId: string;
   role: 'admin' | 'member';
   joinedAt: string;
+  displayName: string;
+  isYou: boolean;
+  /** The workspace's only admin: cannot be removed or made a member. */
+  lastAdmin: boolean;
+  capabilities?: { changeRole?: boolean; remove?: boolean };
 }
 
 export interface TeamInviteRow {

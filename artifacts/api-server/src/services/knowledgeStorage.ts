@@ -179,6 +179,16 @@ export async function deleteObject(storagePath: string): Promise<void> {
 }
 
 /**
+ * Remove an object, or throw. Used where the record must go only once the
+ * file has gone (deleting a project, TA-7). An object that is already gone
+ * counts as removed: Supabase answers that with no error and an empty list.
+ */
+export async function removeObjectStrict(storagePath: string): Promise<void> {
+  const { error } = await client().storage.from(bucketName()).remove([storagePath]);
+  if (error) throw classifyStorageError(error, "remove");
+}
+
+/**
  * Storage failures, in the words of someone who can fix them. The bucket NAME
  * is safe to show and is the one thing that makes this diagnosable; the
  * service-role key and the project URL never appear.

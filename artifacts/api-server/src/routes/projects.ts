@@ -18,10 +18,12 @@ import {
   wantsIndex,
 } from "../../../../shared/types/repoSetup.js";
 import { requireProjectAdmin, requireWorkspaceAdmin } from "../services/settingsAccess.js";
+import { deleteProject } from "../services/projectDelete.js";
+import { describeFailure, type FailureCode } from "../services/failureCopy.js";
 import { requireProjectWork } from "../services/projectWork.js";
 import { ensureUserHasTeam } from "../services/teamService.js";
-import { projectAccess, readableProjectCondition } from "../services/access.js";
-import { decideProjectAccess, projectCapabilities } from "../services/accessCore.js";
+import { projectAccess, readableProjectCondition, repositoryAccess } from "../services/access.js";
+import { administersProject, decideProjectAccess, projectCapabilities } from "../services/accessCore.js";
 import { displayName } from "../services/runClaims.js";
 import { boardOverlaps, type BoardItemOverlaps } from "../services/overlapService.js";
 
@@ -64,6 +66,12 @@ const UpdateProjectBody = z.object({
 });
 
 const IdParam = z.object({ id: z.coerce.number().int().positive() });
+const DeleteProjectBody = z.object({ confirmName: z.string().max(300) });
+
+function sendFailure(res: import("express").Response, status: number, code: FailureCode): void {
+  const failure = describeFailure(code);
+  res.status(status).json({ error: failure.sentence, failure });
+}
 
 /**
  * Idempotent backfill of legacy tasks into projects (spec §2.5). Groups a
@@ -255,12 +263,31 @@ router.post("/projects", async (req, res): Promise<void> => {
       ),
     )
     .limit(1);
-  if (existing) {
+  // One project per tracker project in a workspace (TA-7): a project belongs
+  // to its workspace, so another admin's project on the same tracker project
+  // is a duplicate too, not just the caller's own.
+  const [inWorkspace] =
+    existing || req.teamId == null
+      ? [undefined]
+      : await db
+          .select({ id: projectsTable.id })
+          .from(projectsTable)
+          .where(
+            and(
+              eq(projectsTable.teamId, req.teamId),
+              eq(projectsTable.visibility, "team"),
+              eq(projectsTable.plmProvider, plmProvider),
+              eq(projectsTable.plmProjectKey, plmProjectKey),
+            ),
+          )
+          .limit(1);
+  const duplicate = existing ?? inWorkspace;
+  if (duplicate) {
     res.status(409).json({
       error: `A project is already connected to this ${
         plmProvider === "jira" ? "Jira" : "Azure DevOps"
       } project (${plmProjectKey}). Open the existing project or delete it first.`,
-      existingProjectId: existing.id,
+      existingProjectId: duplicate.id,
     });
     return;
   }
@@ -482,9 +509,9 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
   const access = await requireProjectAdmin(req.userId, res, params.data.id);
   if (!access) return;
   const project = access.project;
-  // Changing the repository: it must be one the caller owns. The binding is
-  // adopted via repositories.project_id (0020); projects.repository_id is
-  // deprecated and never written.
+  // Changing the repository: the binding is adopted via
+  // repositories.project_id (0020); projects.repository_id is deprecated and
+  // never written.
   const { repositoryId: newRepositoryId, confidenceThreshold, jiraAcField, ...projectUpdates } = parsed.data;
   if (jiraAcField !== undefined && project.plmProvider !== "jira") {
     res.status(400).json({ error: "Only a Jira project reads acceptance criteria from a custom field." });
@@ -501,24 +528,32 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
   if (setValues.pinnedClaudeModel === "") setValues.pinnedClaudeModel = null;
   if (setValues.pinnedOpenaiModel === "") setValues.pinnedOpenaiModel = null;
   if (newRepositoryId != null) {
-    const [repo] = await db
-      .select({ id: repositoriesTable.id })
-      .from(repositoriesTable)
-      .where(and(eq(repositoriesTable.id, newRepositoryId), eq(repositoriesTable.userId, req.userId)));
-    if (!repo) {
+    // A repository the caller administers (TA-7), whoever connected it: one
+    // with no project yet that they connected, or one bound to a project of
+    // this project's own workspace. Never one from another workspace.
+    const found = await repositoryAccess(req.userId, newRepositoryId);
+    const sameWorkspace =
+      found != null &&
+      (found.access == null
+        ? true
+        : administersProject(found.access) && found.access.project.teamId === project.teamId && found.access.project.teamId != null);
+    if (!found || !sameWorkspace) {
       res.status(400).json({ error: "Repository not found" });
       return;
     }
+    // Stored under the project's creator id, because the binding resolves by
+    // it (getProjectRepository); the audit log records who made the change.
     await db
       .update(repositoriesTable)
-      .set({ projectId: project.id })
-      .where(and(eq(repositoriesTable.id, newRepositoryId), eq(repositoriesTable.userId, req.userId)));
+      .set({ projectId: project.id, userId: project.userId })
+      .where(eq(repositoriesTable.id, newRepositoryId));
   }
-  const [proj] = await db
-    .update(projectsTable)
-    .set(setValues)
-    .where(eq(projectsTable.id, project.id))
-    .returning();
+  // A PATCH that only moves the repository has nothing to set on the project
+  // row, and an UPDATE with an empty SET is an error: read the row instead.
+  const [proj] =
+    Object.keys(setValues).length > 0
+      ? await db.update(projectsTable).set(setValues).where(eq(projectsTable.id, project.id)).returning()
+      : await db.select().from(projectsTable).where(eq(projectsTable.id, project.id));
 
   // Audit a confidence-threshold change specifically (Phase Reporting §3.2) —
   // only when the PATCH actually touched it and the value moved, to avoid noise
@@ -581,19 +616,37 @@ router.delete("/projects/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  // An admin of the project's workspace, or the creator of a project that is not shared (TA-3).
+  // Any admin of the project's workspace, whoever created it; the creator of
+  // a project that is not shared (TA-3, TA-7). Members never.
   const access = await requireProjectAdmin(req.userId, res, params.data.id);
   if (!access) return;
   const project = access.project;
-  // FK cascades delete the project's work items and runs; never touches the PLM.
-  await db.delete(projectsTable).where(eq(projectsTable.id, project.id));
+  // The name typed in the dialog. The server checks it too: a disabled button
+  // is never the only protection.
+  const confirm = DeleteProjectBody.safeParse(req.body ?? {});
+  if (!confirm.success || confirm.data.confirmName.trim() !== project.name.trim()) {
+    sendFailure(res, 400, "project_name_mismatch");
+    return;
+  }
+  const result = await deleteProject(project.id);
+  if (!result.ok) {
+    if (result.documentsRemoved > 0) {
+      req.log.warn({ projectId: project.id, documentsRemoved: result.documentsRemoved, code: result.code }, "Project delete stopped part way");
+    }
+    sendFailure(res, result.status, result.code);
+    return;
+  }
   audit.log({
     userId: req.userId,
     teamId: project.teamId ?? null,
     action: "project.deleted",
     entityType: "project",
     entityId: project.id,
-    metadata: { name: project.name },
+    metadata: {
+      name: project.name,
+      documentsRemoved: result.documentsRemoved,
+      repositoriesRemoved: result.repositoriesRemoved,
+    },
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });

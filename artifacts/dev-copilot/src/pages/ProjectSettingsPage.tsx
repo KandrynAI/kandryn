@@ -17,6 +17,16 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { ACTIVE_PROJECT_KEY } from "@/lib/activeProject";
 import { projectCaps } from "@/lib/capabilities";
+import { failureOrMessage } from "@/lib/runFailures";
+import { deleteNameMatches, DELETE_IN_FLIGHT_NOTE, DELETE_KEEPS, DELETE_REMOVES } from "@/lib/projectDelete";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const groupLabel = "mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
@@ -49,6 +59,8 @@ export default function ProjectSettingsPage() {
   const [savingSoD, setSavingSoD] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [typedName, setTypedName] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -131,17 +143,32 @@ export default function ProjectSettingsPage() {
     }
   };
 
+  const closeDelete = () => {
+    if (deleting) return;
+    setConfirmDelete(false);
+    setTypedName("");
+    setDeleteError(null);
+  };
+
   const doDelete = async () => {
+    if (!project || !deleteNameMatches(typedName, project.name)) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
-      await deleteProject(projectId);
+      await deleteProject(projectId, typedName.trim());
       if (localStorage.getItem(ACTIVE_PROJECT_KEY) === String(projectId)) {
         localStorage.removeItem(ACTIVE_PROJECT_KEY);
       }
       toast({ title: "Project deleted" });
       navigate("/dashboard");
     } catch (err) {
-      toast({ title: "Could not delete project", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
+      // The server's sentence and action, never its raw text. The dialog stays
+      // open so the reader sees what happened beside what they asked for.
+      setDeleteError(
+        err instanceof ApiError
+          ? failureOrMessage(err.body, err.status === 404 ? "This project no longer exists." : "The project could not be deleted. Try again.")
+          : "The project could not be deleted. Try again.",
+      );
       setDeleting(false);
     }
   };
@@ -368,28 +395,77 @@ export default function ProjectSettingsPage() {
           style={{ borderColor: "color-mix(in srgb, var(--accent-amber) 30%, transparent)" }}
         >
           <div className="text-sm text-muted-foreground">
-            Delete this project and all its work items and runs. This does not touch your PLM or repository.
+            Delete this project from Kandryn. Audit records and override decisions are kept, and nothing in your
+            repository or tracker is changed.
           </div>
-          {confirmDelete ? (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button size="sm" variant="outline" className="h-9" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-9 shrink-0"
+            style={{ borderColor: "color-mix(in srgb, var(--accent-amber) 40%, transparent)" }}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete project
+          </Button>
+        </div>
+        <Dialog open={confirmDelete} onOpenChange={(open) => (open ? setConfirmDelete(true) : closeDelete())}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Delete {project?.name}?</DialogTitle>
+              <DialogDescription>This cannot be undone.</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 text-sm">
+              <div>
+                <div className="mb-1 font-medium">Removed from Kandryn</div>
+                <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+                  {DELETE_REMOVES.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <div className="mb-1 font-medium">Kept</div>
+                <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+                  {DELETE_KEEPS.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+              <p className="text-muted-foreground">{DELETE_IN_FLIGHT_NOTE}</p>
+              <label className="block">
+                <span className="mb-1 block font-medium">Type the project's name to confirm</span>
+                <Input
+                  value={typedName}
+                  onChange={(e) => setTypedName(e.target.value)}
+                  placeholder={project?.name}
+                  autoComplete="off"
+                  disabled={deleting}
+                  aria-label="Project name"
+                />
+              </label>
+              {deleteError && (
+                <div
+                  role="alert"
+                  className="rounded-md border px-3 py-2"
+                  style={{
+                    borderColor: "color-mix(in srgb, var(--accent-amber) 40%, transparent)",
+                    background: "var(--c-amber-bg)",
+                  }}
+                >
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={closeDelete} disabled={deleting}>
                 Cancel
               </Button>
-              <Button size="sm" variant="destructive" className="h-9" onClick={doDelete} disabled={deleting}>
-                {deleting ? "Deleting…" : "Confirm delete"}
+              <Button onClick={doDelete} disabled={deleting || !project || !deleteNameMatches(typedName, project.name)}>
+                {deleting ? "Deleting…" : "Delete project"}
               </Button>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 shrink-0 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => setConfirmDelete(true)}
-            >
-              Delete project
-            </Button>
-          )}
-        </div>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
       </>
       ) : null}

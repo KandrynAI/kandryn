@@ -84,7 +84,13 @@ export class RunError extends Error {
   }
 }
 
-async function primaryEmail(userId: string): Promise<string | null> {
+/**
+ * The address a scheduled run's email goes to, or null when the person can no
+ * longer read the project (TA-7): someone removed from the workspace while
+ * their run was in flight is told nothing more about that workspace's work.
+ */
+async function primaryEmail(userId: string, projectId: number): Promise<string | null> {
+  if (!(await projectAccess(userId, projectId))) return null;
   try {
     const user = await clerkClient.users.getUser(userId);
     return user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null;
@@ -823,7 +829,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       // PR3). No auto-approval/retry — it waits for a human. Interactive runs
       // need no email: the user is already on the run page seeing the banner.
       if (run.trigger === "scheduled") {
-        const email = await primaryEmail(userId);
+        const email = await primaryEmail(userId, run.projectId);
         if (email) {
           await sendRunParked(email, {
             itemTitle: workItem.title,
@@ -1033,7 +1039,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     }
 
     if (run.trigger === "scheduled") {
-      const email = await primaryEmail(userId);
+      const email = await primaryEmail(userId, run.projectId);
       if (email) {
         await sendRunCompleted(email, {
           itemTitle: workItem.title,
@@ -1069,7 +1075,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     recordOverrideOutcome(runId, "failed");
     if (run.trigger === "scheduled") {
       const [wi] = await db.select({ title: tasksTable.title }).from(tasksTable).where(eq(tasksTable.id, run.workItemId));
-      const email = await primaryEmail(run.userId);
+      const email = await primaryEmail(run.userId, run.projectId);
       if (email) {
         // The fixed sentence and action for this failure, never `msg`: it can
         // carry SQL, a user id or a provider's reply.

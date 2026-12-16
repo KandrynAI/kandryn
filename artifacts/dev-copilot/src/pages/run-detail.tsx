@@ -228,7 +228,14 @@ export default function RunDetailPage() {
         // A background poll failure must not replace a good view with an error
         // screen (`if (error || !data)` short-circuits the whole page). Keep the
         // last-good data and let the next poll retry.
-        if (!silent) setError(err instanceof ApiError ? err.message : "Could not load the run.");
+        //
+        // A 404 is different: the viewer can no longer read this run (removed
+        // from the workspace, project deleted). Drop what is on screen at once
+        // rather than keep showing it (TA-7).
+        if (err instanceof ApiError && err.status === 404) {
+          setData(null);
+          setError("Run not found.");
+        } else if (!silent) setError(err instanceof ApiError ? err.message : "Could not load the run.");
       } finally {
         if (!silent) setLoading(false);
       }
@@ -238,6 +245,16 @@ export default function RunDetailPage() {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  // A page that is not polling still re-reads when its tab comes back, so a
+  // run the viewer has lost access to does not stay on screen (TA-7).
+  useEffect(() => {
+    const onVisible = () => {
+      if (!document.hidden) load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [load]);
 
   // Poll while the run is in progress, or while Veria is reviewing, so the

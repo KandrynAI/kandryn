@@ -150,7 +150,16 @@ export default function ProjectBoard() {
         .then((it) => {
           if (!cancelled) setItems(it);
         })
-        .catch(() => {});
+        .catch((err) => {
+          // The viewer can no longer read this project (removed from the
+          // workspace, or the project deleted): take the board off the screen
+          // at once rather than keep showing it (TA-7).
+          if (cancelled || !(err instanceof ApiError) || err.status !== 404) return;
+          setProject(null);
+          setItems(null);
+          setRunByWorkItem(new Map());
+          setError("Project not found.");
+        });
     };
     loadRuns();
     const iv = setInterval(loadRuns, 5000);

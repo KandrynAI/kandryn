@@ -10,7 +10,7 @@ import {
 } from "@workspace/db";
 import * as audit from "./auditService.js";
 import { sendRunHeld } from "./emailService.js";
-import { projectActor } from "./access.js";
+import { projectAccess, projectActor } from "./access.js";
 import { logger } from "../lib/logger.js";
 import { computeCheck, persistCheck, type SequenceActor, type ComputedCheck } from "./sequenceService.js";
 import { buildImpact } from "./sequenceImpactService.js";
@@ -274,7 +274,9 @@ export async function holdIfOrderChanged(runId: number): Promise<boolean> {
     });
 
     const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
-    const email = await primaryEmailFor(run.runByUserId ?? run.userId);
+    // Nothing goes to a starter who has since left the project's workspace (TA-7).
+    const starter = run.runByUserId ?? run.userId;
+    const email = (await projectAccess(starter, run.projectId)) ? await primaryEmailFor(starter) : null;
     if (email && workItem) {
       await sendRunHeld(email, {
         itemTitle: workItem.title,

@@ -25,6 +25,17 @@ import {
 import { failureOrMessage } from "@/lib/runFailures";
 import { inviteActions, inviteSendToast, inviteStatusLabel } from "@/lib/inviteFlow";
 import { WorkspaceConnections } from "@/components/settings/WorkspaceConnections";
+import { memberActions, memberInitials, memberLabel, memberNote, removeMemberText } from "@/lib/members";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const CRED_GROUPS: { label: string; note: string; testKey: string; fields: { key: string; label: string }[] }[] = [
   // The two groups 0046 moved up from Personal. Agent credentials decide spend,
@@ -108,10 +119,6 @@ const groupLabel: React.CSSProperties = {
   fontWeight: 600,
   marginBottom: 10,
 };
-
-function initials(id: string): string {
-  return id.replace(/^user_/, "").slice(0, 2).toUpperCase();
-}
 
 function TeamCredField({
   fieldKey,
@@ -268,6 +275,8 @@ export default function TeamTab() {
   const { toast } = useToast();
   const [integrations, setIntegrations] = useState<TeamIntegrationRow[]>([]);
   const [members, setMembers] = useState<TeamMemberRow[]>([]);
+  const [membersState, setMembersState] = useState<"loading" | "ready" | "error">("loading");
+  const [removing, setRemoving] = useState<TeamMemberRow | null>(null);
   const [invites, setInvites] = useState<TeamInviteRow[] | null>(null);
   const [invitesError, setInvitesError] = useState(false);
   const [inviteBusy, setInviteBusy] = useState<number | null>(null);
@@ -290,7 +299,33 @@ export default function TeamTab() {
   };
   const loadMembers = () => {
     if (teamId == null) return;
-    fetchTeamMembers(teamId).then(setMembers).catch(() => {});
+    fetchTeamMembers(teamId)
+      .then((rows) => {
+        setMembers(rows);
+        setMembersState("ready");
+      })
+      .catch(() => setMembersState("error"));
+  };
+  const confirmRemove = async () => {
+    const m = removing;
+    if (!m || teamId == null) return;
+    setRemoving(null);
+    try {
+      await removeTeamMember(teamId, m.userId);
+      // Leaving takes every project of this workspace away at once, so start
+      // again from the top rather than show pages that will now refuse.
+      if (m.isYou) {
+        window.location.assign(import.meta.env.BASE_URL);
+        return;
+      }
+      loadMembers();
+    } catch (err) {
+      toast({
+        title: "Could not remove",
+        description: err instanceof ApiError ? failureOrMessage(err.body, "Try again.") : undefined,
+        variant: "destructive",
+      });
+    }
   };
   const loadInvites = () => {
     if (teamId == null || !isAdmin) return;
@@ -527,57 +562,75 @@ export default function TeamTab() {
       <div style={{ marginBottom: 24 }}>
         <div style={groupLabel}>Team members</div>
         <div className="rounded-md border bg-card overflow-hidden">
+          {membersState === "loading" && members.length === 0 && (
+            <div className="px-4 py-3 text-xs text-muted-foreground">Loading members…</div>
+          )}
+          {membersState === "error" && members.length === 0 && (
+            <div className="flex items-center justify-between px-4 py-3 text-xs text-muted-foreground">
+              <span>The member list could not be loaded.</span>
+              <Button variant="outline" size="sm" className="h-7" onClick={loadMembers}>
+                Try again
+              </Button>
+            </div>
+          )}
           {members.map((m) => {
-            const isOwner = m.userId === team.ownerUserId;
+            const actions = memberActions(m);
+            const note = memberNote(m, isAdmin);
             return (
               <div key={m.id} className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-muted-foreground">
-                  {initials(m.userId)}
+                  {memberInitials(m.displayName)}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                  {m.userId}
-                  {isOwner && <span className="ml-2 text-[10px] uppercase text-muted-foreground">owner</span>}
+                <span className="min-w-0 flex-1 text-xs text-foreground">
+                  <span className="block truncate">{memberLabel(m)}</span>
+                  {note && <span className="block text-[11px] text-muted-foreground">{note}</span>}
                 </span>
-                {isAdmin && !isOwner ? (
-                  <>
-                    <select
-                      value={m.role}
-                      onChange={async (e) => {
-                        try {
-                          await updateMemberRole(teamId, m.userId, e.target.value as "admin" | "member");
-                          loadMembers();
-                        } catch (err) {
-                          toast({ title: "Could not change role", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
-                        }
-                      }}
-                      className="h-7 rounded-md border bg-background px-2 text-xs"
-                    >
-                      <option value="member">Member</option>
-                      <option value="admin">Admin</option>
-                    </select>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={async () => {
-                        try {
-                          await removeTeamMember(teamId, m.userId);
-                          loadMembers();
-                        } catch (err) {
-                          toast({ title: "Could not remove", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
-                        }
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </>
+                {actions.changeRole ? (
+                  <select
+                    value={m.role}
+                    aria-label={`Role for ${m.displayName}`}
+                    onChange={async (e) => {
+                      try {
+                        await updateMemberRole(teamId, m.userId, e.target.value as "admin" | "member");
+                        loadMembers();
+                      } catch (err) {
+                        toast({
+                          title: "Could not change role",
+                          description: err instanceof ApiError ? failureOrMessage(err.body, "Try again.") : undefined,
+                          variant: "destructive",
+                        });
+                        loadMembers();
+                      }
+                    }}
+                    className="h-7 rounded-md border bg-background px-2 text-xs"
+                  >
+                    <option value="member">Member</option>
+                    <option value="admin">Admin</option>
+                  </select>
                 ) : (
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{m.role}</span>
+                )}
+                {actions.remove && (
+                  <Button variant="outline" size="sm" className="h-7" onClick={() => setRemoving(m)}>
+                    {m.isYou ? "Leave" : "Remove"}
+                  </Button>
                 )}
               </div>
             );
           })}
         </div>
+        <AlertDialog open={removing != null} onOpenChange={(open) => !open && setRemoving(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{removing ? removeMemberText(removing).title : ""}</AlertDialogTitle>
+              <AlertDialogDescription>{removing ? removeMemberText(removing).body : ""}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={confirmRemove}>{removing?.isYou ? "Leave" : "Remove"}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <div className="mt-2 text-xs text-muted-foreground">
           {members.length} member{members.length === 1 ? "" : "s"} · <span className="capitalize">{team.plan}</span> plan
         </div>

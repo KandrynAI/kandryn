@@ -3,14 +3,13 @@ import { z } from "zod/v4";
 import {
   getTeamForUser,
   getTeamMembers,
+  getUserRole,
   createTeam,
   ensureUserHasTeam,
   createInvite,
   acceptInvite,
   listInvites,
   deleteInvite,
-  removeMember,
-  setMemberRole,
   listTeamIntegrations,
   setTeamIntegration,
   TeamError,
@@ -35,6 +34,9 @@ import { platformAvailable } from "../services/modelKey.js";
 import { moveConnectionToWorkspace, workspaceConnections } from "../services/projectCredentials.js";
 import { isConnectionName } from "../services/projectCredentialsCore.js";
 import { requireWorkspaceAdmin } from "../services/settingsAccess.js";
+import { changeMemberRole, removeWorkspaceMember } from "../services/memberAdmin.js";
+import { memberChangeRefusal } from "../services/memberAdminCore.js";
+import { displayName } from "../services/runClaims.js";
 
 const router: IRouter = Router();
 
@@ -332,18 +334,42 @@ router.post("/invites/accept", async (req, res): Promise<void> => {
   }
 });
 
-// GET /teams/:teamId/members — members of the caller's team.
+// GET /teams/:teamId/members — members of the caller's team, by display
+// name, with what the viewer may do to each (TA-7). The user id stays in the
+// payload only as the handle the change and remove routes take; the page
+// never shows it.
 router.get("/teams/:teamId/members", async (req, res): Promise<void> => {
   const params = TeamIdParam.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: "Invalid team id" });
     return;
   }
+  // Someone who is not a member of it (or no longer is) is told it does not
+  // exist, as for every other read (TA-1, TA-7).
   if (req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found" });
     return;
   }
-  res.json(await getTeamMembers(params.data.teamId));
+  const rows = await getTeamMembers(params.data.teamId);
+  const viewerIsAdmin = rows.some((m) => m.userId === req.userId && m.role === "admin");
+  res.json(
+    await Promise.all(
+      rows.map(async (m) => {
+        const lastAdmin = memberChangeRefusal(rows, m.userId, null) === "last_admin";
+        return {
+          id: m.id,
+          teamId: m.teamId,
+          userId: m.userId,
+          role: m.role,
+          joinedAt: m.joinedAt,
+          displayName: await displayName(m.userId),
+          isYou: m.userId === req.userId,
+          lastAdmin,
+          capabilities: { changeRole: viewerIsAdmin && !lastAdmin, remove: viewerIsAdmin && !lastAdmin },
+        };
+      }),
+    ),
+  );
 });
 
 // POST /teams/:teamId/invites — invite a member (admin).
@@ -487,51 +513,88 @@ router.delete("/teams/:teamId/invites/:inviteId", requireAdmin, async (req, res)
   res.sendStatus(204);
 });
 
-// DELETE /teams/:teamId/members/:userId — remove a member (admin; not the owner).
-router.delete("/teams/:teamId/members/:userId", requireAdmin, async (req, res): Promise<void> => {
+/**
+ * The member routes decide from the workspace in the URL, never the caller's
+ * active one (TA-7): someone who is not a member of it is told it does not
+ * exist; a member who is not its admin gets `admin_only`. An admin of one
+ * workspace therefore has no power over another.
+ */
+async function memberRouteTeam(req: import("express").Request, res: import("express").Response): Promise<number | null> {
   const params = TeamIdParam.safeParse(req.params);
+  if (!params.success) {
+    res.status(404).json({ error: "Workspace not found" });
+    return null;
+  }
+  if ((await getUserRole(req.userId, params.data.teamId)) == null) {
+    res.status(404).json({ error: "Workspace not found" });
+    return null;
+  }
+  return params.data.teamId;
+}
+
+// DELETE /teams/:teamId/members/:userId — remove a member (admin; never the last admin).
+router.delete("/teams/:teamId/members/:userId", async (req, res): Promise<void> => {
+  const teamId = await memberRouteTeam(req, res);
+  if (teamId == null) return;
+  if (!(await requireWorkspaceAdmin(req.userId, res, teamId))) return;
   const targetUserId = String(req.params.userId);
-  if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+  if ((await getUserRole(targetUserId, teamId)) == null) {
+    sendFailure(res, 404, "member_not_found");
     return;
   }
-  const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, params.data.teamId));
-  if (team?.ownerUserId === targetUserId) {
-    res.status(409).json({ error: "The team owner cannot be removed." });
+  // Their verified addresses, so an open invitation addressed to them is
+  // released too. Looked up before the transaction; a failure releases only
+  // the invitations they sent, and is logged.
+  let emails: string[] = [];
+  try {
+    emails = await verifiedEmails(targetUserId);
+  } catch {
+    req.log.warn({ teamId }, "Member removal: could not read the person's addresses; invitations addressed to them are kept");
+  }
+  const name = await displayName(targetUserId);
+  const result = await removeWorkspaceMember(teamId, targetUserId, req.userId, emails);
+  if (!result.ok) {
+    sendFailure(res, result.code === "last_admin" ? 409 : 404, result.code);
     return;
   }
-  await removeMember(params.data.teamId, targetUserId);
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId,
     action: "member.removed",
-    metadata: { removedUserId: targetUserId },
+    metadata: {
+      removedUserId: targetUserId,
+      removedName: name,
+      invitesReleased: result.invitesReleased,
+      claimsReleased: result.claimsReleased,
+      ownerChanged: result.ownerChanged,
+    },
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
   res.sendStatus(204);
 });
 
-// PATCH /teams/:teamId/members/:userId — change a member's role (admin; not the owner).
-router.patch("/teams/:teamId/members/:userId", requireAdmin, async (req, res): Promise<void> => {
-  const params = TeamIdParam.safeParse(req.params);
+// PATCH /teams/:teamId/members/:userId — change a member's role (admin; never demote the last admin).
+router.patch("/teams/:teamId/members/:userId", async (req, res): Promise<void> => {
+  const teamId = await memberRouteTeam(req, res);
+  if (teamId == null) return;
+  if (!(await requireWorkspaceAdmin(req.userId, res, teamId))) return;
   const body = RoleBody.safeParse(req.body);
-  const targetUserId = String(req.params.userId);
-  if (!params.success || !body.success || req.teamId !== params.data.teamId) {
+  if (!body.success) {
     res.status(400).json({ error: "role is required." });
     return;
   }
-  const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, params.data.teamId));
-  if (team?.ownerUserId === targetUserId && body.data.role !== "admin") {
-    res.status(409).json({ error: "The team owner must remain an admin." });
+  const targetUserId = String(req.params.userId);
+  const result = await changeMemberRole(teamId, targetUserId, body.data.role);
+  if (!result.ok) {
+    sendFailure(res, result.code === "last_admin" ? 409 : 404, result.code);
     return;
   }
-  await setMemberRole(params.data.teamId, targetUserId, body.data.role);
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId,
     action: "member.role_changed",
-    metadata: { targetUserId, newRole: body.data.role },
+    metadata: { targetUserId, targetName: await displayName(targetUserId), newRole: body.data.role },
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
