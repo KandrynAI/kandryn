@@ -14,7 +14,7 @@ import { GitService, type RepoTree } from "./gitService.js";
 import { buildRepoPathBlock, selectRepoPaths } from "./repoPaths.js";
 import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
-import { previewSuggestions } from "./preview/previewService.js";
+import { previewSuggestions, refreshPreviewAfterCommit } from "./preview/previewService.js";
 import { STALE_BRANCH_MESSAGE, type ReappliedEdit } from "./commitResolver.js";
 import { commitAtHead, committedFileUpdate } from "./pinnedCommit.js";
 import {
@@ -967,7 +967,11 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         });
         committedSuggestionId = inserted[insertedIdx]?.id ?? null;
         await db.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
-        if (committedSuggestionId != null) await recordCommittedContent(db, committedSuggestionId, autoReapplied);
+        if (committedSuggestionId != null) {
+          await recordCommittedContent(db, committedSuggestionId, autoReapplied);
+          // The preview follows what was committed, as the scan does. Best effort.
+          await refreshPreviewAfterCommit(committedSuggestionId, run.projectId, run.userId, autoReapplied.map((e) => e.path));
+        }
         // The repo changed — schedule a Graphify re-index so future runs use a
         // fresh graph (Phase 3). QUEUED rather than dispatched now (0048): the
         // graph is read by the NEXT run, minutes or hours away, so an outbound
@@ -1317,6 +1321,9 @@ export async function commitFromSuggestion(
     // What the review, security scan and runbook read is what was committed.
     await recordCommittedContent(tx, sug.id, pinned.reapplied);
   });
+  // The preview follows what was committed, as the scan does. After the
+  // transaction and best effort: it never fails the commit.
+  await refreshPreviewAfterCommit(sug.id, run.projectId, run.userId, pinned.reapplied.map((e) => e.path));
   // The repo changed — schedule a Graphify re-index (Phase 3). Queued, as in
   // executeRun above.
   await queueRepoIndex(repo.id, run.userId, logger);

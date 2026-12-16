@@ -327,3 +327,48 @@ test("a suggestion that did not apply gets no style changes, not unreadable ones
   assert.ok(ui, "the area is still listed: it shows what the suggestion tried to change");
   assert.deepEqual(ui?.detail?.styleChanges, { status: "none", files: [] });
 });
+
+// --- (i) after a commit that re-applied edits onto newer code ---
+
+test("afterCommitPlan: re-applied files mark an earlier drawing and table outdated and re-read the style changes", async () => {
+  const { afterCommitPlan } = await import("./previewService.js");
+  const preview = {
+    version: 1 as const,
+    generatedAt: "t",
+    kinds: [
+      {
+        kind: "ui" as const,
+        files: [
+          { path: "src/Card.tsx", op: "edit" as const, rule: "ui.component_file" },
+          { path: "src/app.css", op: "edit" as const, rule: "ui.styles" },
+        ],
+        detail: { mockup: { status: "ready" as const, requestedAt: "r1", screens: [], notDrawn: [], contextFiles: [] } },
+      },
+      {
+        kind: "behavior" as const,
+        files: [{ path: "src/rules.ts", op: "edit" as const, rule: "behavior.source" }],
+        detail: {
+          table: { status: "ready" as const, requestedAt: "r2", criteria: [], rows: [], uncovered: [], assumptions: [], filesRead: ["src/rules.ts"], notRead: [] },
+        },
+      },
+    ],
+    ignored: [],
+    unclassified: [],
+  };
+  const all = afterCommitPlan(preview, ["src/Card.tsx", "src/app.css", "./src/rules.ts"]);
+  assert.equal(all.restyle, true);
+  assert.equal(all.mockup?.outdated, true);
+  assert.equal(all.mockup?.requestedAt, "r1", "the mark goes on the record that was read");
+  assert.equal(all.table?.outdated, true);
+
+  const onlyCard = afterCommitPlan(preview, ["src/Card.tsx"]);
+  assert.equal(onlyCard.restyle, false, "no stylesheet moved");
+  assert.equal(onlyCard.table, null, "the table read none of the moved files");
+
+  assert.deepEqual(afterCommitPlan(preview, []), { restyle: false, mockup: null, table: null }, "nothing re-applied, nothing changes");
+  assert.deepEqual(afterCommitPlan(null, ["src/Card.tsx"]), { restyle: false, mockup: null, table: null });
+  // A drawing in progress or failed is never marked.
+  const drawing = structuredClone(preview);
+  drawing.kinds[0].detail = { mockup: { status: "drawing" as never, requestedAt: "r1", screens: [], notDrawn: [], contextFiles: [] } };
+  assert.equal(afterCommitPlan(drawing, ["src/Card.tsx"]).mockup, null);
+});

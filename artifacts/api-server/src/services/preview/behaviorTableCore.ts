@@ -439,6 +439,9 @@ function criterionOf(v: unknown, known: Set<number>): number | null {
   return Number.isInteger(n) && known.has(n) ? n : null;
 }
 
+/** The note stored on a Before that cannot exist: every file the row cites is created by the change. */
+export const NEW_IN_CHANGE_NOTE = "New in this change.";
+
 export interface RowChecks {
   rows: BehaviorRow[];
   assumptions: string[];
@@ -451,6 +454,8 @@ export interface RowChecks {
   droppedConcerns: { shape: number; noFiles: number; sampleData: number; overCap: number };
   criterionCleared: number;
   filesRemoved: number;
+  /** Rows whose Before was replaced because every file they cite is new. */
+  newBefore: number;
 }
 
 /**
@@ -466,12 +471,15 @@ export interface RowChecks {
  *  - concerns pass the same shape, path and sample-data checks; a concern
  *    with no sent path is dropped; "likely" ones come first, then the cap;
  *  - texts and lists are cut to their limits, and the cut is recorded;
- *  - which criteria no row covers is worked out here, never taken from the reply.
+ *  - which criteria no row covers is worked out here, never taken from the reply;
+ *  - a row whose cited files were ALL created by the change has no Before:
+ *    whatever value the reply gave is replaced by "New in this change".
  */
 export function checkBehaviorRows(
   reply: ParsedBehaviorReply,
   criteria: BehaviorCriterion[],
   sentPaths: string[],
+  createdPaths: string[] = [],
 ): RowChecks {
   let trimmed = false;
   const mark = () => {
@@ -482,6 +490,8 @@ export function checkBehaviorRows(
   const dropped = { shape: 0, noFiles: 0, sampleData: 0, overCap: 0 };
   let criterionCleared = 0;
   let filesRemoved = 0;
+  let newBefore = 0;
+  const created = new Set(createdPaths.map(norm));
 
   const value = (v: z.infer<typeof ValueSchema>): BehaviorValue => {
     const text = clean(v.value);
@@ -511,9 +521,11 @@ export function checkBehaviorRows(
     }
     const criterion = criterionOf(r.criterion, known);
     if (criterion === null && r.criterion != null) criterionCleared += 1;
+    const allNew = files.every((f) => created.has(f));
+    if (allNew) newBefore += 1;
     const row: BehaviorRow = {
       scenario: cut(clean(r.scenario), SCENARIO_CHARS, mark),
-      before: value(r.before),
+      before: allNew ? { value: null, basis: "unknown", note: NEW_IN_CHANGE_NOTE, newInChange: true } : value(r.before),
       after: value(r.after),
       criterion,
       files,
@@ -583,6 +595,7 @@ export function checkBehaviorRows(
     droppedConcerns,
     criterionCleared,
     filesRemoved,
+    newBefore,
   };
 }
 

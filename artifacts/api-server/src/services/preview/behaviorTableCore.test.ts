@@ -531,3 +531,23 @@ test("instruction: likely is only for a change that will not build or breaks a b
   // The old, looser rule is gone.
   assert.ok(!BEHAVIOR_INSTRUCTIONS.includes('"likely" when the code you were given shows the problem'));
 });
+
+test("(h) a row citing only files the change creates has no Before, whatever the agent wrote", () => {
+  const out = checkBehaviorRows(
+    {
+      rows: [
+        row({ files: ["src/report.ts"], before: { value: "Report shows 3 days", basis: "expected" } }),
+        row({ files: ["src/days.ts", "src/report.ts"], before: { value: "3 days", basis: "expected" } }),
+      ],
+      assumptions: [],
+    },
+    CRITERIA,
+    SENT,
+    ["src/report.ts"],
+  );
+  assert.deepEqual(out.rows[0].before, { value: null, basis: "unknown", note: "New in this change.", newInChange: true });
+  assert.equal(out.rows[0].after.basis, "expected", "the After is untouched");
+  assert.equal(out.rows[1].before.value, "3 days", "a row that also cites an existing file keeps its Before");
+  assert.equal(out.newBefore, 1);
+  assert.equal(check([row()]).newBefore, 0, "nothing created, nothing replaced");
+});

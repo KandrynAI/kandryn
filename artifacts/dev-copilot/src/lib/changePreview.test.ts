@@ -241,3 +241,25 @@ test("a suggestion that did not apply keeps its list, flagged for the amber line
   assert.equal(suggestionApplied({ files: [] }), false);
   assert.equal(suggestionApplied({ files: [{ applyStatus: "applied" }, { applyStatus: "failed" }] }), false);
 });
+
+test("the Screens line names each screen's state from the file operations", () => {
+  const card = (files: Array<{ path: string; op: "create" | "edit" | "delete"; rule: string }>) => {
+    const s = previewCardState({
+      previewStatus: "ready",
+      preview: { version: 1, generatedAt: "t", kinds: [{ kind: "ui", files, detail: null }], ignored: [], unclassified: [] } as ChangePreview,
+    });
+    return s.kind === "list" ? s.rows[0].label : null;
+  };
+  assert.equal(card([{ path: "src/ScreeningPage.tsx", op: "create", rule: "ui.component_file" }]), "Screen (new)");
+  assert.equal(card([{ path: "src/ScreeningPage.tsx", op: "edit", rule: "ui.component_file" }]), "Screen (changed)");
+  assert.equal(card([{ path: "src/Old.tsx", op: "delete", rule: "ui.component_file" }]), "Screen (removed)");
+  assert.equal(
+    card([
+      { path: "src/pages/Screening.tsx", op: "delete", rule: "ui.component_file" },
+      { path: "src/screens/Screening.tsx", op: "create", rule: "ui.component_file" },
+    ]),
+    "Screen (changed)",
+    "a move is one changed screen",
+  );
+  assert.equal(card([{ path: "src/app.css", op: "edit", rule: "ui.styles" }]), "Screens", "stylesheets alone keep the area name");
+});

@@ -15,6 +15,7 @@ import {
   type ChangePreviewOp,
   type ChangePreviewStatus,
 } from '../../../../shared/types/changePreview.ts';
+import { groupScreens, screensAreaLabel } from '../../../../shared/types/screenState.ts';
 
 /** The reviewer-facing name of each area. No internal vocabulary. */
 export const KIND_LABELS: Record<ChangePreviewKindName, string> = {
@@ -82,7 +83,9 @@ function toRow(k: ChangePreviewKind): PreviewRow {
   }));
   return {
     kind: k.kind,
-    label: KIND_LABELS[k.kind] ?? k.kind,
+    // The Screens line names each screen's state from the file operations:
+    // "Screen (new)", "Screens (1 new, 2 changed)". Stylesheets alone keep "Screens".
+    label: (k.kind === 'ui' ? screensAreaLabel(groupScreens(k.files ?? [])) : null) ?? KIND_LABELS[k.kind] ?? k.kind,
     files,
     countLabel: fileCountLabel(files.length),
     detail: k.detail ?? null,

@@ -351,7 +351,7 @@ test("an edit whose earlier version cannot be rebuilt is not drawn as new", asyn
   await requestScreenMockup(req(), w.deps);
   assert.equal(w.calls.length, 1);
   assert.doesNotMatch(w.calls[0], /## Screen src\/Card\.tsx/, "the edit is not sent at all");
-  assert.match(w.calls[0], /## Screen src\/New\.tsx \(new in this change: before is null\)/);
+  assert.match(w.calls[0], /## Screen src\/New\.tsx \(NEW in this change: before is null\)/);
   const m = w.mockup();
   assert.equal(m?.status, "ready");
   assert.deepEqual(m?.notDrawn, [{ path: "src/Card.tsx", reason: "no_before" }]);
@@ -423,7 +423,7 @@ test("B6: a disabled or unfinished profile is no profile: no tokens are offered 
     await requestScreenMockup(req(), w.deps);
     assert.match(w.calls[0], /No design tokens are available\. Use plain neutral values\./, JSON.stringify(profile));
     // The reply's var(--card) is unknown without a profile, so it is dropped.
-    assert.ok(!w.mockup()?.screens[0].after.bodyHtml.includes("var(--card)"), JSON.stringify(profile));
+    assert.ok(!w.mockup()?.screens[0].after?.bodyHtml.includes("var(--card)"), JSON.stringify(profile));
   }
   assert.equal(usableProfile({ status: "ready", enabled: true })?.status, "ready");
   assert.equal(usableProfile({ status: "ready", enabled: false }), null);
@@ -473,7 +473,7 @@ test("A7: AFTER keeps its change marks, BEFORE never carries one", async () => {
   await requestScreenMockup(req(), w.deps);
   const m = w.mockup();
   assert.equal(m?.status, "ready");
-  assert.equal(m?.screens[0].after.bodyHtml, '<div style="background: var(--card)"><b data-changed>Alex Sample</b></div>');
+  assert.equal(m?.screens[0].after?.bodyHtml, '<div style="background: var(--card)"><b data-changed>Alex Sample</b></div>');
   assert.equal(m?.screens[0].before?.bodyHtml, '<div style="background: var(--card)"><span>Alex Sample</span></div>');
   assert.match(w.calls[0], /add the attribute data-changed to each element that differs from BEFORE/);
 });
@@ -500,5 +500,198 @@ test("an empty BEFORE on an edit is dropped: AFTER is kept and the screen reads 
   const m = w.mockup();
   assert.equal(m?.status, "ready");
   assert.equal(m?.screens[0].before, null);
-  assert.equal(m?.screens[0].after.bodyHtml, "<div><b>Alex Sample</b></div>");
+  assert.equal(m?.screens[0].after?.bodyHtml, "<div><b>Alex Sample</b></div>");
+});
+
+// ---------------------------------------------------------------------------
+// New, changed, removed and renamed screens. The state is the server's, from
+// the stored file operations, never the model's.
+// ---------------------------------------------------------------------------
+
+type UiFile = { path: string; op: "create" | "edit" | "delete"; rule: string };
+
+/** A world whose Screens area holds exactly these files. */
+function screensWorld(ui: UiFile[], over: Parameters<typeof world>[0] = {}) {
+  const w = world(over);
+  const load = w.deps.loadSuggestion;
+  w.deps.loadSuggestion = async (runId, sid) => {
+    const s = await load(runId, sid);
+    if (!s) return null;
+    const p = s.preview as ChangePreview;
+    return { ...s, preview: { ...p, kinds: [p.kinds[0], { ...p.kinds[1], files: ui }] } };
+  };
+  return w;
+}
+
+const SCREENING = "eligibility-ui/src/components/ScreeningPage.tsx";
+const SCREENING_SRC = "export function ScreeningPage() { return <main><h1>Screening</h1></main>; }";
+
+test("run 51: a created screen stores no Before even when the model draws one, and keeps no marks", async () => {
+  const reply = JSON.stringify({
+    screens: [
+      {
+        path: SCREENING,
+        // What run 51 appeared to show: the same picture offered twice.
+        before: { bodyHtml: "<main><h1>Screening</h1></main>", heightPx: 400 },
+        after: { bodyHtml: "<main><h1 data-changed>Screening</h1></main>", heightPx: 400 },
+        assumptions: [],
+        unreadable: [],
+      },
+    ],
+  });
+  const w = screensWorld([{ path: SCREENING, op: "create", rule: "ui.component_file" }], {
+    replies: [{ text: reply }],
+    loadFiles: async () => [{ path: SCREENING, op: "create", content: SCREENING_SRC, diff: null, applyStatus: "applied" }],
+  });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(r.status, 200);
+  assert.match(w.calls[0], /\(NEW in this change: before is null\)/);
+  assert.doesNotMatch(w.calls[0], /BEFORE eligibility-ui/, "no before is sent for a created file");
+  const s = w.mockup()?.screens[0];
+  assert.equal(s?.state, "new");
+  assert.equal(s?.isNew, true);
+  assert.equal(s?.before, null, "the model's Before is dropped");
+  assert.equal(s?.after?.bodyHtml, "<main><h1>Screening</h1></main>", "a new screen carries no change marks");
+});
+
+test("run 51, the other reading: the same path stored as an EDIT is a changed screen, drawn twice", async () => {
+  // If ScreeningPage.tsx already existed on the default branch, the agent's
+  // file was an edit. The model may then draw both states alike and mark
+  // nothing: that is stored as it came, and the viewer shows one picture.
+  const before = "export function ScreeningPage() { return <main><h1>Screening</h1></main>; }";
+  const after = "export function ScreeningPage() { return <main><h1>Screening</h1></main>; }\n// formatted";
+  const same = "<main><h1>Screening</h1></main>";
+  const w = screensWorld([{ path: SCREENING, op: "edit", rule: "ui.component_file" }], {
+    replies: [{ text: JSON.stringify({ screens: [{ path: SCREENING, before: { bodyHtml: same }, after: { bodyHtml: same } }] }) }],
+    loadFiles: async () => [
+      { path: SCREENING, op: "edit", content: after, diff: computeFileDiff(before, after).hunks, applyStatus: "applied" },
+    ],
+  });
+  await requestScreenMockup(req(), w.deps);
+  assert.match(w.calls[0], /## Screen eligibility-ui\/src\/components\/ScreeningPage\.tsx \(CHANGED\)/);
+  const s = w.mockup()?.screens[0];
+  assert.equal(s?.state, "changed");
+  assert.equal(s?.before?.bodyHtml, same);
+  assert.equal(s?.after?.bodyHtml, same);
+});
+
+test("a deleted screen is drawn as Removed from the file as it was, read at the stored sha", async () => {
+  const old = "export function Legacy() { return <section>Legacy list</section>; }";
+  const w = screensWorld([{ path: "src/Legacy.tsx", op: "delete", rule: "ui.component_file" }], {
+    replies: [
+      {
+        text: JSON.stringify({
+          screens: [
+            {
+              path: "src/Legacy.tsx",
+              before: { bodyHtml: "<section data-changed>Legacy list</section>", heightPx: 300 },
+              after: { bodyHtml: "<p>should be dropped</p>" },
+            },
+          ],
+        }),
+      },
+    ],
+    loadFiles: async () => [
+      { path: "src/Legacy.tsx", op: "delete", content: "", diff: null, applyStatus: "applied", sourceBlobSha: "sha-old" },
+    ],
+    openRepo: async () => ({
+      fetchFilePaths: async () => ["src/Legacy.tsx"],
+      fetchFileWithSha: async (p: string) => (p === "src/Legacy.tsx" ? { content: old, sha: "sha-old" } : null),
+    }),
+  });
+  const r = await requestScreenMockup(req(), w.deps);
+  assert.equal(r.status, 200);
+  assert.match(w.calls[0], /\(REMOVED by this change: after is null/);
+  assert.match(w.calls[0], /AFTER src\/Legacy\.tsx: removed by this change\./);
+  assert.ok(w.calls[0].includes("Legacy list"), "the old source is sent as BEFORE");
+  const m = w.mockup();
+  assert.equal(m?.status, "ready");
+  const s = m?.screens[0];
+  assert.equal(s?.state, "removed");
+  assert.equal(s?.after, null, "a removed screen keeps no After whatever the model returned");
+  assert.equal(s?.before?.bodyHtml, "<section>Legacy list</section>", "and no marks");
+  assert.equal(s?.before?.heightPx, 300);
+});
+
+test("a removed screen whose file changed since generation is not drawn from the newer file", async () => {
+  const w = screensWorld([{ path: "src/Legacy.tsx", op: "delete", rule: "ui.component_file" }], {
+    loadFiles: async () => [
+      { path: "src/Legacy.tsx", op: "delete", content: "", diff: null, applyStatus: "applied", sourceBlobSha: "sha-old" },
+    ],
+    openRepo: async () => ({
+      fetchFilePaths: async () => [],
+      fetchFileWithSha: async () => ({ content: "export function Legacy() { return <p>newer</p>; }", sha: "sha-new" }),
+    }),
+  });
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.calls.length, 0, "no call is spent");
+  const m = w.mockup();
+  assert.equal(m?.status, "failed");
+  assert.equal(m?.failure?.code, "mockup_no_source");
+  assert.deepEqual(m?.notDrawn, [{ path: "src/Legacy.tsx", reason: "unreadable" }]);
+});
+
+test("a renamed screen is Changed, with its Before drawn from the old path", async () => {
+  const old = "export function Screening() { return <main>Old screening</main>; }";
+  const now = "export function Screening() { return <main>New screening</main>; }";
+  const w = screensWorld(
+    [
+      { path: "src/pages/Screening.tsx", op: "delete", rule: "ui.component_file" },
+      { path: "src/screens/Screening.tsx", op: "create", rule: "ui.component_file" },
+    ],
+    {
+      replies: [
+        {
+          text: JSON.stringify({
+            screens: [
+              {
+                path: "src/screens/Screening.tsx",
+                before: { bodyHtml: "<main>Old screening</main>" },
+                after: { bodyHtml: "<main data-changed>New screening</main>" },
+              },
+            ],
+          }),
+        },
+      ],
+      loadFiles: async () => [
+        { path: "src/pages/Screening.tsx", op: "delete", content: "", diff: null, applyStatus: "applied", sourceBlobSha: "sha-1" },
+        { path: "src/screens/Screening.tsx", op: "create", content: now, diff: null, applyStatus: "applied" },
+      ],
+      openRepo: async () => ({
+        fetchFilePaths: async () => [],
+        fetchFileWithSha: async (p: string) => (p === "src/pages/Screening.tsx" ? { content: old, sha: "sha-1" } : null),
+      }),
+    },
+  );
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.calls.length, 1);
+  assert.match(w.calls[0], /## Screen src\/screens\/Screening\.tsx \(CHANGED: renamed or moved from src\/pages\/Screening\.tsx/);
+  assert.match(w.calls[0], /BEFORE src\/pages\/Screening\.tsx/);
+  assert.match(w.calls[0], /AFTER src\/screens\/Screening\.tsx/);
+  const m = w.mockup();
+  assert.equal(m?.screens.length, 1);
+  const s = m?.screens[0];
+  assert.equal(s?.state, "changed");
+  assert.equal(s?.fromPath, "src/pages/Screening.tsx");
+  assert.equal(s?.before?.bodyHtml, "<main>Old screening</main>");
+  assert.equal(s?.after?.bodyHtml, "<main data-changed>New screening</main>", "a changed screen keeps its marks");
+});
+
+test("a renamed screen whose old file cannot be read is listed, never drawn as new", async () => {
+  const w = screensWorld(
+    [
+      { path: "src/pages/Screening.tsx", op: "delete", rule: "ui.component_file" },
+      { path: "src/screens/Screening.tsx", op: "create", rule: "ui.component_file" },
+    ],
+    {
+      loadFiles: async () => [
+        { path: "src/pages/Screening.tsx", op: "delete", content: "", diff: null, applyStatus: "applied", sourceBlobSha: "sha-1" },
+        { path: "src/screens/Screening.tsx", op: "create", content: "export function S() {}", diff: null, applyStatus: "applied" },
+      ],
+      openRepo: async () => ({ fetchFilePaths: async () => [], fetchFileWithSha: async () => null }),
+    },
+  );
+  await requestScreenMockup(req(), w.deps);
+  assert.equal(w.calls.length, 0);
+  assert.deepEqual(w.mockup()?.notDrawn, [{ path: "src/screens/Screening.tsx", reason: "no_before" }]);
 });

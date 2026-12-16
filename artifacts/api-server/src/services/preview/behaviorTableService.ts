@@ -297,7 +297,12 @@ export async function prepareTable(
     }
     if (!reply) return fail("behavior_unreadable", read);
 
-    const checked = checkBehaviorRows(reply, criteria, filesRead);
+    const checked = checkBehaviorRows(
+      reply,
+      criteria,
+      filesRead,
+      choice.files.filter((f) => f.created).map((f) => f.path),
+    );
     logger.info(
       {
         runId: run.id,
@@ -307,6 +312,7 @@ export async function prepareTable(
         droppedConcerns: checked.droppedConcerns,
         criterionCleared: checked.criterionCleared,
         filesRemoved: checked.filesRemoved,
+        newBefore: checked.newBefore,
       },
       "Behavior table checked",
     );

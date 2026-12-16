@@ -45,6 +45,7 @@ import {
   buildMockupPrompt,
   chooseScreens,
   contextCandidates,
+  deletedMembers,
   emptyMockup,
   fitContext,
   gateMockup,
@@ -218,6 +219,7 @@ export const defaultMockupDeps: MockupDeps = {
       content: f.content,
       diff: f.diff,
       applyStatus: f.applyStatus,
+      sourceBlobSha: f.sourceBlobSha,
     })),
   claim: async (id, requestedAt, redraw, staleBefore) =>
     rowCount(await db.execute(claimMockupSql(id, requestedAt, redraw, staleBefore))) === 1,
@@ -293,6 +295,22 @@ async function readText(repo: RepoReader | null, path: string): Promise<string |
   }
 }
 
+/**
+ * A deleted file's earlier version. A delete stores no content, so it is read
+ * from the repository and used only when its sha is the one read at
+ * generation: anything else (gone, changed since, no sha recorded) is not the
+ * file this change removed, and the screen is not drawn from it.
+ */
+export async function readRemoved(repo: RepoReader | null, file: ChangedFile): Promise<string | null> {
+  if (!repo || !file.sourceBlobSha) return null;
+  try {
+    const found = await repo.fetchFileWithSha(file.path);
+    return found && found.sha === file.sourceBlobSha ? found.content : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Draw the screens. Never throws: every failure is a stored status with a failureCopy code. */
 export async function drawMockup(
   run: RunRow,
@@ -317,7 +335,14 @@ export async function drawMockup(
     const sources: ScreenSource[] = [];
     for (const plan of choice.screens) {
       const siblings: Array<{ path: string; content: string }> = [];
-      for (const group of angularSiblings(plan)) {
+      const removed = new Map<string, string>();
+      for (const m of deletedMembers(plan)) {
+        const old = await readRemoved(repo, m.file);
+        if (old !== null) removed.set(m.path, old);
+      }
+      // A removed screen is drawn from its own files as they were; its
+      // siblings in the repository describe nothing this change leaves.
+      for (const group of plan.state === "removed" ? [] : angularSiblings(plan)) {
         for (const p of group) {
           const content = await readText(repo, p);
           if (content !== null) {
@@ -326,7 +351,7 @@ export async function drawMockup(
           }
         }
       }
-      sources.push(screenSource(plan, siblings));
+      sources.push(screenSource(plan, siblings, removed));
     }
 
     // A screen with nothing to draw from is listed, never sent: no call is

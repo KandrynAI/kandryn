@@ -23,6 +23,7 @@ import {
   NOT_OWNER_NOTE,
   NOT_REQUESTED_NOTE,
   OPEN_LARGER,
+  OUTDATED_NOTE,
   PROFILE_SETUP_LINK,
   SAMPLE_DATA_LABEL,
   STYLE_CHANGES_TITLE,
@@ -199,10 +200,15 @@ function StyleChangesSection({ detail, applied }: { detail: unknown; applied: bo
   );
 }
 
-/** The Expected and Sample data labels, with the sentence that this is an illustration. */
-function Labels({ note = true }: { note?: boolean }) {
+/**
+ * The Expected and Sample data labels, with the sentence that this is an
+ * illustration. With a screen, its state (New screen, Changed, Removed) leads,
+ * so the thumbnail and the large view say the same thing.
+ */
+function Labels({ note = true, screen = null }: { note?: boolean; screen?: ScreenView | null }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, margin: "4px 0 6px" }}>
+      {screen && <span style={{ ...chip, color: "var(--c-ink)", fontWeight: 600 }}>{screen.stateLabel}</span>}
       <span style={chip}>{EXPECTED_LABEL}</span>
       <span style={chip}>{SAMPLE_DATA_LABEL}</span>
       {note && <span style={{ ...small, color: "var(--c-ink-3)" }}>{ILLUSTRATION_NOTE}</span>}
@@ -347,7 +353,7 @@ function LargeFrames({
   side: ScreenSide;
   mode: LargeViewMode;
 }) {
-  if (mode === "side_by_side" && screen.beforeHtml !== null) {
+  if (mode === "side_by_side" && screen.beforeHtml !== null && screen.afterHtml !== null) {
     const half = (s: ScreenSide, html: string) => (
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ ...small, color: "var(--c-ink-3)", fontWeight: 600, marginBottom: 2 }}>{s === "before" ? BEFORE_LABEL : AFTER_LABEL}</div>
@@ -527,8 +533,10 @@ export function ScreensDetail({
               );
               return (
                 <>
+                  {state.outdated && <div style={{ ...amber, marginBottom: 4 }}>{OUTDATED_NOTE}</div>}
                   {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
-                  <Labels />
+                  <Labels screen={screen} />
+                  {screen.movedFrom && <div style={{ ...muted, fontFamily: "var(--mono)", wordBreak: "break-all", marginBottom: 4 }}>{screen.movedFrom}</div>}
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", margin: "0 0 6px" }}>
                     {sideSwitch}
                     <Pager count={state.screens.length} index={pager.index} onChange={setScreenIndex} />
@@ -578,6 +586,7 @@ export function ScreensDetail({
                         <DialogTitle>{MOCKUP_TITLE}</DialogTitle>
                         <DialogDescription style={{ fontFamily: "var(--mono)", wordBreak: "break-all" }}>{screen.caption}</DialogDescription>
                         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", paddingTop: 4 }}>
+                          <span style={{ ...chip, color: "var(--c-ink)", fontWeight: 600 }}>{screen.stateLabel}</span>
                           {largeMode === "switch" && sideSwitch}
                           {sideBySideOffered(screen, bodyWidth) && (
                             <TwoButtons label={VIEW_MODE_GROUP_LABEL} options={MODE_OPTIONS} value={largeMode} onChange={(v: LargeViewMode) => setMode(v)} />
@@ -591,6 +600,7 @@ export function ScreensDetail({
                         <div style={{ marginTop: 8 }}>
                           {conflict && <div style={{ ...amber, marginBottom: 4 }}>{conflict}</div>}
                           <Labels />
+                          {screen.movedFrom && <div style={{ ...muted, fontFamily: "var(--mono)", wordBreak: "break-all" }}>{screen.movedFrom}</div>}
                           <ScreenLists screen={screen} guessed={state.guessed} />
                           <NeutralStylingLine note={neutral} setupHref={setupHref} />
                         </div>
