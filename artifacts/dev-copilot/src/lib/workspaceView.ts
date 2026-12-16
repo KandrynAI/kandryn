@@ -1,6 +1,17 @@
 // Pure display rules for workspaces and personal projects (TA-8), kept out of
 // the .tsx files so they can be tested.
 
+import { editionLabel } from "../../../../shared/types/edition.ts";
+
+/**
+ * The label beside a workspace name for its edition (ED-1): "VistA edition"
+ * for a VistA workspace, null (show nothing) for Standard, a missing value or
+ * anything the app does not know. The words come from shared/types/edition.ts.
+ */
+export function workspaceEditionLabel(edition: unknown): string | null {
+  return editionLabel(edition);
+}
+
 /** The word every list shows beside a project that is not shared with a workspace. */
 export const PERSONAL_LABEL = "Personal";
 

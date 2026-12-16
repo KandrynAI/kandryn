@@ -28,6 +28,9 @@ export const AUDIT_ACTIONS = [
   // The two workspace settings an admin owns (0046). Both values are safe to
   // record on each side: neither is a credential.
   'workspace_agent_source.changed',
+  // A workspace's edition (ED-1), changed by Kandryn's operator with
+  // scripts/set-edition, never from the app. Both editions are safe to record.
+  'workspace.edition_changed',
   'workspace_personal_credentials.changed',
 
   // Projects

@@ -39,6 +39,8 @@ import { requireWorkspaceAdmin } from "../services/settingsAccess.js";
 import { changeMemberRole, removeWorkspaceMember } from "../services/memberAdmin.js";
 import { memberChangeRefusal } from "../services/memberAdminCore.js";
 import { displayName } from "../services/runClaims.js";
+import { editionOfTeamRow, workspaceEditions } from "../services/edition.js";
+import { DEFAULT_EDITION, type Edition } from "../../../../shared/types/edition.js";
 
 const router: IRouter = Router();
 
@@ -142,10 +144,22 @@ function toTeamErr(res: import("express").Response, err: unknown): boolean {
   return false;
 }
 
-/** A workspace as it leaves the server (TA-8): the owner's user id is not needed on a page and is not sent. */
-function publicTeam<T extends { ownerUserId: string }>(team: T): Omit<T, "ownerUserId"> {
-  const { ownerUserId: _owner, ...rest } = team;
-  return rest;
+/**
+ * A workspace as it leaves the server (TA-8): the owner's user id is not needed
+ * on a page and is not sent. The edition (ED-1) is read through
+ * services/edition.ts, the one reader of the column.
+ */
+function publicTeam<T extends { ownerUserId: string; edition: unknown }>(
+  team: T,
+): Omit<T, "ownerUserId" | "edition"> & { edition: Edition } {
+  const { ownerUserId: _owner, edition: _edition, ...rest } = team;
+  return { ...rest, edition: editionOfTeamRow(team) };
+}
+
+/** Each workspace with its edition (ED-1), read through services/edition.ts. */
+async function withEditions<W extends { id: number }>(workspaces: W[]): Promise<Array<W & { edition: Edition }>> {
+  const editions = await workspaceEditions(workspaces.map((w) => w.id));
+  return workspaces.map((w) => ({ ...w, edition: editions.get(w.id) ?? DEFAULT_EDITION }));
 }
 
 // GET /teams/me — current user's team + role + member count (null if none).
@@ -161,8 +175,8 @@ router.get("/teams/me", async (req, res): Promise<void> => {
     role: membership.role,
     memberCount: members.length,
     effectiveAuditRetentionDays: effectiveRetentionDays(membership.team),
-    // For the switcher: names and roles of the caller's own workspaces only.
-    workspaces: await listWorkspacesForUser(req.userId),
+    // For the switcher: names, roles and editions of the caller's own workspaces only.
+    workspaces: await withEditions(await listWorkspacesForUser(req.userId)),
   });
 });
 

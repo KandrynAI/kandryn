@@ -20,6 +20,7 @@ import {
   type InviteRefusalCode,
   type InviteStatus,
 } from "./inviteCore.js";
+import { newWorkspaceEdition } from "./edition.js";
 
 export class TeamError extends Error {
   constructor(
@@ -107,7 +108,7 @@ export async function createTeam(userId: string, name: string): Promise<Team> {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || null;
   const [team] = await db
     .insert(teamsTable)
-    .values({ name, slug, ownerUserId: userId, plan: "free" })
+    .values({ name, slug, ownerUserId: userId, plan: "free", edition: newWorkspaceEdition() })
     .returning();
   await db.insert(teamMembersTable).values({ teamId: team.id, userId, role: "admin" });
   return team;
@@ -153,7 +154,7 @@ export async function ensureUserHasTeam(userId: string, displayName?: string): P
       // the whole run #42 failure was a new workspace taking a default that
       // made the resolver ignore its users' own credentials. Stated here, a
       // future change to the column default cannot silently change it back.
-      .values({ name, slug, ownerUserId: userId, plan: "free", allowPersonalCredentials: true })
+      .values({ name, slug, ownerUserId: userId, plan: "free", allowPersonalCredentials: true, edition: newWorkspaceEdition() })
       .returning();
     await tx.insert(teamMembersTable).values({ teamId: team.id, userId, role: "admin" });
     return team;

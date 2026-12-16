@@ -1946,6 +1946,8 @@ export interface TeamInfo {
   plan: string;
   /** Per-team audit retention override (governance item 5). null = plan default. */
   auditRetentionDays: number | null;
+  /** The workspace's edition (ED-1), set only by Kandryn. Read through lib/workspaceView.ts. */
+  edition?: string;
   createdAt: string;
 }
 
@@ -1964,6 +1966,8 @@ export interface WorkspaceChoice {
   name: string;
   role: 'admin' | 'member';
   active: boolean;
+  /** The workspace's edition (ED-1), set only by Kandryn. */
+  edition?: string;
 }
 
 /** Make another of the caller's own workspaces the active one (TA-8). Stored on the server. */

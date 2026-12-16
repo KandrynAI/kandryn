@@ -19,7 +19,7 @@ import {
   type Repository,
 } from "@/services/api";
 import { ACTIVE_PROJECT_KEY } from "@/lib/activeProject";
-import { projectListLabel, showWorkspaceSwitcher, PERSONAL_LABEL } from "@/lib/workspaceView";
+import { projectListLabel, showWorkspaceSwitcher, PERSONAL_LABEL, workspaceEditionLabel } from "@/lib/workspaceView";
 import { failureOrMessage } from "@/lib/runFailures";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -72,6 +72,24 @@ const BOARD_ROWS: { label: string; key: keyof Counts; col: string }[] = [
   { label: "Review", key: "review", col: "review" },
   { label: "Done", key: "done", col: "done" },
 ];
+
+/**
+ * The workspace's edition beside its name (ED-1): a small neutral chip for a
+ * VistA workspace, nothing for Standard. Display only; the server decides what
+ * an edition turns on, and no control here can change it.
+ */
+function EditionLabel({ edition }: { edition: unknown }) {
+  const label = workspaceEditionLabel(edition);
+  if (!label) return null;
+  return (
+    <span
+      data-testid="workspace-edition"
+      style={{ flexShrink: 0, fontSize: "var(--fs-xs)", padding: "1px 6px", borderRadius: 3, background: "var(--c-raised)", color: "var(--c-ink-3)", whiteSpace: "nowrap", marginLeft: 6 }}
+    >
+      {label}
+    </span>
+  );
+}
 
 export function ContextPanel() {
   const [location, navigate] = useLocation();
@@ -287,8 +305,11 @@ export function ContextPanel() {
         {team && (
           <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--c-border)", background: "var(--c-surface)" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {team.name}
+              <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {team.name}
+                </span>
+                <EditionLabel edition={team.edition} />
               </span>
               <span style={{ fontSize: "var(--fs-xs)", padding: "1px 6px", borderRadius: 3, background: isAdmin ? "var(--c-blue-bg)" : "var(--c-raised)", color: isAdmin ? "var(--c-blue)" : "var(--c-ink-3)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 {role}
@@ -319,6 +340,7 @@ export function ContextPanel() {
                       }}
                     >
                       <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.name}</span>
+                      <EditionLabel edition={w.edition} />
                       <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginLeft: 8 }}>
                         {w.active ? "current" : w.role}
                       </span>

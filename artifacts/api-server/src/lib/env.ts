@@ -37,6 +37,9 @@ const OPTIONAL_ENV: EnvSpec[] = [
   // events entirely. Emission is best-effort either way, so turning it off
   // changes nothing about how a run executes or what it produces.
   { name: "RUN_EVENTS_ENABLED",       critical: false, description: "When 'false', the live run timeline records nothing (default on; run behaviour is identical either way)" },
+  // Workspace editions (ED-1). Only a workspace created from now on takes it;
+  // nothing existing changes. Unset or unknown = 'standard'.
+  { name: "DEFAULT_WORKSPACE_EDITION", critical: false, description: "Edition a NEW workspace is created with: 'standard' or 'vista' (default 'standard'; an unknown value is read as 'standard')" },
 ];
 
 /**
