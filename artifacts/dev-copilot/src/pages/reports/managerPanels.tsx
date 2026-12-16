@@ -504,30 +504,34 @@ export function SecurityPosturePanel({ days, projectId }: { days: number; projec
             {/* Override rate (0034). A block that was waved through is still a
                 block — `gateBlocked` counts what Aegis decided, so overriding
                 one never quietly removes it from the denominator. */}
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--c-border)" }}>
-              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
-                <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-ink-4)" }}>Override rate</span>
-                <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-lg)", fontWeight: 600, color: data.overrides > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>
-                  {data.overrideRate != null ? `${data.overrideRate}%` : "—"}
-                </span>
+            {/* Override figures go only to a viewer who administers every
+                project in scope (TA-6); the server sends null otherwise. */}
+            {data.overrides != null && data.overrideTrend != null && ((overrides, overrideTrend) => (
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--c-border)" }}>
+                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
+                  <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-ink-4)" }}>Override rate</span>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-lg)", fontWeight: 600, color: overrides > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>
+                    {data.overrideRate != null ? `${data.overrideRate}%` : "—"}
+                  </span>
+                </div>
+                {data.gateBlocked > 0 ? (
+                  <>
+                    <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4 }}>
+                      <b style={{ color: overrides > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>{overrides}</b> of {data.gateBlocked} blocked run
+                      {data.gateBlocked === 1 ? "" : "s"} cleared by an admin override.
+                    </div>
+                    <TrendBars
+                      points={overrideTrend.map((t) => ({ label: `${t.label} · ${t.overrides} of ${t.blocked} blocked`, value: t.rate }))}
+                      color="var(--c-amber)"
+                      scaleMax={100}
+                      format={(v) => `${v}% overridden`}
+                    />
+                  </>
+                ) : (
+                  <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", marginTop: 4 }}>No gate blocks in this window, so nothing to override.</div>
+                )}
               </div>
-              {data.gateBlocked > 0 ? (
-                <>
-                  <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4 }}>
-                    <b style={{ color: data.overrides > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>{data.overrides}</b> of {data.gateBlocked} blocked run
-                    {data.gateBlocked === 1 ? "" : "s"} cleared by an admin override.
-                  </div>
-                  <TrendBars
-                    points={data.overrideTrend.map((t) => ({ label: `${t.label} · ${t.overrides} of ${t.blocked} blocked`, value: t.rate }))}
-                    color="var(--c-amber)"
-                    scaleMax={100}
-                    format={(v) => `${v}% overridden`}
-                  />
-                </>
-              ) : (
-                <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", marginTop: 4 }}>No gate blocks in this window, so nothing to override.</div>
-              )}
-            </div>
+            ))(data.overrides, data.overrideTrend)}
 
             {/* Baseline findings (0035), reported beside the gate numbers and
                 never added into them. Everything above is about changes stopped

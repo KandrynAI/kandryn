@@ -1,13 +1,15 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, sequenceOverridesTable, sequenceChecksTable, teamsTable, auditLogTable } from "@workspace/db";
 import { analyzeWorkItem, projectRunOrder, resolvePolicy } from "../services/sequenceService.js";
 import { buildImpact } from "../services/sequenceImpactService.js";
 import { requireAdmin } from "../middlewares/team.js";
 import * as audit from "../services/auditService.js";
-import { projectAccess } from "../services/access.js";
+import { projectAccess, workspaceProjectIds } from "../services/access.js";
 import { requireWorkItemWork } from "../services/projectWork.js";
+import { getTeamMembers } from "../services/teamService.js";
+import { idsInMetadata, namesFor, personKey, scrubMetadata } from "../services/reportPeople.js";
 
 const router: IRouter = Router();
 
@@ -162,17 +164,44 @@ router.put("/team/sequence-policy", requireAdmin, async (req, res): Promise<void
 
 const ListQuery = z.object({
   days: z.coerce.number().int().positive().max(3650).optional(),
-  userId: z.string().max(200).optional(),
+  // A person, by the opaque key the list returns (TA-6): never a user id.
+  person: z.string().max(64).optional(),
   workItemKey: z.string().max(100).optional(),
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().positive().max(200).optional(),
 });
 
-/** Team-scoped: an admin reads their own team's decisions and no one else's. */
+type OverrideRow = typeof sequenceOverridesTable.$inferSelect;
+
+/**
+ * A decision record as a report shows it (TA-6): who decided, by display name,
+ * never their user id. The stored row is unchanged; `record_hash` covers it.
+ */
+async function presentOverrides(rows: OverrideRow[]) {
+  const names = await namesFor(rows.map((r) => r.userId));
+  return rows.map(({ userId, ...r }) => ({ ...r, actor: names.get(userId) ?? "Another member" }));
+}
+
+/**
+ * Team-scoped: an admin reads their own team's decisions and no one else's,
+ * and only those on the workspace's SHARED projects (TA-6). A project that is
+ * not shared is its creator's alone, and a record whose project was deleted
+ * can no longer show it was shared, so neither is listed.
+ */
 async function listOverrides(teamId: number, q: z.infer<typeof ListQuery>) {
   const since = new Date(Date.now() - (q.days ?? 90) * 24 * 3600 * 1000);
-  const conds = [eq(sequenceOverridesTable.teamId, teamId), gte(sequenceOverridesTable.createdAt, since)];
-  if (q.userId) conds.push(eq(sequenceOverridesTable.userId, q.userId));
+  const shared = await workspaceProjectIds(teamId);
+  if (shared.length === 0) return [];
+  const conds = [
+    eq(sequenceOverridesTable.teamId, teamId),
+    inArray(sequenceOverridesTable.projectId, shared),
+    gte(sequenceOverridesTable.createdAt, since),
+  ];
+  if (q.person) {
+    const member = (await getTeamMembers(teamId)).find((m) => personKey(teamId, m.userId) === q.person);
+    if (!member) return [];
+    conds.push(eq(sequenceOverridesTable.userId, member.userId));
+  }
   if (q.workItemKey) conds.push(eq(sequenceOverridesTable.workItemKey, q.workItemKey));
   if (q.before) conds.push(lt(sequenceOverridesTable.id, q.before));
 
@@ -194,7 +223,7 @@ router.get("/sequence-overrides", requireAdmin, async (req, res): Promise<void> 
     res.json([]);
     return;
   }
-  res.json(await listOverrides(req.teamId, q.data));
+  res.json(await presentOverrides(await listOverrides(req.teamId, q.data)));
 });
 
 // Registered before the :id route so "export.csv" is not read as an id.
@@ -204,10 +233,11 @@ router.get("/sequence-overrides/export.csv", requireAdmin, async (req, res): Pro
     res.status(400).json({ error: "Invalid query" });
     return;
   }
-  const rows = req.teamId == null ? [] : await listOverrides(req.teamId, { ...q.data, limit: 200 });
+  // The same rows the screen lists, under the same rule, named the same way.
+  const rows = req.teamId == null ? [] : await presentOverrides(await listOverrides(req.teamId, { ...q.data, limit: 200 }));
 
   const header = [
-    "created_at", "user_id", "user_role", "work_item_key", "work_item_title", "verdict",
+    "created_at", "person", "user_role", "work_item_key", "work_item_title", "verdict",
     "reason_category", "reason_text", "impact_source", "impact_model", "run_id",
     "scheduled_at", "ip_address", "record_hash", "findings",
   ];
@@ -215,7 +245,7 @@ router.get("/sequence-overrides/export.csv", requireAdmin, async (req, res): Pro
     header.join(","),
     ...rows.map((r) =>
       [
-        r.createdAt.toISOString(), r.userId, r.userRole, r.workItemKey, r.workItemTitle,
+        r.createdAt.toISOString(), r.actor, r.userRole, r.workItemKey, r.workItemTitle,
         r.verdictAtDecision, r.reasonCategory,
         // Never truncated: the justification is the record.
         r.reasonText ?? "", r.impactSource, r.impactModel ?? "", r.runId ?? "",
@@ -245,7 +275,7 @@ router.get("/sequence-overrides/:id", requireAdmin, async (req, res): Promise<vo
         eq(sequenceOverridesTable.teamId, req.teamId ?? -1),
       ),
     );
-  if (!row) {
+  if (!row || row.projectId == null || !(await workspaceProjectIds(row.teamId ?? -1)).includes(row.projectId)) {
     res.status(404).json({ error: "Override not found" });
     return;
   }
@@ -264,7 +294,18 @@ router.get("/sequence-overrides/:id", requireAdmin, async (req, res): Promise<vo
         )
         .orderBy(desc(auditLogTable.createdAt))
     : [];
-  res.json({ ...row, outcomes });
+  const ids = new Set<string>([row.userId, ...outcomes.map((o) => o.userId)]);
+  for (const o of outcomes) idsInMetadata(o.metadata, ids);
+  const names = await namesFor(ids);
+  const [presented] = await presentOverrides([row]);
+  res.json({
+    ...presented,
+    outcomes: outcomes.map(({ userId, metadata, ipAddress: _ip, userAgent: _ua, ...o }) => ({
+      ...o,
+      actor: names.get(userId) ?? "Another member",
+      metadata: scrubMetadata(metadata, names),
+    })),
+  });
 });
 
 /**

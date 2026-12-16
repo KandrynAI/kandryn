@@ -494,6 +494,9 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       autoCommit: run.autoCommit,
     },
   });
+  // Set while the automatic commit is being written, so a failure there is
+  // named as the repository host's answer on the timeline (TA-6).
+  let inAutoCommit = false;
 
   try {
     const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
@@ -922,6 +925,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       const insertedIdx = top ? raw.findIndex((s) => s.agent === top.agent) : -1;
       if (top && top.coherence?.status !== "failed") {
         const commitStart = Date.now();
+        inAutoCommit = true;
         emit({ agent: "system", type: "stage.started", data: { stage: "commit" } });
         const git = await GitService.forRepo(repo.id, {
           githubToken: creds.githubToken,
@@ -984,6 +988,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         // longer describes the repository (0042). Fire-and-forget, and never a
         // re-extraction: the tab offers Re-extract and a human decides.
         markStaleIfStyling(run.projectId, autoCommittedPaths);
+        inAutoCommit = false;
         emit({
           agent: "system",
           type: "stage.completed",
@@ -1056,7 +1061,9 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     emit({
       agent: "system",
       type: "run.failed",
-      data: { reason: failureReason(err) },
+      data: inAutoCommit
+        ? { reason: failureReason(err, { duringCommit: true }), stage: "commit" }
+        : { reason: failureReason(err) },
       durationMs: Date.now() - runStart,
     });
     recordOverrideOutcome(runId, "failed");

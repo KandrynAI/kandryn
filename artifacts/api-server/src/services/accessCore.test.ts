@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { administersProject, decideProjectAccess, projectCapabilities, repositoryCapabilities, runCapabilities, worksOnProject } from "./accessCore.js";
+import { administersProject, decideProjectAccess, projectCapabilities, repositoryCapabilities, runCapabilities, worksOnProject, inDefaultReportView } from "./accessCore.js";
 
 /**
  * The shared read rule (TA-1). Every combination of visibility, workspace and
@@ -139,4 +139,19 @@ test("repository capabilities follow the owning project's admins (TA-3)", () => 
   // A legacy repository with no project: its connector.
   assert.deepEqual(repositoryCapabilities({ userId: "creator" }, null, "creator"), { edit: true, rebuildGraph: true });
   assert.deepEqual(repositoryCapabilities({ userId: "creator" }, null, "adm"), { edit: false, rebuildGraph: false });
+});
+
+test("a report's default view: the active workspace's shared projects and the caller's own unshared ones (TA-6)", () => {
+  const sharedA = { userId: "creator", teamId: 1, visibility: "team" };
+  const sharedB = { userId: "creator", teamId: 2, visibility: "team" };
+  const mineUnshared = { userId: "me", teamId: 1, visibility: "private" };
+  const theirsUnshared = { userId: "other", teamId: 1, visibility: "private" };
+  assert.equal(inDefaultReportView(sharedA, "me", 1), true);
+  // A second workspace is never added into the same figure.
+  assert.equal(inDefaultReportView(sharedB, "me", 1), false);
+  assert.equal(inDefaultReportView(sharedB, "me", 2), true);
+  assert.equal(inDefaultReportView(mineUnshared, "me", 1), true);
+  assert.equal(inDefaultReportView(mineUnshared, "me", null), true);
+  // Someone else's unshared project is theirs alone, even inside my workspace.
+  assert.equal(inDefaultReportView(theirsUnshared, "me", 1), false);
 });

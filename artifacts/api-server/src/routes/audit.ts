@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import * as audit from "../services/auditService.js";
 import { AUDIT_ACTIONS } from "../../../../shared/types/auditLog.js";
+import { getTeamMembers } from "../services/teamService.js";
+import { namesFor, personKey } from "../services/reportPeople.js";
 
 // Mounted after requireAuth + attachTeam (routes/index.ts), so req.userId,
 // req.teamId and req.teamRole are populated. Audit visibility is admin-only.
@@ -10,7 +12,8 @@ const router: IRouter = Router();
 const ListQuery = z.object({
   days: z.coerce.number().int().min(7).max(365).default(30),
   action: z.string().optional(),
-  userId: z.string().optional(),
+  // A person, by the opaque key `people` carries (TA-6): never a user id.
+  person: z.string().max(64).optional(),
   before: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -32,12 +35,24 @@ router.get("/audit", async (req, res): Promise<void> => {
     return;
   }
   const query = parsed.data;
+  const teamId = req.teamId;
+
+  // People are named, never identified (TA-6): the filter takes an opaque key,
+  // and each entry carries the actor's display name, not their user id.
+  const members = await getTeamMembers(teamId);
+  const memberNames = await namesFor(members.map((m) => m.userId));
+  const people = members.map((m) => ({ key: personKey(teamId, m.userId), name: memberNames.get(m.userId) ?? "Another member" }));
+  const filtered = query.person ? members.find((m) => personKey(teamId, m.userId) === query.person) : undefined;
+  if (query.person && !filtered) {
+    res.json({ items: [], hasMore: false, nextBefore: null, people });
+    return;
+  }
 
   const rows = await audit.queryLog({
-    teamId: req.teamId,
+    teamId,
     days: query.days,
     action: query.action,
-    userId: query.userId,
+    userId: filtered?.userId,
     before: query.before ? new Date(query.before) : undefined,
     limit: query.limit,
   });
@@ -46,9 +61,10 @@ router.get("/audit", async (req, res): Promise<void> => {
   const items = hasMore ? rows.slice(0, query.limit) : rows;
 
   res.json({
-    items,
+    items: await audit.presentRows(items, (ids) => namesFor(ids)),
     hasMore,
     nextBefore: hasMore ? items[items.length - 1].createdAt.toISOString() : null,
+    people,
   });
 });
 
@@ -64,7 +80,7 @@ router.get("/audit/export.csv", async (req, res): Promise<void> => {
     .safeParse(req.query);
   const days = parsed.success ? parsed.data.days : 30;
 
-  const csv = await audit.exportCsv(req.teamId, days);
+  const csv = await audit.exportCsv(req.teamId, days, (ids) => namesFor(ids));
 
   const filename = `kandryn-audit-${new Date().toISOString().slice(0, 10)}.csv`;
   res.setHeader("Content-Type", "text/csv");

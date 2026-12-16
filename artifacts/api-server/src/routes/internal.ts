@@ -4,6 +4,7 @@ import { db, repositoriesTable } from "@workspace/db";
 import { executeRun } from "../services/runService.js";
 import { holdIfOrderChanged } from "../services/sequenceGate.js";
 import { holdBeforeDispatch, releaseStrandedDecisions } from "../services/scheduledDispatch.js";
+import { recordDispatcherStop } from "../services/runEvents.js";
 import { dispatchPendingProfiles } from "../services/uiStyleService.js";
 import { runJiraRetention } from "../services/jiraExt/installations.js";
 import { dispatchQueuedIndexes } from "../services/graphifyService.js";
@@ -106,6 +107,7 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
         RETURNING id`,
   );
   const sweptCount = swept.rows.length;
+  await recordDispatcherStop(swept.rows.map((r) => Number((r as { id: number }).id)), "run_timed_out");
 
   // 1b. Stranded manual runs (0044 PR3). A manual run is now created `queued`
   // and executed by a separate request the client fires without awaiting, so a
@@ -138,6 +140,7 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
         RETURNING id`,
   );
   const strandedCount = strandedManual.rows.length;
+  await recordDispatcherStop(strandedManual.rows.map((r) => Number((r as { id: number }).id)), "never_started");
 
   // 1c. Decided runs nobody started. Approving a parked plan or editing a plan
   // leaves the run `queued` for the browser to start; a browser closed in

@@ -5,12 +5,10 @@ import { useTeam } from "@/context/TeamContext";
 import {
   fetchAuditLog,
   fetchAuditActions,
-  fetchTeamMembers,
   verifyAuditIntegrity,
   auditLogCsvUrl,
   type AuditLogItem,
   type AuditIntegrity,
-  type TeamMemberRow,
 } from "@/services/api";
 import { marketingUrl } from "@/lib/marketing";
 import SequenceDecisions from "@/components/settings/SequenceDecisions";
@@ -121,11 +119,11 @@ function formatMetadata(action: string, meta: Record<string, unknown> | null): s
         ? `confidence threshold ${(meta.confidenceThreshold as { from?: unknown }).from ?? "?"} → ${(meta.confidenceThreshold as { to?: unknown }).to ?? "?"}`
         : "settings changed";
     case "member.invited":
-      return `${meta.email ?? ""} as ${meta.role ?? ""}`;
+      return meta.role ? `as ${meta.role}` : "";
     case "member.role_changed":
       return `→ ${meta.newRole ?? ""}`;
     case "member.removed":
-      return `${meta.removedUserId ?? ""}`;
+      return typeof meta.removed === "string" ? meta.removed : "";
     case "credential.set":
     case "credential.deleted":
     case "team_credential.set":
@@ -196,7 +194,7 @@ export default function AuditTab() {
   const [memberId, setMemberId] = useState("");
 
   const [actions, setActions] = useState<string[]>([]);
-  const [members, setMembers] = useState<TeamMemberRow[]>([]);
+  const [people, setPeople] = useState<{ key: string; name: string }[]>([]);
 
   const [items, setItems] = useState<AuditLogItem[]>([]);
   const [before, setBefore] = useState<string | undefined>();
@@ -216,7 +214,6 @@ export default function AuditTab() {
 
   useEffect(() => {
     fetchAuditActions().then((r) => setActions(r.actions)).catch(() => {});
-    if (teamId != null) fetchTeamMembers(teamId).then(setMembers).catch(() => {});
     if (teamId != null) runVerify();
   }, [teamId]);
 
@@ -226,11 +223,12 @@ export default function AuditTab() {
       const res = await fetchAuditLog({
         days,
         action: action || undefined,
-        userId: memberId || undefined,
+        person: memberId || undefined,
         before: reset ? undefined : before,
         limit: 50,
       });
       setItems((prev) => (reset ? res.items : [...prev, ...res.items]));
+      setPeople(res.people ?? []);
       setHasMore(res.hasMore);
       setBefore(res.nextBefore ?? undefined);
     } catch {
@@ -347,8 +345,8 @@ export default function AuditTab() {
         </select>
         <select className="al-select" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
           <option value="">All members</option>
-          {members.map((m) => (
-            <option key={m.id} value={m.userId}>{m.userId.slice(0, 14)}</option>
+          {people.map((m) => (
+            <option key={m.key} value={m.key}>{m.name}</option>
           ))}
         </select>
         <button className="al-export" style={{ marginLeft: "auto" }} onClick={() => window.open(auditLogCsvUrl(days), "_blank")}>
@@ -385,8 +383,8 @@ export default function AuditTab() {
               <div style={{ ...cell, ...mono }} title={it.createdAt}>
                 {format(new Date(it.createdAt), "MMM dd · HH:mm")}
               </div>
-              <div style={{ ...cell, fontSize: 12, color: "var(--c-ink-2)" }} title={it.userId}>
-                {it.userId.length > 16 ? `${it.userId.slice(0, 16)}…` : it.userId}
+              <div style={{ ...cell, fontSize: 12, color: "var(--c-ink-2)" }} title={it.actor}>
+                {it.actor}
               </div>
               <div style={{ ...cell, display: "flex", alignItems: "center", gap: 7 }}>
                 <span style={{ width: 7, height: 7, borderRadius: "50%", background: categoryColor(it.action), flexShrink: 0 }} />

@@ -199,7 +199,7 @@ export function AegisOverridesPanel({ scope, days }: { scope: Scope; days: Range
                 )}
               </div>
               <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginTop: 2 }}>
-                <span style={{ fontFamily: "var(--mono)" }}>{o.overriddenBy}</span>
+                <span>{o.overriddenBy ?? "Another member"}</span>
                 {o.criticalCount > 0 && <span style={{ color: "var(--c-amber)" }}> · {o.criticalCount} critical</span>}
                 {o.highCount > 0 && <span style={{ color: "var(--c-amber)" }}> · {o.highCount} high</span>}
                 {o.unscannedCount > 0 && <span> · {o.unscannedCount} unscanned</span>}
@@ -408,14 +408,14 @@ function accessSummary(a: AccessChange): string {
   const m = a.metadata ?? {};
   switch (a.action) {
     case "member.invited":
-      return `${m.email ?? ""} as ${m.role ?? ""}`;
+      return m.role ? `as ${m.role}` : "";
     case "invite.resent":
     case "invite.link_copied":
-      return String(m.email ?? "");
+      return "";
     case "member.role_changed":
       return `→ ${m.newRole ?? ""}`;
     case "member.removed":
-      return String(m.removedUserId ?? "");
+      return typeof m.removed === "string" ? m.removed : "";
     case "project.updated":
       return m.confidenceThreshold && typeof m.confidenceThreshold === "object"
         ? `confidence threshold ${(m.confidenceThreshold as { from?: unknown }).from ?? "?"} → ${(m.confidenceThreshold as { to?: unknown }).to ?? "?"}`
@@ -458,7 +458,7 @@ export function AccessChangePanel({ days }: { days: RangeDays }) {
                   {ACCESS_LABELS[a.action] ?? a.action}
                   {summary && <span style={{ color: "var(--c-ink-4)", fontWeight: 400 }}> · {summary}</span>}
                 </div>
-                <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--c-ink-4)" }}>{a.userId}</div>
+                <div style={{ fontSize: 11, color: "var(--c-ink-4)" }}>{a.actor ?? "Another member"}</div>
               </div>
               <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", flexShrink: 0 }}>{age(a.createdAt)}</span>
             </Row>

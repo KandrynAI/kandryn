@@ -96,7 +96,7 @@ export default function SequenceDecisions() {
                 <td style={td}>{format(new Date(r.createdAt), "d MMM HH:mm")}</td>
                 <td style={{ ...td, fontFamily: "var(--mono)" }}>{r.workItemKey}</td>
                 <td style={td}>
-                  {r.userId}
+                  {r.actor}
                   <span style={{ color: "var(--c-ink-4)" }}> · {r.userRole}</span>
                 </td>
                 <td style={td}>{REASON_LABELS[r.reasonCategory] ?? r.reasonCategory}</td>
@@ -155,7 +155,7 @@ function DecisionDetail({ row, onClose }: { row: SequenceOverrideRow; onClose: (
         </header>
 
         <Field label="Decided by">
-          {row.userId} ({row.userRole}) on {format(new Date(row.createdAt), "d MMM yyyy HH:mm")}
+          {row.actor} ({row.userRole}) on {format(new Date(row.createdAt), "d MMM yyyy HH:mm")}
           {row.ipAddress ? ` from ${row.ipAddress}` : ""}
         </Field>
         <Field label="Work item">{row.workItemTitle}</Field>

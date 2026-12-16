@@ -22,8 +22,9 @@
  * impossible. Measured in docs/investigations/live-run-timeline.md §8.1.
  */
 
-import { sql, eq } from "drizzle-orm";
+import { sql, eq, inArray } from "drizzle-orm";
 import { db, runsTable, runEventsTable } from "@workspace/db";
+import type { RunEventStatus, RunFailureReason } from "../../../../shared/types/runEvent.js";
 import { logger } from "../lib/logger.js";
 import { prepareEvent, type EmitInput, type PreparedEvent } from "./runEventCore.js";
 
@@ -195,3 +196,32 @@ export const NULL_EMITTER: RunEventEmitter = {
   flush: async () => {},
   close: async () => {},
 };
+
+/**
+ * One closing event for runs the dispatcher stopped (TA-6): held at dispatch,
+ * released after a decision nobody started, never started, or timed out. The
+ * dispatcher writes `runs.error` and nothing else, so these runs ended with a
+ * timeline that simply stopped. The event's summary is the run's own failure
+ * sentence (runEventCore). Awaited by the caller, because the cron invocation
+ * may end once it answers; never throws.
+ */
+export async function recordDispatcherStop(
+  runIds: number[],
+  reason: RunFailureReason,
+  status: RunEventStatus = "failed",
+): Promise<void> {
+  if (!timelineEnabled() || runIds.length === 0) return;
+  try {
+    const rows = await db
+      .select({ id: runsTable.id, userId: runsTable.userId, projectId: runsTable.projectId })
+      .from(runsTable)
+      .where(inArray(runsTable.id, runIds));
+    for (const r of rows) {
+      const emitter = createRunEmitter({ runId: r.id, userId: r.userId, projectId: r.projectId });
+      emitter.emit({ agent: "system", type: "run.failed", status, data: { reason } });
+      await emitter.close();
+    }
+  } catch (err) {
+    logger.warn({ runIds, reason, err }, "Run timeline: recording a dispatcher stop failed");
+  }
+}

@@ -1150,6 +1150,16 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
     return;
   }
 
+  // The claim is released BEFORE any answer is sent, so a retry the moment a
+  // refusal arrives finds the run free instead of the caller's own hold
+  // ("<your name> is doing this now"). Safe to call more than once.
+  let released = false;
+  const release = async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    await releaseRunAction(params.data.id, "commit", req.userId, claim.claimedAt);
+  };
+
   try {
     const result = await commitFromSuggestion(
       claim.run.userId,
@@ -1209,8 +1219,10 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
         userAgent: req.headers["user-agent"],
       });
     }
+    await release();
     res.json(result);
   } catch (err) {
+    await release();
     if (err instanceof RunError) {
       res.status(err.status).json({
         error: err.message,
@@ -1221,7 +1233,7 @@ router.post("/runs/:id/commit", async (req, res): Promise<void> => {
     }
     throw err;
   } finally {
-    await releaseRunAction(params.data.id, "commit", req.userId, claim.claimedAt);
+    await release();
   }
 });
 

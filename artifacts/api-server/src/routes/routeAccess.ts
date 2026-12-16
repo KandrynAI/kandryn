@@ -81,21 +81,6 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /team/sequence-policy": "own",
   // Projects are created in the caller's own workspace, by anyone, as before.
   "POST /projects/backfill": "own",
-  // Dashboard and manager reports: the caller's own runs, or for an admin the
-  // workspace's own shared projects. Members' workspace figures are TA-6.
-  "GET /stats/dashboard": "own",
-  "GET /stats/tasks-by-status": "own",
-  "GET /stats/tasks-by-source": "own",
-  "GET /stats/recent-activity": "own",
-  "GET /reports/summary": "own",
-  "GET /reports/retrieval-attribution": "own",
-  "GET /reports/plan-acceptance": "own",
-  "GET /reports/coherence": "own",
-  "GET /reports/agent-win": "own",
-  "GET /reports/throughput": "own",
-  "GET /reports/time-to-pr": "own",
-  "GET /reports/planning-cost": "own",
-  "GET /reports/security-posture": "own",
   // The legacy single-task flow is personal.
   "GET /tasks": "own",
   "POST /tasks": "own",
@@ -124,7 +109,21 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /baseline-scans/:id": "project-read",
   "GET /repositories/:repoId/review": "project-read",
   "GET /review-scans/:id": "project-read",
+  // Dashboard counts and delivery reports (TA-6): by project, through the
+  // shared check, for every member (services/reportScope.ts).
+  "GET /stats/dashboard": "project-read",
+  "GET /stats/tasks-by-status": "project-read",
+  "GET /stats/tasks-by-source": "project-read",
+  "GET /stats/recent-activity": "project-read",
+  "GET /reports/summary": "project-read",
+  "GET /reports/retrieval-attribution": "project-read",
+  "GET /reports/plan-acceptance": "project-read",
+  "GET /reports/coherence": "project-read",
   "GET /reports/confidence-distribution": "project-read",
+  "GET /reports/agent-win": "project-read",
+  "GET /reports/throughput": "project-read",
+  "GET /reports/time-to-pr": "project-read",
+  "GET /reports/security-posture": "project-read",
 
   // --- project work: every member of the project's workspace (TA-4) ---
   "POST /projects/:id/sync": "project-work",
@@ -218,6 +217,9 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /plm/:provider/projects": "admin",
   "POST /repositories/estimate": "admin",
   "POST /projects": "admin",
+  // Cost and usage, people, audit, policy and overrides (TA-6): an admin of
+  // the active workspace, for its shared projects (resolveAdminScope).
+  "GET /reports/planning-cost": "admin",
   "GET /reports/executive": "admin",
   "GET /reports/admin/parked-runs": "admin",
   "GET /reports/admin/repo-health": "admin",

@@ -1233,7 +1233,8 @@ export interface BacklogSeries {
 
 export interface ReportData {
   range: { days: number; since: string; until: string };
-  scope: 'team' | 'personal';
+  /** How many projects the report covers (TA-6). */
+  projects: number;
   kpis: {
     totalRuns: number;
     successRate: number;
@@ -1395,12 +1396,12 @@ export interface SecurityPosture {
   total: number;
   scannedRuns: number;
   trend: { label: string; count: number | null }[];
-  /** Blocks that were subsequently overridden (0034). */
-  overrides: number;
-  /** overrides ÷ gateBlocked, as a percentage. Null when nothing was blocked. */
+  /** Blocks that were subsequently overridden (0034). Null for a viewer who does not administer every project in scope (TA-6). */
+  overrides: number | null;
+  /** overrides ÷ gateBlocked, as a percentage. Null when nothing was blocked, or not shown to this viewer. */
   overrideRate: number | null;
-  /** Weekly override rate. `rate` is null in a week with no blocks — not 0%. */
-  overrideTrend: { label: string; blocked: number; overrides: number; rate: number | null }[];
+  /** Weekly override rate. `rate` is null in a week with no blocks — not 0%. Null when not shown to this viewer. */
+  overrideTrend: { label: string; blocked: number; overrides: number; rate: number | null }[] | null;
   /** Reported beside the gate numbers, never added into them (0035). */
   baseline: {
     repositoriesScanned: number;
@@ -1674,7 +1675,8 @@ export interface BaselineScanReportRow {
   highCount: number;
   mediumCount: number;
   lowCount: number;
-  triggeredBy: string;
+  /** Display name of who started it (TA-6), never an id. */
+  triggeredBy: string | null;
   finishedAt: string | null;
   createdAt: string;
   triage: { open: number; acknowledged: number; pushed: number };
@@ -1711,7 +1713,8 @@ export function fetchExecutiveSummary(scope?: number): Promise<ExecutiveSummary>
 export interface AuditLogItem {
   id: number;
   teamId: number | null;
-  userId: string;
+  /** Display name of who acted (TA-6), never a user id. */
+  actor: string;
   action: string;
   entityType: string | null;
   entityId: number | null;
@@ -1725,19 +1728,21 @@ export interface AuditLogResponse {
   items: AuditLogItem[];
   hasMore: boolean;
   nextBefore: string | null;
+  /** The workspace's members for the filter: an opaque key and a name, never an id (TA-6). */
+  people: { key: string; name: string }[];
 }
 
 export function fetchAuditLog(params: {
   days?: number;
   action?: string;
-  userId?: string;
+  person?: string;
   before?: string;
   limit?: number;
 }): Promise<AuditLogResponse> {
   const p = new URLSearchParams();
   if (params.days) p.set('days', String(params.days));
   if (params.action) p.set('action', params.action);
-  if (params.userId) p.set('userId', params.userId);
+  if (params.person) p.set('person', params.person);
   if (params.before) p.set('before', params.before);
   if (params.limit) p.set('limit', String(params.limit));
   return request<AuditLogResponse>(`/api/audit?${p}`);
@@ -1829,7 +1834,8 @@ export interface AegisOverrideReportRow {
   runId: number;
   projectId: number | null;
   projectName: string | null;
-  overriddenBy: string;
+  /** Display names (TA-6), never ids. */
+  overriddenBy: string | null;
   triggeredBy: string | null;
   /** True when the same person triggered the run and cleared its gate. */
   sameActor: boolean | null;
@@ -1890,7 +1896,8 @@ export function fetchConfigAudit(scope?: number): Promise<ConfigAudit> {
 
 export interface AccessChange {
   id: number;
-  userId: string;
+  /** Display name of who acted (TA-6), never a user id. */
+  actor: string | null;
   action: string;
   entityType: string | null;
   entityId: number | null;
@@ -2181,7 +2188,8 @@ export interface ImpactAnalysis {
 
 export interface SequenceOverrideRow {
   id: number;
-  userId: string;
+  /** Display name of who decided (TA-6), never a user id. */
+  actor: string;
   userRole: string;
   workItemKey: string;
   workItemTitle: string;
@@ -2280,10 +2288,10 @@ export function updateSequencePolicy(policy: SequencePolicy): Promise<{ policy: 
   });
 }
 
-export function fetchSequenceOverrides(params: { days?: number; userId?: string } = {}): Promise<SequenceOverrideRow[]> {
+export function fetchSequenceOverrides(params: { days?: number; person?: string } = {}): Promise<SequenceOverrideRow[]> {
   const q = new URLSearchParams();
   if (params.days) q.set('days', String(params.days));
-  if (params.userId) q.set('userId', params.userId);
+  if (params.person) q.set('person', params.person);
   const qs = q.toString();
   return request(`/api/sequence-overrides${qs ? `?${qs}` : ''}`);
 }

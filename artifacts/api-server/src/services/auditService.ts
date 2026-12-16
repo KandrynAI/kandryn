@@ -4,6 +4,7 @@ import { db, auditLogTable, teamsTable } from "@workspace/db";
 import type { AuditAction } from "../../../../shared/types/auditLog.js";
 import { AUDIT_RETENTION_DAYS } from "../../../../shared/types/auditLog.js";
 import { logger } from "../lib/logger.js";
+import { idsInMetadata, scrubMetadata } from "./reportPeopleCore.js";
 
 interface LogParams {
   userId: string;
@@ -101,8 +102,28 @@ export async function queryLog(params: QueryParams): Promise<AuditLogRecordRow[]
 
 type AuditLogRecordRow = typeof auditLogTable.$inferSelect;
 
+// ── As a report shows it (TA-6) ───────────────────────────────────
+type NameLookup = (ids: Iterable<string>) => Promise<Map<string, string>>;
+
+/**
+ * Audit rows as the audit screen and its export show them: the actor's display
+ * name in place of the user id, and the metadata with any address, raw error
+ * text or user id removed or named (reportPeople.scrubMetadata). The stored
+ * rows, and the hash chain over them, are unchanged.
+ */
+export async function presentRows(rows: AuditLogRecordRow[], namesFor: NameLookup) {
+  const ids = new Set<string>(rows.map((r) => r.userId));
+  for (const r of rows) idsInMetadata(r.metadata, ids);
+  const names = await namesFor(ids);
+  return rows.map(({ userId, metadata, ...r }) => ({
+    ...r,
+    actor: names.get(userId) ?? "Another member",
+    metadata: scrubMetadata(metadata, names) as Record<string, unknown> | null,
+  }));
+}
+
 // ── CSV export ────────────────────────────────────────────────────
-export async function exportCsv(teamId: number, days: number): Promise<string> {
+export async function exportCsv(teamId: number, days: number, namesFor: NameLookup): Promise<string> {
   const since = new Date(Date.now() - days * 24 * 3600 * 1000);
 
   const rows = await db
@@ -112,14 +133,16 @@ export async function exportCsv(teamId: number, days: number): Promise<string> {
     .orderBy(desc(auditLogTable.createdAt))
     .limit(10000);
 
-  const headers = ["timestamp", "user_id", "action", "entity_type", "entity_id", "ip_address", "metadata"];
+  // The same rows the screen shows, named the same way (TA-6).
+  const presented = await presentRows(rows, namesFor);
+  const headers = ["timestamp", "person", "action", "entity_type", "entity_id", "ip_address", "metadata"];
 
   const lines = [
     headers.join(","),
-    ...rows.map((r) =>
+    ...presented.map((r) =>
       [
         r.createdAt.toISOString(),
-        csvEscape(r.userId),
+        csvEscape(r.actor),
         csvEscape(r.action),
         csvEscape(r.entityType ?? ""),
         r.entityId ?? "",

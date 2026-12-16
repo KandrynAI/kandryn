@@ -7,6 +7,7 @@ import { isShared, runStarter, worksOnProject } from "./accessCore.js";
 import { describeFailure, FAILURE_COPY } from "./failureCopy.js";
 import { dispatchHoldReason, type DispatchHold } from "./scheduledDispatchCore.js";
 import { sendScheduledRunHeld } from "./emailService.js";
+import { recordDispatcherStop } from "./runEvents.js";
 import { logger } from "../lib/logger.js";
 
 /**
@@ -77,6 +78,7 @@ export async function holdBeforeDispatch(
       return why;
     });
     if (!reason) return { held: false, workItemId: run.workItemId };
+    await recordDispatcherStop([runId], reason, "warn");
 
     const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, run.projectId));
     audit.log({
@@ -180,6 +182,7 @@ export async function releaseStrandedDecisions(minutes = STRANDED_DECISION_MINUT
   const rows = released.rows as Array<{ id: number; user_id: string; run_by_user_id: string | null; work_item_id: number }>;
   if (rows.length === 0) return [];
   const ids = rows.map((r) => Number(r.id));
+  await recordDispatcherStop(ids, "decision_never_started");
   await db
     .delete(runActionClaimsTable)
     .where(and(inArray(runActionClaimsTable.runId, ids), eq(runActionClaimsTable.action, "regenerate")));

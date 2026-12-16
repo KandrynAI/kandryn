@@ -81,6 +81,21 @@ export function worksOnProject(access: Pick<ProjectAccessDecision, "shared" | "r
   return access.shared ? access.role === "admin" || access.role === "member" : access.isCreator;
 }
 
+/**
+ * What a report covers when no project is chosen (TA-6), out of the projects
+ * the caller can already read: the shared projects of their active workspace,
+ * and their own projects that are not shared. A person in two workspaces never
+ * gets one figure that adds the two together; the other workspace's projects
+ * are still in reach by choosing one, under the read rule.
+ */
+export function inDefaultReportView(
+  project: Pick<AccessProject, "teamId" | "visibility" | "userId">,
+  userId: string,
+  activeTeamId: number | null,
+): boolean {
+  return isShared(project) ? project.teamId === activeTeamId : project.userId === userId;
+}
+
 /** The caller as the existing write routes see them: their ACTIVE workspace and role. */
 export interface ActiveActor {
   userId: string;

@@ -9,9 +9,9 @@
  *
  * Nothing here calls a tracker, a repository host or a model.
  */
-import { and, eq, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { db, projectsTable, repositoriesTable, runsTable, tasksTable, teamMembersTable } from "@workspace/db";
-import { decideProjectAccess, type ProjectAccessDecision } from "./accessCore.js";
+import { administersProject, decideProjectAccess, type ProjectAccessDecision } from "./accessCore.js";
 
 export type Project = typeof projectsTable.$inferSelect;
 export type ProjectAccess = ProjectAccessDecision & { project: Project };
@@ -114,6 +114,30 @@ export async function workspaceProjectIds(teamId: number): Promise<number[]> {
     .from(projectsTable)
     .where(and(eq(projectsTable.teamId, teamId), eq(projectsTable.visibility, "team")));
   return rows.map((r) => r.id);
+}
+
+/**
+ * Whether the caller administers every one of these projects (TA-6): an admin
+ * of each shared project's own workspace, the creator of each one that is not
+ * shared. A project the caller cannot read makes it false. Used where a report
+ * shows a figure only an administrator may see (override counts) on a scope
+ * that can span projects.
+ */
+export async function administersAll(userId: string, projectIds: number[]): Promise<boolean> {
+  if (projectIds.length === 0) return true;
+  const rows = await db
+    .select({ project: projectsTable, memberRole: teamMembersTable.role })
+    .from(projectsTable)
+    .leftJoin(
+      teamMembersTable,
+      and(eq(teamMembersTable.teamId, projectsTable.teamId), eq(teamMembersTable.userId, userId)),
+    )
+    .where(inArray(projectsTable.id, projectIds));
+  if (rows.length !== new Set(projectIds).size) return false;
+  return rows.every((r) => {
+    const decision = decideProjectAccess(r.project, userId, r.memberRole ?? null);
+    return decision != null && administersProject(decision);
+  });
 }
 
 export type Run = typeof runsTable.$inferSelect;

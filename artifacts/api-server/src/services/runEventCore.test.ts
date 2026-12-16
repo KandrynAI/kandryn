@@ -332,3 +332,38 @@ test("the two commit refusals reach the timeline with their own wording, not as 
   assert.match(movedEvent.summary, /the default branch changed while the commit was being prepared, so nothing was written/);
   for (const e of [createdEvent, movedEvent]) assert.doesNotMatch(e.summary, /see the run error/);
 });
+
+test("the failures that read 'see the run error' before have their own wording (TA-6)", async () => {
+  const { FAILURE_COPY } = await import("./failureCopy.js");
+  const gitCreds = "No GitHub credentials are available for this repository. Ask a workspace admin to add a Git token in Settings.";
+  const dbErr = Object.assign(new Error("Failed query: select * from runs where user_id = $1"), { name: "DrizzleQueryError" });
+  const cases: Array<[unknown, { duringCommit?: boolean } | undefined, string, RegExp]> = [
+    [new Error("Kandryn could not read the repository (GitHub)."), undefined, "repo_unreadable", /could not read the repository/],
+    [new Error(FAILURE_COPY.workspace_model_missing.sentence), undefined, "connection_missing", /connection this project needs is not set up/],
+    [new Error(FAILURE_COPY.workspace_repository_missing_admin.sentence), undefined, "connection_missing", /connection this project needs is not set up/],
+    [new Error(gitCreds), { duringCommit: true }, "git_no_credentials", /no repository credential was available for the automatic commit/],
+    [Object.assign(new Error("Reference update failed"), { status: 422 }), { duringCommit: true }, "git_refused", /repository host refused the automatic commit/],
+    [Object.assign(new Error("Overloaded"), { status: 529 }), undefined, "model_failed", /model provider did not return a usable answer/],
+    [dbErr, undefined, "database_error", /could not reach its database/],
+    [dbErr, { duringCommit: true }, "database_error", /could not reach its database/],
+  ];
+  for (const [err, opts, code, wording] of cases) {
+    const reason = failureReason(err, opts);
+    assert.equal(reason, code, String((err as Error).message));
+    const e = prepareEvent({ agent: "system", type: "run.failed", data: { reason } });
+    assert.ok(e);
+    assert.match(e.summary, wording);
+    assert.doesNotMatch(e.summary, /see the run error|select|user_id/i);
+  }
+  // Something we genuinely cannot name still says so.
+  assert.equal(failureReason(new Error("something new")), "unknown");
+});
+
+test("runs the dispatcher stops read their existing sentence, with no 'Run failed' prefix (TA-6)", async () => {
+  const { FAILURE_COPY } = await import("./failureCopy.js");
+  for (const code of ["held_item_busy", "held_starter_left", "decision_never_started", "never_started", "run_timed_out"] as const) {
+    const e = prepareEvent({ agent: "system", type: "run.failed", status: code.startsWith("held") ? "warn" : "failed", data: { reason: code } });
+    assert.ok(e, code);
+    assert.equal(e.summary, FAILURE_COPY[code].sentence);
+  }
+});

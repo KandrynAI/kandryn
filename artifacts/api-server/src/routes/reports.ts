@@ -1,6 +1,5 @@
-import { Router, type IRouter, type Request, type Response } from "express";
-import { and, asc, desc, eq, gte, inArray, isNotNull, like, ne, sql, type SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { Router, type IRouter } from "express";
+import { and, asc, desc, eq, gte, inArray, isNotNull, like, ne, sql } from "drizzle-orm";
 import { countFindings, normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
 import {
   db,
@@ -17,18 +16,11 @@ import {
   baselineScansTable,
   baselineFindingsTable,
 } from "@workspace/db";
-import { z } from "zod/v4";
-import { getTeamMembers } from "../services/teamService.js";
-import { projectAccess, readableProjectCondition, workspaceProjectIds } from "../services/access.js";
+import { administersAll, readableProjectCondition, readableProjectIds } from "../services/access.js";
+import { projectConds, resolveAdminScope, resolveReportScope } from "../services/reportScope.js";
+import { idsInMetadata, namesFor, scrubMetadata } from "../services/reportPeople.js";
 
 const router: IRouter = Router();
-
-const ReportQuery = z.object({
-  days: z.coerce.number().int().optional(),
-  projectId: z.coerce.number().int().positive().optional(),
-});
-
-const ALLOWED_DAYS = [7, 30, 90];
 
 // --- small date helpers (UTC, Monday-start weeks) --------------------------
 function startOfWeek(d: Date): Date {
@@ -73,35 +65,18 @@ function agentDisplayName(agent: string): string {
  * ?days is one of 7 / 30 / 90 (default 30).
  */
 router.get("/reports/summary", async (req, res): Promise<void> => {
-  const parsed = ReportQuery.safeParse(req.query);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid query" });
-    return;
-  }
-  const days = ALLOWED_DAYS.includes(parsed.data.days ?? 30) ? (parsed.data.days ?? 30) : 30;
-  const projectId = parsed.data.projectId;
-
-  // --- scope --------------------------------------------------------------
-  const isAdmin = req.teamId != null && req.teamRole === "admin";
-  let userIds: string[];
-  let projectIds: number[] | null = null;
-  if (isAdmin && req.teamId != null) {
-    const members = await getTeamMembers(req.teamId);
-    userIds = members.map((m) => m.userId);
-    if (!userIds.includes(req.userId)) userIds.push(req.userId);
-    // TA-1: the workspace's own shared projects only.
-    projectIds = await workspaceProjectIds(req.teamId);
-  } else {
-    userIds = [req.userId];
-  }
-  const scope: ReportScope = { userIds, projectIds, projectId, days };
+  // TA-6: by project, through the shared check. A member sees every run on the
+  // projects they can read, whoever started it; nothing from a workspace they
+  // are not in.
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
+  if (!scope) return;
+  const days = scope.days;
 
   const now = new Date();
   const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 
   // --- fetch --------------------------------------------------------------
-  const runConds = [inArray(runsTable.userId, userIds), gte(runsTable.createdAt, since)];
-  runConds.push(...projectConds(scope, runsTable.projectId));
+  const runConds = [gte(runsTable.createdAt, since), ...projectConds(scope, runsTable.projectId)];
   const runs = await db
     .select()
     .from(runsTable)
@@ -113,12 +88,10 @@ router.get("/reports/summary", async (req, res): Promise<void> => {
     ? await db.select().from(suggestionsTable).where(inArray(suggestionsTable.runId, runIds))
     : [];
 
-  const taskConds = [inArray(tasksTable.userId, userIds)];
-  taskConds.push(...projectConds(scope, tasksTable.projectId));
   const tasks = await db
     .select()
     .from(tasksTable)
-    .where(and(...taskConds));
+    .where(and(...projectConds(scope, tasksTable.projectId)));
 
   // --- week / day buckets --------------------------------------------------
   const weeks: Date[] = [];
@@ -282,7 +255,7 @@ router.get("/reports/summary", async (req, res): Promise<void> => {
 
   res.json({
     range: { days, since: since.toISOString(), until: now.toISOString() },
-    scope: isAdmin ? "team" : "personal",
+    projects: scope.projectIds.length,
     kpis: {
       totalRuns,
       successRate: totalRuns ? Math.round((succeeded / totalRuns) * 100) : 0,
@@ -305,59 +278,10 @@ router.get("/reports/summary", async (req, res): Promise<void> => {
 });
 
 // ─── Manager panels (Reporting Phase B) ─────────────────────────────────────
-// Delivery-quality panels that extend the /reports analytics view. Team-AWARE
-// (not admin-gated, matching /reports/summary): an admin sees every team
-// member's data, a member sees only their own. Optional `projectId` scopes to
-// one project; `days` (7/30/90) bounds the window. Read-only, no migration.
-
-/**
- * Who and what a report covers. `projectIds` is null for a non-admin (their own
- * runs), and for an admin the workspace's own shared projects (TA-1): before,
- * an admin's report selected every member's runs wherever they were, so it
- * showed members' personal projects and other workspaces' projects.
- */
-interface ReportScope {
-  userIds: string[];
-  projectIds: number[] | null;
-  projectId?: number;
-  days: number;
-}
-
-/** The project filters a report query adds: the asked-for project, and the admin's workspace. */
-function projectConds(scope: Pick<ReportScope, "projectId" | "projectIds">, col: AnyPgColumn): SQL[] {
-  const out: SQL[] = [];
-  if (scope.projectId != null) out.push(eq(col, scope.projectId));
-  if (scope.projectIds != null) out.push(scope.projectIds.length ? inArray(col, scope.projectIds) : sql`false`);
-  return out;
-}
-
-/** Resolve the team-aware scope (admin → all member ids, else own) + window.
- *  Non-gated — everyone with a report view gets a scope. Null after a 400. */
-async function resolveReportScope(
-  req: Request,
-  res: Response,
-): Promise<ReportScope | null> {
-  const parsed = ReportQuery.safeParse(req.query);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid query" });
-    return null;
-  }
-  const isAdmin = req.teamId != null && req.teamRole === "admin";
-  let userIds: string[];
-  let projectIds: number[] | null = null;
-  if (isAdmin && req.teamId != null) {
-    const members = await getTeamMembers(req.teamId);
-    userIds = members.map((m) => m.userId);
-    if (!userIds.includes(req.userId)) userIds.push(req.userId);
-    // TA-1: an admin's view covers the workspace's own shared projects only,
-    // never a member's personal project or another workspace's.
-    projectIds = await workspaceProjectIds(req.teamId);
-  } else {
-    userIds = [req.userId];
-  }
-  const days = ALLOWED_DAYS.includes(parsed.data.days ?? 30) ? (parsed.data.days ?? 30) : 30;
-  return { userIds, projectIds, projectId: parsed.data.projectId, days };
-}
+// Delivery-quality panels that extend the /reports analytics view. Every
+// member reads them for the projects they can open (TA-6, services/
+// reportScope.ts); planning cost is the exception and is admin-only. Optional
+// `projectId` scopes to one project; `days` (7/30/90) bounds the window.
 
 // Runs still mid-flight — their plan decision (accept/edit/reject) isn't made.
 const IN_FLIGHT_RUN = new Set(["scheduled", "queued", "running", "awaiting_review"]);
@@ -385,11 +309,11 @@ function classifyOutcome(status: string, maxRevision: number): "accepted" | "edi
  *     plans.
  */
 router.get("/reports/retrieval-attribution", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const since = new Date(Date.now() - scope.days * 24 * 60 * 60 * 1000);
 
-  const runConds = [inArray(runsTable.userId, scope.userIds), gte(runsTable.createdAt, since)];
+  const runConds = [gte(runsTable.createdAt, since)];
   runConds.push(...projectConds(scope, runsTable.projectId));
 
   const rows = await db
@@ -459,7 +383,7 @@ router.get("/reports/retrieval-attribution", async (req, res): Promise<void> => 
  * trend vs. the prior equivalent window, and a weekly sparkline.
  */
 router.get("/reports/plan-acceptance", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const now = Date.now();
   const windowMs = scope.days * 24 * 60 * 60 * 1000;
@@ -467,7 +391,7 @@ router.get("/reports/plan-acceptance", async (req, res): Promise<void> => {
   const priorSince = new Date(now - 2 * windowMs);
 
   // Pull runs over the current + prior window in one query, then split by time.
-  const runConds = [inArray(runsTable.userId, scope.userIds), gte(runsTable.createdAt, priorSince)];
+  const runConds = [gte(runsTable.createdAt, priorSince)];
   runConds.push(...projectConds(scope, runsTable.projectId));
   const runs = await db
     .select({ id: runsTable.id, status: runsTable.status, createdAt: runsTable.createdAt })
@@ -551,7 +475,7 @@ router.get("/reports/plan-acceptance", async (req, res): Promise<void> => {
  * counted as failures). With a trend vs. the prior window.
  */
 router.get("/reports/coherence", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const now = Date.now();
   const windowMs = scope.days * 24 * 60 * 60 * 1000;
@@ -560,7 +484,6 @@ router.get("/reports/coherence", async (req, res): Promise<void> => {
   const conds = [
     isNotNull(suggestionsTable.coherenceStatus),
     like(suggestionFilesTable.filePath, "%.cs"),
-    inArray(runsTable.userId, scope.userIds),
     gte(runsTable.createdAt, new Date(now - 2 * windowMs)),
   ];
   conds.push(...projectConds(scope, runsTable.projectId));
@@ -607,19 +530,12 @@ router.get("/reports/coherence", async (req, res): Promise<void> => {
  * threshold, so "All projects" stays correct with mixed thresholds).
  */
 router.get("/reports/confidence-distribution", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
-  // TA-1: this report reads the project's own threshold, so the project has to
-  // pass the shared check first. Before, any project id returned its threshold.
-  if (scope.projectId != null && !(await projectAccess(req.userId, scope.projectId))) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
   const since = new Date(Date.now() - scope.days * 24 * 60 * 60 * 1000);
 
   const conds = [
     isNotNull(changePlansTable.confidenceScore),
-    inArray(runsTable.userId, scope.userIds),
     gte(runsTable.createdAt, since),
   ];
   conds.push(...projectConds(scope, runsTable.projectId));
@@ -692,13 +608,12 @@ router.get("/reports/confidence-distribution", async (req, res): Promise<void> =
  * fixed on the client to match Synthesia exactly.
  */
 router.get("/reports/agent-win", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const since = new Date(Date.now() - scope.days * 24 * 60 * 60 * 1000);
 
   const conds = [
     isNotNull(suggestionsTable.scoreBreakdown),
-    inArray(runsTable.userId, scope.userIds),
     gte(runsTable.createdAt, since),
   ];
   conds.push(...projectConds(scope, runsTable.projectId));
@@ -788,14 +703,14 @@ const planCostUsd = (input: number, output: number): number =>
  * trigger, with a trend vs. the prior equivalent window.
  */
 router.get("/reports/throughput", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const now = Date.now();
   const windowMs = scope.days * 24 * 60 * 60 * 1000;
   const since = new Date(now - windowMs);
   const priorSince = new Date(now - 2 * windowMs);
 
-  const conds = [inArray(runsTable.userId, scope.userIds), gte(runsTable.createdAt, priorSince)];
+  const conds = [gte(runsTable.createdAt, priorSince)];
   conds.push(...projectConds(scope, runsTable.projectId));
   const runs = await db
     .select({ trigger: runsTable.trigger, createdAt: runsTable.createdAt })
@@ -824,7 +739,7 @@ router.get("/reports/throughput", async (req, res): Promise<void> => {
  * data for a clean before/after — noted as a follow-up.
  */
 router.get("/reports/time-to-pr", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const now = Date.now();
   const windowMs = scope.days * 24 * 60 * 60 * 1000;
@@ -832,7 +747,6 @@ router.get("/reports/time-to-pr", async (req, res): Promise<void> => {
   const priorSince = new Date(now - 2 * windowMs);
 
   const conds = [
-    inArray(runsTable.userId, scope.userIds),
     gte(runsTable.createdAt, priorSince),
     isNotNull(runsTable.prUrl),
     isNotNull(runsTable.startedAt),
@@ -874,7 +788,8 @@ router.get("/reports/time-to-pr", async (req, res): Promise<void> => {
  * Weekly trend + prior-window comparison; empty weeks are null (a gap, not $0).
  */
 router.get("/reports/planning-cost", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  // Cost is admin-only (TA-6): the workspace's shared projects, for its admins.
+  const scope = await resolveAdminScope(req, res);
   if (!scope) return;
   const now = Date.now();
   const windowMs = scope.days * 24 * 60 * 60 * 1000;
@@ -884,7 +799,6 @@ router.get("/reports/planning-cost", async (req, res): Promise<void> => {
   const conds = [
     eq(changePlansTable.revision, 1),
     isNotNull(changePlansTable.inputTokens),
-    inArray(runsTable.userId, scope.userIds),
     gte(runsTable.createdAt, priorSince),
   ];
   conds.push(...projectConds(scope, runsTable.projectId));
@@ -940,14 +854,13 @@ router.get("/reports/planning-cost", async (req, res): Promise<void> => {
  * overridden because nothing was blocked.
  */
 router.get("/reports/security-posture", async (req, res): Promise<void> => {
-  const scope = await resolveReportScope(req, res);
+  const scope = await resolveReportScope(req, res, await readableProjectIds(req.userId));
   if (!scope) return;
   const now = Date.now();
   const since = new Date(now - scope.days * 24 * 60 * 60 * 1000);
 
   const conds = [
     isNotNull(runsTable.securityScan),
-    inArray(runsTable.userId, scope.userIds),
     gte(runsTable.createdAt, since),
   ];
   conds.push(...projectConds(scope, runsTable.projectId));
@@ -1012,8 +925,7 @@ router.get("/reports/security-posture", async (req, res): Promise<void> => {
   // finding is pre-existing code; every number above is about changes that were
   // stopped on their way to merge. Folding them together would make both
   // meaningless.
-  const baselineConds = [inArray(repositoriesTable.userId, scope.userIds)];
-  baselineConds.push(...projectConds(scope, baselineScansTable.projectId));
+  const baselineConds = projectConds(scope, baselineScansTable.projectId);
   const baselineScans = await db
     .select({
       id: baselineScansTable.id,
@@ -1041,6 +953,9 @@ router.get("/reports/security-posture", async (req, res): Promise<void> => {
         .groupBy(baselineFindingsTable.status)
     : [];
 
+  // Overrides are an admin's record (TA-6): shown only to a viewer who
+  // administers every project in scope, otherwise null and the panel omits them.
+  const seesOverrides = await administersAll(req.userId, scope.projectIds);
   res.json({
     severities,
     byOrigin,
@@ -1048,9 +963,9 @@ router.get("/reports/security-posture", async (req, res): Promise<void> => {
     total,
     scannedRuns: runs.length,
     trend,
-    overrides: overridden,
-    overrideRate: gateBlocked ? Math.round((overridden / gateBlocked) * 100) : null,
-    overrideTrend,
+    overrides: seesOverrides ? overridden : null,
+    overrideRate: seesOverrides ? (gateBlocked ? Math.round((overridden / gateBlocked) * 100) : null) : null,
+    overrideTrend: seesOverrides ? overrideTrend : null,
     baseline: {
       repositoriesScanned: latest.length,
       criticalCount: latest.reduce((n, b) => n + b.criticalCount, 0),
@@ -1081,7 +996,7 @@ router.get("/reports/executive", async (req, res): Promise<void> => {
   const priorEnd = lastMonthStart + (nowMs - thisMonthStart); // equal elapsed time
   const fetchSince = new Date(Math.min(lastMonthStart, nowMs - 12 * WEEK_MS));
 
-  const runConds = [inArray(runsTable.userId, scope.userIds), gte(runsTable.createdAt, fetchSince)];
+  const runConds = [gte(runsTable.createdAt, fetchSince)];
   runConds.push(...projectConds(scope, runsTable.projectId));
   const runs = await db
     .select({
@@ -1206,40 +1121,12 @@ router.get("/reports/executive", async (req, res): Promise<void> => {
 });
 
 // ─── Admin diagnostics (Reporting Phase A) ──────────────────────────────────
-// Operational-health panels for team admins. Every endpoint below is admin-only
-// and team-scoped: it reads across every team member's runs/repositories (the
-// same member-userIds scope as /reports/summary), never a single user. An
-// optional `scope` narrows to one project; `days` (7/30/90) bounds the
-// time-windowed panels. Read-only — no migration, reuses existing columns and
-// the `aegis.scan_run` audit action.
-
-const AdminQuery = z.object({
-  days: z.coerce.number().int().optional(),
-  scope: z.coerce.number().int().positive().optional(),
-});
-
-/** Resolve the admin guard + team member ids + optional project scope. Returns
- *  null (after writing the 403) when the caller is not a team admin. */
-async function resolveAdminScope(
-  req: Request,
-  res: Response,
-): Promise<ReportScope | null> {
-  if (!req.teamId || req.teamRole !== "admin") {
-    res.status(403).json({ error: "Admin access required." });
-    return null;
-  }
-  const parsed = AdminQuery.safeParse(req.query);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid query" });
-    return null;
-  }
-  const members = await getTeamMembers(req.teamId);
-  const userIds = members.map((m) => m.userId);
-  if (!userIds.includes(req.userId)) userIds.push(req.userId);
-  const days = ALLOWED_DAYS.includes(parsed.data.days ?? 30) ? (parsed.data.days ?? 30) : 30;
-  // TA-1: only the workspace's own shared projects (see resolveReportScope).
-  return { userIds, projectIds: await workspaceProjectIds(req.teamId), projectId: parsed.data.scope, days };
-}
+// Operational-health panels for workspace admins. Every endpoint below is
+// admin-only (an admin of the active workspace, read from its own membership
+// row) and reads that workspace's shared projects BY PROJECT (TA-6), whoever
+// started the runs. An optional `scope` narrows to one of them; `days`
+// (7/30/90) bounds the time-windowed panels. People are named by display name
+// only. Read-only, no migration.
 
 /**
  * GET /reports/admin/parked-runs — runs parked by the confidence gate
@@ -1251,7 +1138,7 @@ router.get("/reports/admin/parked-runs", async (req, res): Promise<void> => {
   const scope = await resolveAdminScope(req, res);
   if (!scope) return;
 
-  const conds = [inArray(runsTable.userId, scope.userIds), eq(runsTable.status, "awaiting_review")];
+  const conds = [eq(runsTable.status, "awaiting_review")];
   conds.push(...projectConds(scope, runsTable.projectId));
 
   const rows = await db
@@ -1285,8 +1172,7 @@ router.get("/reports/admin/repo-health", async (req, res): Promise<void> => {
   const scope = await resolveAdminScope(req, res);
   if (!scope) return;
 
-  const repoConds = [inArray(repositoriesTable.userId, scope.userIds)];
-  repoConds.push(...projectConds(scope, repositoriesTable.projectId));
+  const repoConds = projectConds(scope, repositoriesTable.projectId);
 
   const repos = await db
     .select({
@@ -1402,8 +1288,7 @@ router.get("/reports/admin/aegis-failures", async (req, res): Promise<void> => {
         createdAt: r.createdAt.toISOString(),
       };
     })
-    .filter((it) => scope.projectId == null || it.projectId === scope.projectId)
-    .filter((it) => scope.projectIds == null || (it.projectId != null && scope.projectIds.includes(it.projectId)));
+    .filter((it) => it.projectId != null && scope.projectIds.includes(it.projectId));
 
   res.json({ items });
 });
@@ -1414,9 +1299,8 @@ router.get("/reports/admin/aegis-failures", async (req, res): Promise<void> => {
  *
  * Read from `aegis_overrides` rather than the audit log: the audit row is
  * pruned by the team's retention window, and this is the record an auditor
- * comes back to. Scoped by run owner, the same member-userIds scope the other
- * admin panels use, so a personal project belonging to a team member is
- * included.
+ * comes back to. Scoped by project, the workspace's shared projects (TA-6).
+ * Who overrode and who started the run are display names, never ids.
  *
  * `sameActor` is the row that matters here — the same person triggered the run
  * and cleared its gate. That is permitted where the project has not turned on
@@ -1427,7 +1311,7 @@ router.get("/reports/admin/aegis-overrides", async (req, res): Promise<void> => 
   if (!scope) return;
   const since = new Date(Date.now() - scope.days * 24 * 60 * 60 * 1000);
 
-  const conds = [inArray(runsTable.userId, scope.userIds), gte(aegisOverridesTable.createdAt, since)];
+  const conds = [gte(aegisOverridesTable.createdAt, since)];
   conds.push(...projectConds(scope, runsTable.projectId));
 
   const rows = await db
@@ -1455,8 +1339,14 @@ router.get("/reports/admin/aegis-overrides", async (req, res): Promise<void> => 
     .orderBy(desc(aegisOverridesTable.createdAt))
     .limit(200);
 
+  const names = await namesFor(rows.flatMap((r) => [r.overriddenBy, r.triggeredBy].filter((x): x is string => x != null)));
   res.json({
-    items: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+    items: rows.map((r) => ({
+      ...r,
+      overriddenBy: names.get(r.overriddenBy) ?? null,
+      triggeredBy: r.triggeredBy != null ? (names.get(r.triggeredBy) ?? null) : null,
+      createdAt: r.createdAt.toISOString(),
+    })),
     selfOverrides: rows.filter((r) => r.sameActor).length,
   });
 });
@@ -1477,8 +1367,7 @@ router.get("/reports/admin/baseline-scans", async (req, res): Promise<void> => {
   const scope = await resolveAdminScope(req, res);
   if (!scope) return;
 
-  const conds = [inArray(repositoriesTable.userId, scope.userIds)];
-  conds.push(...projectConds(scope, baselineScansTable.projectId));
+  const conds = projectConds(scope, baselineScansTable.projectId);
 
   const scans = await db
     .select({
@@ -1534,9 +1423,11 @@ router.get("/reports/admin/baseline-scans", async (req, res): Promise<void> => {
     byScan.set(t.scanId, e);
   }
 
+  const names = await namesFor(rows.map((r) => r.triggeredBy).filter((x): x is string => x != null));
   res.json({
     items: rows.map((r) => ({
       ...r,
+      triggeredBy: r.triggeredBy != null ? (names.get(r.triggeredBy) ?? null) : null,
       finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
       createdAt: r.createdAt.toISOString(),
       triage: byScan.get(r.id) ?? { open: 0, acknowledged: 0, pushed: 0 },
@@ -1562,7 +1453,7 @@ router.get("/reports/admin/failed-by-stage", async (req, res): Promise<void> => 
   if (!scope) return;
   const since = new Date(Date.now() - scope.days * 24 * 60 * 60 * 1000);
 
-  const runConds = [inArray(runsTable.userId, scope.userIds), gte(runsTable.createdAt, since)];
+  const runConds = [gte(runsTable.createdAt, since)];
   runConds.push(...projectConds(scope, runsTable.projectId));
   const runs = await db
     .select({
@@ -1630,8 +1521,7 @@ router.get("/reports/admin/config-audit", async (req, res): Promise<void> => {
   const scope = await resolveAdminScope(req, res);
   if (!scope) return;
 
-  const repoConds = [inArray(repositoriesTable.userId, scope.userIds)];
-  repoConds.push(...projectConds(scope, repositoriesTable.projectId));
+  const repoConds = projectConds(scope, repositoriesTable.projectId);
   const repos = await db
     .select({
       repositoryId: repositoriesTable.id,
@@ -1646,8 +1536,7 @@ router.get("/reports/admin/config-audit", async (req, res): Promise<void> => {
     .leftJoin(projectsTable, eq(repositoriesTable.projectId, projectsTable.id))
     .where(and(...repoConds));
 
-  const projConds = [inArray(projectsTable.userId, scope.userIds)];
-  projConds.push(...projectConds(scope, projectsTable.id));
+  const projConds = projectConds(scope, projectsTable.id);
   const projects = await db
     .select({ projectId: projectsTable.id, name: projectsTable.name })
     .from(projectsTable)
@@ -1724,7 +1613,18 @@ router.get("/reports/admin/access-changes", async (req, res): Promise<void> => {
     .orderBy(desc(auditLogTable.createdAt))
     .limit(40);
 
-  res.json({ items: rows });
+  // Display names only (TA-6): the actor's, and any person the entry names.
+  // An invited address and raw error text are removed from the metadata.
+  const ids = new Set<string>(rows.map((r) => r.userId));
+  for (const r of rows) idsInMetadata(r.metadata, ids);
+  const names = await namesFor(ids);
+  res.json({
+    items: rows.map(({ userId, metadata, ...r }) => ({
+      ...r,
+      actor: names.get(userId) ?? null,
+      metadata: scrubMetadata(metadata, names),
+    })),
+  });
 });
 
 export default router;
