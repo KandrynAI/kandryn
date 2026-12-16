@@ -140,9 +140,11 @@ export type FailureCode =
   // The same, for someone who cannot ask for a fresh read (SD-2).
   | "dependency_read_failed_member"
   | "dependency_tree_unreadable"
+  | "dependency_tree_unreadable_member"
   | "dependency_tree_truncated"
   | "dependency_read_interrupted"
   | "dependency_repository_no_url"
+  | "dependency_repository_no_url_member"
   // Matching an inventory against the vulnerability data (SD-1c).
   | "dependency_match_failed"
   // The pattern check for secrets in added lines (SD-2).
@@ -567,6 +569,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "The repository's file list could not be read, so its dependencies are unknown.",
     action: "Check the repository's access token in Settings, then read the dependencies again.",
   },
+  dependency_tree_unreadable_member: {
+    sentence: "The repository's file list could not be read, so its dependencies are unknown.",
+    action: "Ask a workspace admin to check the repository's connection and read the dependencies again.",
+  },
   dependency_tree_truncated: {
     sentence: "The repository has more files than the provider lists at once, so some dependency files may be missing.",
     action: "The dependencies that were found are shown. Nothing needs to be done.",
@@ -578,6 +584,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   dependency_repository_no_url: {
     sentence: "This repository has no address saved, so its dependencies cannot be read.",
     action: "Set the repository's URL in its settings, then read the dependencies again.",
+  },
+  dependency_repository_no_url_member: {
+    sentence: "This repository has no address saved, so its dependencies cannot be read.",
+    action: "Ask a workspace admin to set the repository's URL in its settings.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

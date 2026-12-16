@@ -406,6 +406,23 @@ async function main() {
           /read them again now/.test(adminFailed.body.failure?.action ?? ""),
         `${memberFailed.body.failure?.code} / ${adminFailed.body.failure?.code}`,
       );
+      // The same for a file list that could not be read and a missing URL:
+      // neither is something a member can act on.
+      for (const code of ["dependency_tree_unreadable", "dependency_repository_no_url"]) {
+        await db.execute(sql`UPDATE dependency_snapshots SET error_code = ${code} WHERE id = ${latest!.id}`);
+        const m = await call("GET", `/repositories/${repo.id}/dependencies`, T.creator);
+        const a = await call("GET", `/repositories/${repo.id}/dependencies`, T.admin);
+        const mf = await call("GET", `/repositories/${repo.id}/dependencies/findings`, T.creator);
+        check(
+          `${code}: a member is told to ask a workspace admin, an admin keeps the action`,
+          m.body.failure?.code === `${code}_member` &&
+            /^Ask a workspace admin/.test(m.body.failure?.action ?? "") &&
+            mf.body.inventory?.failure?.code === `${code}_member` &&
+            a.body.failure?.code === code &&
+            !/^Ask/.test(a.body.failure?.action ?? ""),
+          `${m.body.failure?.code} / ${mf.body.inventory?.failure?.code} / ${a.body.failure?.code}`,
+        );
+      }
 
       // Nothing drawn names a person.
       const all = bodies.join("\n");

@@ -22,6 +22,12 @@ Neither is part of `pnpm test`: both import `@workspace/db`, which throws
 without `DATABASE_URL`, and both truncate the tables they use
 (`knowledge_chunks`, `knowledge_sources`, `projects`, plus `tasks` for
 `pack.ts` and `teams` for `api.ts`).
+- **`complete.ts`** — completing an upload twice, and twice at once, through
+  the real routes against a small fake storage server it starts itself (so it
+  sets `SUPABASE_URL` to that server; no real bucket is touched). Also a
+  replace, a real duplicate of a different document, a storage refusal that
+  hands the claim back, a failed document, and the claim raced directly.
+  Truncates `knowledge_sources`, `knowledge_chunks` and `projects`.
 
 Stand up a throwaway Postgres with the recipe in
 [`../sequence-verify/README.md`](../sequence-verify/README.md), apply the
@@ -31,6 +37,7 @@ schema, then:
 DATABASE_URL=... pnpm exec tsx scripts/knowledge-verify/retrieval.ts
 DATABASE_URL=... pnpm exec tsx scripts/knowledge-verify/pack.ts
 DATABASE_URL=... pnpm exec tsx scripts/knowledge-verify/api.ts
+DATABASE_URL=... pnpm exec tsx scripts/knowledge-verify/complete.ts
 ```
 
 `drizzle-kit push` alone is enough for these: 0041 installs no trigger. It

@@ -88,13 +88,19 @@ router.get("/repositories/:repoId/dependencies/findings", async (req, res): Prom
  * connection is stored as the plain refusal, and an admin of the project's
  * workspace is told where to connect it instead (TA-3). A failed read tells
  * an admin to read again, which a member cannot do, so a member is told to
- * ask an admin (SD-2).
+ * ask an admin (SD-2); the same for an unreadable file list and a missing URL.
  */
+const MEMBER_WORDING: Partial<Record<FailureCopy["code"], FailureCopy["code"]>> = {
+  dependency_read_failed: "dependency_read_failed_member",
+  dependency_tree_unreadable: "dependency_tree_unreadable_member",
+  dependency_repository_no_url: "dependency_repository_no_url_member",
+};
+
 function forReader(failure: FailureCopy | null, admin: boolean): FailureCopy | null {
   if (!failure) return failure;
   if (admin && failure.code === "workspace_repository_missing") return describeFailure("workspace_repository_missing_admin");
-  if (!admin && failure.code === "dependency_read_failed") return describeFailure("dependency_read_failed_member");
-  return failure;
+  const member = admin ? undefined : MEMBER_WORDING[failure.code];
+  return member ? describeFailure(member) : failure;
 }
 
 export default router;

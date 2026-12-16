@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, knowledgeChunksTable, knowledgeSourcesTable } from "@workspace/db";
 import { administersProject } from "../services/accessCore.js";
@@ -271,6 +271,21 @@ router.post("/projects/:id/knowledge/uploads", async (req, res): Promise<void> =
 // POST /projects/:id/knowledge/uploads/:sourceId/complete — verify, parse, index
 // ---------------------------------------------------------------------------
 
+/**
+ * Claim an upload for completing: one conditional UPDATE from `pending` to
+ * `parsing`, true for exactly one caller. Exported so the claim can be raced
+ * directly (scripts/knowledge-verify/complete.ts); two HTTP calls serialize on
+ * the pool and would pass with the condition removed.
+ */
+export async function claimUpload(sourceId: number): Promise<boolean> {
+  const claimed = await db
+    .update(knowledgeSourcesTable)
+    .set({ status: "parsing", error: null })
+    .where(and(eq(knowledgeSourcesTable.id, sourceId), eq(knowledgeSourcesTable.status, "pending")))
+    .returning({ id: knowledgeSourcesTable.id });
+  return claimed.length === 1;
+}
+
 router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, res): Promise<void> => {
   const params = SourceParams.safeParse(req.params);
   if (!params.success) {
@@ -293,6 +308,27 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
     );
   if (!source) {
     res.status(404).json({ error: "Document not found" });
+    return;
+  }
+
+  // Completing is done once. A document already ready, being completed, or
+  // failed is answered as it stands and nothing is changed: a double click, a
+  // retry after a lost response and two tabs all land here. Before this, a
+  // second complete re-parsed a ready document, hit the unique key on its own
+  // chunks, took that for a duplicate and deleted the document it was checking.
+  const answerAsItStands = (row: typeof knowledgeSourcesTable.$inferSelect | undefined): void => {
+    if (!row) {
+      res.status(404).json({ error: "Document not found" });
+    } else if (row.status === "ready") {
+      res.json({ id: row.id, status: "ready", chunkCount: row.chunkCount, error: row.error });
+    } else if (row.status === "failed") {
+      res.status(400).json({ error: row.error ?? "That document could not be processed." });
+    } else {
+      res.status(202).json({ id: row.id, status: row.status });
+    }
+  };
+  if (source.status !== "pending") {
+    answerAsItStands(source);
     return;
   }
 
@@ -333,19 +369,33 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
     res.status(status).json({ error: message });
   };
 
-  await db.update(knowledgeSourcesTable).set({ status: "parsing", error: null }).where(eq(knowledgeSourcesTable.id, source.id));
+  // The claim: of two calls at once exactly one does the work and the other
+  // is answered with the document as it stands.
+  if (!(await claimUpload(source.id))) {
+    const [now] = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, source.id));
+    answerAsItStands(now);
+    return;
+  }
+  /** Hand the claim back, for a failure that is not this document's fault. */
+  const release = () =>
+    db
+      .update(knowledgeSourcesTable)
+      .set({ status: "pending" })
+      .where(and(eq(knowledgeSourcesTable.id, source.id), eq(knowledgeSourcesTable.status, "parsing")));
 
   let bytes: Buffer;
   try {
     bytes = await downloadObject(source.storagePath);
   } catch (err) {
     if (err instanceof StorageNotConfiguredError) {
+      await release();
       res.status(503).json({ code: "STORAGE_NOT_CONFIGURED", error: err.message });
       return;
     }
     if (err instanceof StorageOpError && err.kind !== "other") {
-      // A misconfigured bucket is not this document's fault — leave the row
-      // alone so a retry works once the deploy is fixed.
+      // A misconfigured bucket is not this document's fault — hand the claim
+      // back so a retry works once the deploy is fixed.
+      await release();
       const { status, body } = storageErrorResponse(err);
       res.status(status).json(body);
       return;
@@ -412,6 +462,8 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
     // Drizzle wraps the driver error, so the SQLSTATE is on err.cause.
     const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
     if (code === "23505") {
+      // A duplicate is a DIFFERENT document with the same bytes. The one being
+      // completed is never its own duplicate, and is never deleted for it.
       const [dup] = await db
         .select({ id: knowledgeSourcesTable.id, title: knowledgeSourcesTable.title })
         .from(knowledgeSourcesTable)
@@ -419,8 +471,10 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
           and(
             eq(knowledgeSourcesTable.projectId, project.id),
             eq(knowledgeSourcesTable.contentHash, hash),
+            ne(knowledgeSourcesTable.id, source.id),
           ),
         );
+      if (!dup) throw err;
       await db.delete(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, source.id));
       await deleteObject(source.storagePath);
       res.status(409).json({
