@@ -66,7 +66,7 @@ function ExecutiveBody({ projects }: { projects: Project[] }) {
                 delta={data.findingsBlocked.delta}
                 footnote={
                   data.findingsOverridden.value > 0 ? (
-                    <span style={{ color: "var(--c-red)" }}>
+                    <span style={{ color: "var(--c-amber)" }}>
                       {data.findingsOverridden.value} of these were overridden by an admin
                     </span>
                   ) : data.findingsBlocked.value > 0 ? (
@@ -88,7 +88,7 @@ function ExecutiveBody({ projects }: { projects: Project[] }) {
                     {data.costPerRun.valueUsd != null ? `$${data.costPerRun.valueUsd.toFixed(4)}` : "—"}
                   </span>
                   {data.costPerRun.delta != null && (
-                    <span style={{ fontSize: "var(--fs-xs)", color: data.costPerRun.delta < 0 ? "var(--c-green)" : data.costPerRun.delta > 0 ? "var(--c-red)" : "var(--c-ink-4)" }}>
+                    <span style={{ fontSize: "var(--fs-xs)", color: data.costPerRun.delta < 0 ? "var(--c-green)" : data.costPerRun.delta > 0 ? "var(--c-amber)" : "var(--c-ink-4)" }}>
                       {data.costPerRun.delta > 0 ? "+" : ""}{data.costPerRun.delta.toFixed(4)}
                     </span>
                   )}

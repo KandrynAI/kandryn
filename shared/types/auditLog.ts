@@ -63,6 +63,10 @@ export const AUDIT_ACTIONS = [
   // Previews requested on a run (TA-5): who asked, now that any member can.
   'run.mockup_requested',
   'run.behavior_table_requested',
+  // A scheduled run held at dispatch (item busy, starter left), and a decided
+  // run nobody started, released so its item is free again.
+  'run.held',
+  'run.released',
 
   // Baseline security scan (0035) — an existing codebase, no gate, no commit.
   'baseline.scan_started',

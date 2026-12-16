@@ -157,8 +157,14 @@ async function main() {
   await link(proj.id, team.id, A.id, B.id);
   const member: SequenceActor = { userId: U, teamId: team.id, teamRole: "member" };
   const adminActor: SequenceActor = { userId: U, teamId: team.id, teamRole: "admin" };
+  // The role is read from the project's own workspace (RUN SAFETY g), not
+  // from the actor's request context, so the membership row decides.
+  await db.insert(teamMembersTable).values({ teamId: team.id, userId: U, role: "member" });
   t("admin_override_only: member cannot override", (await analyzeWorkItem(B.id, member)).canOverride === false);
+  await db.update(teamMembersTable).set({ role: "admin" }).where(eq(teamMembersTable.userId, U));
   t("admin_override_only: admin can override", (await analyzeWorkItem(B.id, adminActor)).canOverride === true);
+  await db.update(teamMembersTable).set({ role: "member" }).where(eq(teamMembersTable.userId, U));
+  t("admin_override_only: an admin request context with a member row cannot override", (await analyzeWorkItem(B.id, adminActor)).canOverride === false);
 
   // persistence + staleness
   ({ proj, team } = await reset());

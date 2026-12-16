@@ -24,7 +24,7 @@ import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originL
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
 import { OverlapNote } from "@/components/runs/OverlapNote";
-import { OVERLAP_POLL_MS, changedPath, hasOverlaps, isCommitFileChanged, regenerateFiles } from "@/lib/runOverlap";
+import { OVERLAP_POLL_MS, changedPath, hasOverlaps, isCommitFileChanged, isCommitHeadMoved, regenerateFiles } from "@/lib/runOverlap";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
 
@@ -92,7 +92,7 @@ const DIMENSIONS: { key: keyof Pick<ScoreBreakdown, "correctness" | "readability
 const VERDICT_STYLE: Record<string, { bg: string; fg: string }> = {
   strong: { bg: "var(--c-green-bg)", fg: "var(--c-green)" },
   adequate: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
-  weak: { bg: "var(--c-red-bg)", fg: "var(--c-red)" },
+  weak: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
 };
 
 const RERUNNABLE = new Set<RunStatus>(["failed", "canceled"]);
@@ -389,6 +389,10 @@ export default function RunDetailPage() {
         const f = failureFromBody(err.body);
         if (f) setStaleError({ sentence: f.sentence, action: f.action, path: changedPath(err.body) });
         toast({ title: "Not committed", description: f?.sentence });
+      } else if (err instanceof ApiError && err.status === 409 && isCommitHeadMoved(err.body)) {
+        // Nothing was written; the same change can be committed again now.
+        const f = failureFromBody(err.body);
+        toast({ title: "Not committed", description: f ? `${f.sentence} ${f.action}` : undefined });
       } else if (err instanceof ApiError && err.status === 409 && err.message.startsWith("This suggestion failed the coherence check")) {
         toast({ title: "Coherence check failed", description: err.message, variant: "destructive" });
       } else if (err instanceof ApiError && err.status === 409) {
@@ -649,7 +653,7 @@ export default function RunDetailPage() {
               </button>
             )}
             {caps.decidePlan && (
-              <button className="bm-ghost" onClick={onRejectPlan} disabled={approving || rejecting} style={{ color: "var(--c-red)" }}>
+              <button className="bm-ghost" onClick={onRejectPlan} disabled={approving || rejecting} style={{ color: "var(--c-amber)" }}>
                 {rejecting ? <Loader2 size={12} className="animate-spin" /> : <X size={12} />}Reject
               </button>
             )}
@@ -794,7 +798,7 @@ export default function RunDetailPage() {
         {/* The server replaces the raw error with a fixed sentence and an
             action (B6), so no SQL, provider text or id can reach this box. */}
         {run.error && (
-          <div style={{ marginBottom: 16, border: "1px solid var(--c-red)", background: "var(--c-red-bg)", color: "var(--c-red)", padding: "12px 14px", borderRadius: 4, fontSize: "var(--fs-base)" }}>
+          <div style={{ marginBottom: 16, border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", color: "var(--c-amber)", padding: "12px 14px", borderRadius: 4, fontSize: "var(--fs-base)" }}>
             {run.failure?.sentence ?? run.error}
             {run.failure?.action && (
               <div style={{ marginTop: 4, fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{run.failure.action}</div>
@@ -928,6 +932,7 @@ export default function RunDetailPage() {
               prUrl={run.prUrl}
               onReview={caps.act ? onReview : undefined}
               reviewing={reviewing}
+              reviewHeld={heldBy("review") != null}
               readOnly={!caps.act}
               renderScoreAnalysis={(s) =>
                 s.scoreBreakdown ? (
@@ -985,21 +990,21 @@ export default function RunDetailPage() {
       {isCommitted && run.reviewStatus && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
           <HeldNote text={heldBy("review")} />
-          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={caps.act ? onReview : undefined} reviewing={reviewing || heldBy("review") != null} onRemediate={canRemediate ? onRemediate : undefined} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
+          <VeriaReview run={run} hasCriteria={data.workItem?.hasAcceptanceCriteria ?? null} onReview={caps.act ? onReview : undefined} reviewing={reviewing} held={heldBy("review") != null} onRemediate={canRemediate ? onRemediate : undefined} drafting={drafting} failure={postCommitFailure(run.agentFailures, "veria", reviewFailure)} />
         </div>
       )}
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
           <HeldNote text={heldBy("security")} />
-          <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading || heldBy("security") != null} navigate={navigate} onChanged={() => load(true)} canAct={caps.act} />
+          <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading} held={heldBy("security") != null} navigate={navigate} onChanged={() => load(true)} canAct={caps.act} />
         </div>
       )}
 
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
           <HeldNote text={heldBy("runbook")} />
-          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading || heldBy("runbook") != null} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} canAct={caps.act} />
+          <NarratiaSection run={run} onGenerate={onNarratia} loading={narratiaLoading} held={heldBy("runbook") != null} target={runbookTarget} setTarget={setRunbookTarget} failure={postCommitFailure(run.agentFailures, "narratia", runbookFailure)} canAct={caps.act} />
         </div>
       )}
 
@@ -1051,10 +1056,10 @@ const FINDING_ICON = {
 const FINDING_COLOR = {
   strength: "var(--c-green)",
   gap: "var(--c-amber)",
-  risk: "var(--c-red)",
+  risk: "var(--c-amber)",
 } as const;
 const SEVERITY_STYLE: Record<string, { bg: string; fg: string }> = {
-  high: { bg: "var(--c-red-bg)", fg: "var(--c-red)" },
+  high: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
   medium: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
   low: { bg: "var(--c-raised)", fg: "var(--c-ink-4)" },
 };
@@ -1097,10 +1102,13 @@ function NarratiaSection({
   setTarget,
   failure,
   canAct,
+  held,
 }: {
   run: Run;
   onGenerate: (t: RunbookTarget) => void;
   loading: boolean;
+  /** Someone else holds the runbook: a still, disabled button under their HeldNote, never a spinner. */
+  held: boolean;
   target: RunbookTarget;
   setTarget: (t: RunbookTarget) => void;
   failure: ServerFailure | null;
@@ -1134,6 +1142,11 @@ function NarratiaSection({
   );
 
   if (status === "running") {
+    if (held) {
+      return card(
+        <button className="bm-primary" disabled><FileText size={12} />Generate runbook</button>,
+      );
+    }
     return card(
       <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
         <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#0F6E56", animation: "bmblink 1.4s infinite" }} />
@@ -1148,7 +1161,7 @@ function NarratiaSection({
         <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>Narratia could not generate the runbook.</span>
         {failure && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
         {canAct && (
-          <button className="bm-ghost" onClick={() => onGenerate(target)} disabled={loading}>
+          <button className="bm-ghost" onClick={() => onGenerate(target)} disabled={loading || held}>
             {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
           </button>
         )}
@@ -1188,7 +1201,7 @@ function NarratiaSection({
             <Copy size={12} />Copy runbook
           </button>
           {canAct && (
-            <button className="bm-ghost" onClick={() => onGenerate(doneTarget as RunbookTarget)} disabled={loading}>
+            <button className="bm-ghost" onClick={() => onGenerate(doneTarget as RunbookTarget)} disabled={loading || held}>
               {loading ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Regenerate
             </button>
           )}
@@ -1232,7 +1245,7 @@ function NarratiaSection({
           </button>
         ))}
       </div>
-      <button className="bm-primary" onClick={() => onGenerate(target)} disabled={loading}>
+      <button className="bm-primary" onClick={() => onGenerate(target)} disabled={loading || held}>
         {loading ? <><Loader2 size={12} className="animate-spin" />Narratia generating…</> : <><FileText size={12} />Generate runbook</>}
       </button>
     </div>,
@@ -1240,8 +1253,8 @@ function NarratiaSection({
 }
 
 const SEV_BADGE: Record<string, { bg: string; fg: string }> = {
-  critical: { bg: "#7f1d1d", fg: "#fee2e2" },
-  high: { bg: "#f87171", fg: "#7f1d1d" },
+  critical: { bg: "var(--c-amber)", fg: "var(--c-bg)" },
+  high: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
   medium: { bg: "#fbbf24", fg: "#78350f" },
   low: { bg: "#d4d4d4", fg: "#171717" },
   info: { bg: "#e5e5e5", fg: "#404040" },
@@ -1378,13 +1391,15 @@ function AegisFindingRow({
   );
 }
 
-function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAct }: {
+function AegisSection({ run, runId, onScan, scanning, held, navigate, onChanged, canAct }: {
   run: Run;
   /** Scan, push and remediate are the run owner's (TA-1). The override keeps its own policy. */
   canAct: boolean;
   runId: number;
   onScan: (again?: boolean) => void;
   scanning: boolean;
+  /** Someone else holds the scan: a still, disabled button under their HeldNote, never a spinner. */
+  held: boolean;
   navigate: (to: string) => void;
   onChanged: () => void;
 }) {
@@ -1498,7 +1513,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
   const header = (right?: React.ReactNode) => (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: status === "done" && scan ? 12 : 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <ShieldAlert size={16} style={{ color: "var(--c-red)" }} />
+        <ShieldAlert size={16} style={{ color: "var(--c-amber)" }} />
         <span style={{ fontSize: "var(--fs-lg)", fontWeight: 600 }}>Aegis · Security</span>
       </div>
       {right}
@@ -1511,7 +1526,7 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
       <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
         {header(
           canAct ? (
-            <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
+            <button className="bm-ghost" onClick={() => onScan()} disabled={scanning || held}>
               {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><ShieldAlert size={14} />Run Aegis security scan</>}
             </button>
           ) : (
@@ -1526,10 +1541,14 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
     return (
       <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
         {header(
+          held ? (
+            <button className="bm-ghost" disabled><ShieldAlert size={14} />Run Aegis security scan</button>
+          ) : (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--c-amber)", animation: "bmblink 1.4s infinite" }} />
             <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)" }}>Aegis scanning for vulnerabilities…</span>
-          </span>,
+          </span>
+          ),
         )}
       </div>
     );
@@ -1540,9 +1559,9 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
       <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
         {header(
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Aegis scan failed.</span>
+            <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>Aegis scan failed.</span>
             {canAct && (
-              <button className="bm-ghost" onClick={() => onScan()} disabled={scanning}>
+              <button className="bm-ghost" onClick={() => onScan()} disabled={scanning || held}>
                 {scanning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
               </button>
             )}
@@ -1563,24 +1582,24 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
     <div style={{ border: "1px solid var(--c-border)", borderRadius: 4, background: "var(--c-bg)", padding: "10px 14px" }}>
       {header(
         canAct && canScanAgain(run) ? (
-          <button className="bm-ghost" onClick={() => onScan(true)} disabled={scanning}>
+          <button className="bm-ghost" onClick={() => onScan(true)} disabled={scanning || held}>
             {scanning ? <><Loader2 size={12} className="animate-spin" />Scanning…</> : <><RotateCcw size={12} />Scan again</>}
           </button>
         ) : undefined,
       )}
 
       {blocked ? (
-        <div style={{ background: "var(--c-red-bg)", border: "2px solid var(--c-red)", padding: "12px 16px", borderRadius: 4, marginBottom: 14, animation: "bmrise 0.3s ease-out both" }}>
+        <div style={{ background: "var(--c-amber-bg)", border: "2px solid var(--c-amber)", padding: "12px 16px", borderRadius: 4, marginBottom: 14, animation: "bmrise 0.3s ease-out both" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <ShieldX size={16} style={{ color: "var(--c-red)" }} />
-            <span style={{ fontSize: 15, fontWeight: 700, color: "var(--c-red)" }}>Security gate blocked</span>
+            <ShieldX size={16} style={{ color: "var(--c-amber)" }} />
+            <span style={{ fontSize: 15, fontWeight: 700, color: "var(--c-amber)" }}>Security gate blocked</span>
           </div>
-          <div style={{ fontSize: 13, color: "var(--c-red)", marginTop: 4 }}>{scan.gateReason}</div>
-          <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--c-red)", marginTop: 6 }}>
+          <div style={{ fontSize: 13, color: "var(--c-amber)", marginTop: 4 }}>{scan.gateReason}</div>
+          <div style={{ fontSize: 12, fontFamily: "var(--mono)", color: "var(--c-amber)", marginTop: 6 }}>
             {scan.criticalCount} critical · {scan.highCount} high{coverage ? ` · ${coverage}` : ""} · resolve to unblock PR
           </div>
           {unscanned.length > 0 && (
-            <div style={{ fontSize: 12, color: "var(--c-red)", marginTop: 8, borderTop: "1px solid var(--c-red)", paddingTop: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--c-amber)", marginTop: 8, borderTop: "1px solid var(--c-amber)", paddingTop: 6 }}>
               <strong>Could not scan {unscanned.length} file(s)</strong> — an unscanned file is not a clean file, so the gate fails closed.{canAct && canScanAgain(run) ? " Use Scan again to retry:" : ""}
               <div style={{ fontFamily: "var(--mono)", fontSize: 11, marginTop: 3 }}>{unscanned.join(", ")}</div>
             </div>
@@ -1704,8 +1723,8 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
                 padding: "5px 12px",
                 borderRadius: 3,
                 background: "transparent",
-                color: "var(--c-red)",
-                border: "1px solid var(--c-red)",
+                color: "var(--c-amber)",
+                border: "1px solid var(--c-amber)",
                 cursor: "pointer",
               }}
             >
@@ -1741,19 +1760,19 @@ function AegisSection({ run, runId, onScan, scanning, navigate, onChanged, canAc
  */
 function OverrideRecord({ o }: { o: AegisOverrideRow }) {
   return (
-    <div style={{ marginTop: 10, borderTop: "1px solid var(--c-red)", paddingTop: 8 }}>
-      <div style={{ fontSize: 13, fontWeight: 600, color: "var(--c-red)" }}>
+    <div style={{ marginTop: 10, borderTop: "1px solid var(--c-amber)", paddingTop: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: "var(--c-amber)" }}>
         Security gate overridden by <span style={{ fontFamily: "var(--mono)" }}>{o.overriddenBy}</span> on{" "}
         {new Date(o.createdAt).toLocaleString()}
       </div>
-      <div style={{ fontSize: 13, color: "var(--c-red)", marginTop: 3, lineHeight: 1.5 }}>“{o.reason}”</div>
+      <div style={{ fontSize: 13, color: "var(--c-amber)", marginTop: 3, lineHeight: 1.5 }}>“{o.reason}”</div>
       {o.sameActor && (
-        <div style={{ fontSize: 12, color: "var(--c-red)", marginTop: 5 }}>
+        <div style={{ fontSize: 12, color: "var(--c-amber)", marginTop: 5 }}>
           Self-override — the same person triggered this run and cleared its gate.
         </div>
       )}
       {!o.statusReposted && (
-        <div style={{ fontSize: 12, color: "var(--c-red)", marginTop: 5 }}>
+        <div style={{ fontSize: 12, color: "var(--c-amber)", marginTop: 5 }}>
           The security check on the pull request could not be updated (non-GitHub repository, or no GitHub token), so
           branch protection may still block the merge.
         </div>
@@ -1763,8 +1782,15 @@ function OverrideRecord({ o }: { o: AegisOverrideRow }) {
 }
 
 // onReview and onRemediate are absent for a viewer the server would refuse (TA-1).
-function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, drafting, failure }: { run: Run; hasCriteria: boolean | null; onReview?: () => void; reviewing: boolean; onRemediate?: () => void; drafting: boolean; failure: ServerFailure | null }) {
+function VeriaReview({ run, hasCriteria, onReview, reviewing, held, onRemediate, drafting, failure }: { run: Run; hasCriteria: boolean | null; onReview?: () => void; reviewing: boolean; /** Someone else holds the review: a still, disabled button under their HeldNote, never a spinner. */ held: boolean; onRemediate?: () => void; drafting: boolean; failure: ServerFailure | null }) {
   if (run.reviewStatus === "running") {
+    if (held) {
+      return (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0" }}>
+          <button className="bm-ghost" disabled><ShieldCheck size={12} />Run Veria</button>
+        </div>
+      );
+    }
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0" }}>
         <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--c-amber)", animation: "bmblink 1.4s infinite" }} />
@@ -1780,7 +1806,7 @@ function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, draft
         <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)" }}>Veria could not complete the review.</span>
         {failure && <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{serverFailureLine(failure)}</span>}
         {onReview && (
-          <button className="bm-ghost" style={{ marginLeft: "auto" }} onClick={onReview} disabled={reviewing}>
+          <button className="bm-ghost" style={{ marginLeft: "auto" }} onClick={onReview} disabled={reviewing || held}>
             {reviewing ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Retry
           </button>
         )}
@@ -1821,7 +1847,7 @@ function VeriaReview({ run, hasCriteria, onReview, reviewing, onRemediate, draft
         <>
           {covered.map((c, i) => <CoverageRow key={`c${i}`} icon={Check} color="var(--c-green)" text={c} />)}
           {partial.map((c, i) => <CoverageRow key={`p${i}`} icon={AlertCircle} color="var(--c-amber)" text={c} />)}
-          {missed.map((c, i) => <CoverageRow key={`m${i}`} icon={X} color="var(--c-red)" text={c} />)}
+          {missed.map((c, i) => <CoverageRow key={`m${i}`} icon={X} color="var(--c-amber)" text={c} />)}
         </>
       )}
 
@@ -1927,7 +1953,7 @@ function coherenceExplanation(sug: RunSuggestion): { color: string; text: string
   const csFiles = sug.files.filter((f) => f.filePath?.endsWith(".cs"));
   if (sug.coherenceStatus === "failed") {
     const errs = findings.filter((f) => f.severity === "error").map((f) => f.message);
-    return { color: "var(--c-red)", text: `Did not pass structural coherence checks — ${errs.join("; ") || "cross-file inconsistencies were detected"}.` };
+    return { color: "var(--c-amber)", text: `Did not pass structural coherence checks — ${errs.join("; ") || "cross-file inconsistencies were detected"}.` };
   }
   if (sug.coherenceStatus === "warnings") {
     const warns = findings.filter((f) => f.severity === "warning").map((f) => f.message);

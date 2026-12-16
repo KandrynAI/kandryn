@@ -34,12 +34,12 @@ const DIMS: { key: keyof Pick<ScoreBreakdown, "correctness" | "readability" | "m
   { key: "conventions", label: "Conventions" },
   { key: "acCoverage", label: "AC coverage" },
 ];
-const PRIORITY_DOT: Record<string, string> = { high: "var(--c-red)", medium: "var(--c-amber)", low: "var(--c-ink-4)" };
+const PRIORITY_DOT: Record<string, string> = { high: "var(--c-amber)", medium: "var(--c-amber)", low: "var(--c-ink-4)" };
 const TYPE_LABEL: Record<string, string> = { "happy-path": "Happy", "edge-case": "Edge", failure: "Fail" };
 const VERDICT_STYLE: Record<string, { bg: string; fg: string }> = {
   strong: { bg: "var(--c-green-bg)", fg: "var(--c-green)" },
   adequate: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
-  weak: { bg: "var(--c-red-bg)", fg: "var(--c-red)" },
+  weak: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
 };
 
 function prNumber(url: string | null): string | null {

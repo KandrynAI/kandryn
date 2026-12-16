@@ -564,7 +564,7 @@ function GraphifySection({ repoId, canUpload, canRebuild }: { repoId: number; ca
     : isIndexing
       ? "#3b82f6"
       : graphStatus === "failed"
-        ? "#dc2626"
+        ? "var(--c-amber)"
         : graphStatus === "stale"
           ? "#d4821a"
           : !built

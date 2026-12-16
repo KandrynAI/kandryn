@@ -14,6 +14,7 @@ import router from "./routes/index.js";
 import { logger } from "./lib/logger.js";
 import { CredentialEncryptionUnavailable } from "./services/configCrypto.js";
 import { describeFailure } from "./services/failureCopy.js";
+import { errorResponse } from "./services/errorResponse.js";
 
 const app: Express = express();
 
@@ -116,19 +117,15 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     return;
   }
 
-  const message = err instanceof Error ? err.message : "Internal server error";
-  const status =
-    typeof (err as { status?: number }).status === "number"
-      ? (err as { status: number }).status
-      : 500;
+  // Anything else: never the error's own text. A fixed failureCopy sentence
+  // and a reference go to the reader; the error goes to the log with the same
+  // reference (services/errorResponse.ts).
+  const out = errorResponse(err);
+  const fields = { err, method: req.method, url: req.url, reference: out.reference };
+  if (out.level === "error") logger.error(fields, "Unhandled error");
+  else logger.warn(fields, "Request error");
 
-  if (status >= 500) {
-    logger.error({ err, method: req.method, url: req.url }, "Unhandled error");
-  } else {
-    logger.warn({ err, method: req.method, url: req.url }, "Request error");
-  }
-
-  res.status(status).json({ error: message });
+  res.status(out.status).json(out.body);
 });
 
 export default app;

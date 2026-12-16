@@ -256,7 +256,7 @@ export default function WorkspacePage() {
   if (initError || !task) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh', gap: 16, textAlign: 'center' }}>
-        <p style={{ color: 'var(--accent-red)', fontSize: 13 }}>{initError ?? 'Task not found'}</p>
+        <p style={{ color: 'var(--accent-amber)', fontSize: 13 }}>{initError ?? 'Task not found'}</p>
         <Button variant="outline" size="sm" onClick={() => navigate('/tasks')}>← Back to tasks</Button>
       </div>
     );
@@ -525,7 +525,7 @@ export default function WorkspacePage() {
           <span style={{ fontSize: 11 }}>
             <span style={{ color: 'var(--accent-green)' }}>+14</span>
             <span style={{ color: 'var(--text-muted)', margin: '0 4px' }}>/</span>
-            <span style={{ color: 'var(--accent-red)' }}>-3</span>
+            <span style={{ color: 'var(--accent-amber)' }}>-3</span>
           </span>
         </div>
         <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>

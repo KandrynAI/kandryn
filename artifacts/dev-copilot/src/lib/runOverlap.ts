@@ -74,11 +74,29 @@ export function overlapTooltip(list: RunOverlap[]): string {
 
 /** The failure code a commit returns when a file it edits changed since the run read it. */
 export const COMMIT_FILE_CHANGED = "commit_file_changed";
+/** The failure code a commit returns when a file it creates now exists. */
+export const COMMIT_CREATE_EXISTS = "commit_create_exists";
+/** The failure code a commit returns when the default branch moved while it was prepared. */
+export const COMMIT_HEAD_MOVED = "commit_head_moved";
 
-export function isCommitFileChanged(body: unknown): boolean {
-  if (body == null || typeof body !== "object") return false;
+function failureCode(body: unknown): unknown {
+  if (body == null || typeof body !== "object") return null;
   const f = (body as { failure?: unknown }).failure;
-  return f != null && typeof f === "object" && (f as { code?: unknown }).code === COMMIT_FILE_CHANGED;
+  return f != null && typeof f === "object" ? (f as { code?: unknown }).code : null;
+}
+
+/**
+ * A commit refused because the repository no longer fits the stored change:
+ * an edited file changed, or a created file now exists. Both offer Regenerate.
+ */
+export function isCommitFileChanged(body: unknown): boolean {
+  const code = failureCode(body);
+  return code === COMMIT_FILE_CHANGED || code === COMMIT_CREATE_EXISTS;
+}
+
+/** A commit refused because the default branch moved under it. Committing again is the remedy. */
+export function isCommitHeadMoved(body: unknown): boolean {
+  return failureCode(body) === COMMIT_HEAD_MOVED;
 }
 
 /** The file the refused commit stopped on, when the server named one. */

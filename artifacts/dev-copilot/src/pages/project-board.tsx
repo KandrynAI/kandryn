@@ -480,7 +480,7 @@ function WorkItemCard({
   const runState = cardRunState(activeRun);
   const securityBlocked = activeRun?.securityGate === "blocked";
   const borderColor =
-    runState === "running" ? "#1a56db" : runState === "completed" ? "#1a7f4b" : runState === "failed" ? "#e11d48" : "transparent";
+    runState === "running" ? "#1a56db" : runState === "completed" ? "#1a7f4b" : runState === "failed" ? "var(--c-amber)" : "transparent";
 
   return (
     <div
@@ -491,7 +491,7 @@ function WorkItemCard({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 5 }}>
         {item.title?.startsWith("[SECURITY]") && (
-          <span title="Aegis security finding" style={{ width: 6, height: 6, borderRadius: 1, background: "var(--c-red)", flexShrink: 0 }} />
+          <span title="Aegis security finding" style={{ width: 6, height: 6, borderRadius: 1, background: "var(--c-amber)", flexShrink: 0 }} />
         )}
         <span className={typeClass}>{item.itemType.replace("_", " ")}</span>
         {item.externalId && (
@@ -574,7 +574,7 @@ function WorkItemCard({
           </div>
         ) : runState === "failed" ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 500, color: "#e11d48" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 500, color: "var(--c-amber)" }}>
               <X size={10} strokeWidth={3} />{securityBlocked ? "Security blocked" : "Failed"}
             </span>
             <button onClick={stop(() => activeRun && onViewRun(activeRun.id))} style={{ ...linkBtn, color: "var(--c-ink-4)" }}>View →</button>

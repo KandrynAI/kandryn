@@ -97,8 +97,8 @@ function categoryColor(action: string): string {
   if (action.includes("credential")) return "#d97706";
   if (action.startsWith("project") || action.startsWith("repository")) return "#0d9488";
   if (action === "run.override_committed") return "#d97706"; // amber — a gate override stands out
-  if (action.startsWith("run.")) return action === "run.failed" || action === "run.canceled" ? "#dc2626" : "#16a34a";
-  if (action.startsWith("plan.")) return action === "plan.failed" ? "#dc2626" : "#6366f1";
+  if (action.startsWith("run.")) return action === "run.failed" || action === "run.canceled" ? "var(--c-amber)" : "#16a34a";
+  if (action.startsWith("plan.")) return action === "plan.failed" ? "var(--c-amber)" : "#6366f1";
   if (action.startsWith("aegis") || action.startsWith("narratia") || action.startsWith("veria") || action.startsWith("tests")) return "#7c3aed";
   return "var(--c-ink-4)";
 }
@@ -302,14 +302,14 @@ export default function AuditTab() {
       <div
         className="mb-4 flex items-center gap-3 rounded"
         style={{
-          border: `1px solid ${integrity && !integrity.ok ? "var(--c-red)" : "var(--c-border)"}`,
-          background: integrity && !integrity.ok ? "var(--c-red-bg)" : "var(--c-surface)",
+          border: `1px solid ${integrity && !integrity.ok ? "var(--c-amber)" : "var(--c-border)"}`,
+          background: integrity && !integrity.ok ? "var(--c-amber-bg)" : "var(--c-surface)",
           padding: "8px 12px",
           fontSize: "var(--fs-sm)",
         }}
       >
         {integrity && !integrity.ok ? (
-          <ShieldAlert size={15} style={{ color: "var(--c-red)", flexShrink: 0 }} />
+          <ShieldAlert size={15} style={{ color: "var(--c-amber)", flexShrink: 0 }} />
         ) : (
           <ShieldCheck size={15} style={{ color: integrity ? "var(--c-green)" : "var(--c-ink-4)", flexShrink: 0 }} />
         )}

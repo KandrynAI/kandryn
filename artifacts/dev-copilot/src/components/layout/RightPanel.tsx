@@ -34,7 +34,7 @@ function priorityColor(p: string | null | undefined): string {
   switch ((p ?? "").toLowerCase()) {
     case "highest":
     case "critical":
-      return "#e11d48";
+      return "var(--c-amber)";
     case "high":
       return "#f97316";
     case "medium":
@@ -140,7 +140,7 @@ function RunListView({
       <div className="rp-body">
         {visible.length === 0 ? (
           loadError ? (
-            <div className="rp-empty" style={{ color: "var(--c-red)", display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="rp-empty" style={{ color: "var(--c-amber)", display: "flex", alignItems: "center", gap: 6 }}>
               <AlertTriangle size={13} /> Couldn't load runs — {loadError}
             </div>
           ) : (
@@ -186,7 +186,7 @@ const STATUS_BADGE: Record<string, { bg: string; fg: string }> = {
   "in-progress": { bg: "#fef3c7", fg: "#b45309" },
   review: { bg: "#ede9fe", fg: "#6d28d9" },
   done: { bg: "#dcfce7", fg: "#15803d" },
-  blocked: { bg: "#fee2e2", fg: "#b91c1c" },
+  blocked: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
 };
 
 function BugsView({
@@ -281,7 +281,7 @@ const RUN_BADGE: Record<string, { label: string; bg: string; fg: string }> = {
   running: { label: "Running", bg: "var(--c-blue-bg)", fg: "var(--c-blue)" },
   queued: { label: "Queued", bg: "var(--c-blue-bg)", fg: "var(--c-blue)" },
   succeeded: { label: "Succeeded", bg: "#dcfce7", fg: "#15803d" },
-  failed: { label: "Failed", bg: "#fee2e2", fg: "#b91c1c" },
+  failed: { label: "Failed", bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
   canceled: { label: "Canceled", bg: "var(--c-raised)", fg: "var(--c-ink-3)" },
   scheduled: { label: "Scheduled", bg: "#fef3c7", fg: "#b45309" },
 };
@@ -337,7 +337,7 @@ function RunDetailView({ runId, onClose }: { runId: number; onClose: () => void 
               ))}
             </dl>
             {run.error && (
-              <div style={{ fontSize: 12, color: "#b91c1c", background: "#fee2e2", padding: "8px 10px", borderRadius: 4, lineHeight: 1.4 }}>{run.error}</div>
+              <div style={{ fontSize: 12, color: "var(--c-amber)", background: "var(--c-amber-bg)", padding: "8px 10px", borderRadius: 4, lineHeight: 1.4 }}>{run.error}</div>
             )}
             {run.prUrl && (
               <a href={run.prUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: "var(--c-blue)", fontWeight: 500 }}>View pull request →</a>

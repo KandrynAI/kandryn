@@ -14,7 +14,7 @@ import {
 import * as audit from "./auditService.js";
 import { canAdminister } from "./resourceAdmin.js";
 import { worksOnProject } from "./accessCore.js";
-import { projectAccess } from "./access.js";
+import { projectAccess, projectActorFor } from "./access.js";
 import {
   directPrerequisites,
   transitivePrerequisites,
@@ -112,7 +112,11 @@ export async function computeCheck(workItemId: number, actor: SequenceActor): Pr
   // The project's team decides who may override, not the caller's. On a
   // personal project canAdminister falls back to ownership, so a solo operator
   // is never locked out of their own board by a policy they cannot escalate.
-  const isAdmin = canAdminister(actor, { ownerUserId: project.userId, teamId: project.teamId });
+  // The caller's role is read from the project's workspace, not their active one.
+  const isAdmin = canAdminister(await projectActorFor(actor.userId, access), {
+    ownerUserId: project.userId,
+    teamId: project.teamId,
+  });
   const canOverride = policy === "warn" || isAdmin;
 
   if (policy === "off") {

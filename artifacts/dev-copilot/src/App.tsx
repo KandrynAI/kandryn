@@ -79,7 +79,7 @@ function getClerkAppearance(_isDark: boolean) {
       colorInputText: "#141618",
       colorPrimary: "#1a56db",
       colorNeutral: "#141618",
-      colorDanger: "#c0392b",
+      colorDanger: "#92500a", // --c-amber; Clerk needs a literal colour, and the app uses no red
       borderRadius: "4px",
       fontFamily: "Archivo, Inter, sans-serif",
       fontSize: "15px",

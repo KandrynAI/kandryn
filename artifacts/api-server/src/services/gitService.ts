@@ -58,6 +58,13 @@ interface GitProviderClient {
   fetchFileTree(): Promise<RepoTree>;
   fetchFileContent(path: string): Promise<string>;
   fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null>;
+  /**
+   * A file at one exact commit. Null only when the provider says the path is
+   * not there; any other error throws, because a commit decides from this
+   * whether a path exists and must never read "could not tell" as "absent".
+   * Something other than a file at the path reads as present and empty.
+   */
+  fetchFileWithShaAt(path: string, commitSha: string): Promise<{ content: string; sha: string } | null>;
   createBranch(branchName: string, fromRef: string): Promise<void>;
   getDefaultBranchSha(): Promise<string>;
   getBranchSha(branchName: string): Promise<string>;
@@ -156,6 +163,29 @@ class GitHubClient implements GitProviderClient {
         ref: this.defaultBranch,
       });
       if (Array.isArray(data) || data.type !== "file") return null;
+      const raw = (data as { content?: string; encoding?: string }).content ?? "";
+      const encoding = (data as { encoding?: string }).encoding ?? "base64";
+      const content =
+        encoding === "base64" ? Buffer.from(raw.replace(/\n/g, ""), "base64").toString("utf8") : raw;
+      return { content, sha: (data as { sha: string }).sha };
+    } catch (err) {
+      if ((err as { status?: number }).status === 404) return null;
+      throw err;
+    }
+  }
+
+  async fetchFileWithShaAt(path: string, commitSha: string): Promise<{ content: string; sha: string } | null> {
+    try {
+      const { data } = await this.octokit.repos.getContent({
+        owner: this.owner,
+        repo: this.repo,
+        path,
+        ref: commitSha,
+      });
+      // Something other than a file (a folder, a link) is there: present, with
+      // no content an edit could match, so a create is refused and an edit
+      // does not fit.
+      if (Array.isArray(data) || data.type !== "file") return { content: "", sha: "" };
       const raw = (data as { content?: string; encoding?: string }).content ?? "";
       const encoding = (data as { encoding?: string }).encoding ?? "base64";
       const content =
@@ -378,6 +408,18 @@ class AzureReposClient implements GitProviderClient {
     } catch {
       return null;
     }
+  }
+
+  async fetchFileWithShaAt(path: string, commitSha: string): Promise<{ content: string; sha: string } | null> {
+    const url =
+      `${this.baseUrl}/items?path=/${path}&versionDescriptor.version=${commitSha}` +
+      `&versionDescriptor.versionType=commit&includeContent=true&api-version=7.1`;
+    const res = await fetch(url, { headers: { "Content-Type": "application/json", Authorization: this.authHeader } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Azure Repos API ${res.status} reading a file at a commit`);
+    const data = (await res.json()) as { objectId?: string; content?: string; isFolder?: boolean };
+    if (data.isFolder || !data.objectId) return { content: "", sha: "" };
+    return { content: data.content ?? "", sha: data.objectId };
   }
 
   async getDefaultBranchSha(): Promise<string> {
@@ -671,9 +713,24 @@ export class GitService {
     return { section: lines.slice(start, end).join("\n"), cut: start > 0 || end < lines.length };
   }
 
-  async createBranch(taskId: string): Promise<void> {
+  /** The default branch's head commit, read now. */
+  async defaultBranchHead(): Promise<string> {
+    return this.client.getDefaultBranchSha();
+  }
+
+  /** A file at one exact commit (null only when the path is not there). */
+  async fetchFileWithShaAt(path: string, commitSha: string): Promise<{ content: string; sha: string } | null> {
+    return this.client.fetchFileWithShaAt(path, commitSha);
+  }
+
+  /**
+   * Create `task/<id>`. With `fromSha` the branch starts at that exact commit
+   * (the one a commit's files were read at); without it, at the default
+   * branch's head as it is now.
+   */
+  async createBranch(taskId: string, fromSha?: string): Promise<void> {
     const branchName = `task/${taskId}`;
-    const sha = await this.client.getDefaultBranchSha();
+    const sha = fromSha ?? (await this.client.getDefaultBranchSha());
     await this.client.createBranch(branchName, sha);
     logger.info({ branchName, repoId: this.repo.id }, "Branch created");
   }

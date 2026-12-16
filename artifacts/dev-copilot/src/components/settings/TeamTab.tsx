@@ -4,7 +4,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { X, Check, Loader2, Copy, Send } from "lucide-react";
-import { SecretInput, StatusPill, isSecret, tone, GREEN, RED } from "@/components/settings/credentials";
+import { SecretInput, StatusPill, isSecret, tone, GREEN, AMBER } from "@/components/settings/credentials";
 import {
   fetchTeamIntegrations,
   setTeamIntegration,
@@ -245,7 +245,7 @@ function TeamCredGroup({
         ))}
 
         {testResult && (
-          <div className="flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(testResult.ok ? GREEN : RED)}>
+          <div className="flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(testResult.ok ? GREEN : AMBER)}>
             {testResult.ok ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />} {testResult.message}
           </div>
         )}

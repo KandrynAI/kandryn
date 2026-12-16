@@ -72,8 +72,8 @@ function graphTone(r: RepoHealth): { tone: Tone; label: string } {
       : { tone: "amber", label: `Graph stale · ${r.graphAgeHours != null ? Math.round(r.graphAgeHours / 24) + "d" : "?"}` };
   }
   if (r.graphStatus === "indexing") return { tone: "amber", label: "Indexing…" };
-  if (r.graphStatus === "failed") return { tone: "red", label: "Graph failed" };
-  if (r.graphStatus === "stale") return { tone: "red", label: "Graph invalidated" };
+  if (r.graphStatus === "failed") return { tone: "amber", label: "Graph failed" };
+  if (r.graphStatus === "stale") return { tone: "amber", label: "Graph invalidated" };
   return { tone: "muted", label: "No graph" };
 }
 
@@ -98,7 +98,7 @@ export function RepoHealthPanel({ scope }: { scope: Scope }) {
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                {r.needsReconfiguration && <StatusPill tone="red" label="Needs reconfig" />}
+                {r.needsReconfiguration && <StatusPill tone="amber" label="Needs reconfig" />}
                 {r.needsVerification && <StatusPill tone="amber" label="Unverified" />}
                 <StatusPill tone={g.tone} label={g.label} />
               </div>
@@ -120,7 +120,7 @@ export function AegisFailuresPanel({ scope, days }: { scope: Scope; days: RangeD
     <ReportPanel
       title="Aegis gate failures"
       subtitle={`Security gate blocks in the last ${days} days — findings or unscanned files.`}
-      action={items.length > 0 ? <StatusPill tone="red" label={`${items.length} blocked`} /> : undefined}
+      action={items.length > 0 ? <StatusPill tone="amber" label={`${items.length} blocked`} /> : undefined}
     >
       <PanelState loading={loading} error={error} isEmpty={items.length === 0} onRetry={reload} emptyLabel="No gate failures in this window.">
         {items.map((f, i) => (
@@ -130,7 +130,7 @@ export function AegisFailuresPanel({ scope, days }: { scope: Scope; days: RangeD
                 {f.projectName ?? "—"} {f.runId != null && <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>· run #{f.runId}</span>}
               </div>
               <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>
-                {f.criticalCount > 0 && <span style={{ color: "var(--c-red)" }}>{f.criticalCount} critical </span>}
+                {f.criticalCount > 0 && <span style={{ color: "var(--c-amber)" }}>{f.criticalCount} critical </span>}
                 {f.highCount > 0 && <span style={{ color: "var(--c-amber)" }}>{f.highCount} high </span>}
                 {f.unscannedFiles.length > 0 && <span>· {f.unscannedFiles.length} unscanned </span>}
                 · {age(f.createdAt)}
@@ -175,7 +175,7 @@ export function AegisOverridesPanel({ scope, days }: { scope: Scope; days: Range
       action={
         items.length > 0 ? (
           <StatusPill
-            tone={selfOverrides > 0 ? "red" : "amber"}
+            tone="amber"
             label={selfOverrides > 0 ? `${items.length} overridden · ${selfOverrides} self` : `${items.length} overridden`}
           />
         ) : undefined
@@ -191,7 +191,7 @@ export function AegisOverridesPanel({ scope, days }: { scope: Scope; days: Range
                 {o.sameActor && (
                   <span
                     title="The same person triggered this run and cleared its security gate."
-                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "var(--fs-xs)", fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "var(--c-red-bg)", color: "var(--c-red)" }}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "var(--fs-xs)", fontWeight: 600, padding: "1px 7px", borderRadius: 999, background: "var(--c-amber-bg)", color: "var(--c-amber)" }}
                   >
                     <ShieldX size={11} />
                     Self-override
@@ -200,7 +200,7 @@ export function AegisOverridesPanel({ scope, days }: { scope: Scope; days: Range
               </div>
               <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginTop: 2 }}>
                 <span style={{ fontFamily: "var(--mono)" }}>{o.overriddenBy}</span>
-                {o.criticalCount > 0 && <span style={{ color: "var(--c-red)" }}> · {o.criticalCount} critical</span>}
+                {o.criticalCount > 0 && <span style={{ color: "var(--c-amber)" }}> · {o.criticalCount} critical</span>}
                 {o.highCount > 0 && <span style={{ color: "var(--c-amber)" }}> · {o.highCount} high</span>}
                 {o.unscannedCount > 0 && <span> · {o.unscannedCount} unscanned</span>}
                 {!o.statusReposted && <span> · check not re-posted</span>}
@@ -258,13 +258,13 @@ export function BaselineScansPanel({ scope, days }: { scope: Scope; days: RangeD
                 {s.status === "succeeded" ? (
                   <>
                     scanned {s.filesScanned}/{s.filesTotal} files
-                    {s.criticalCount > 0 && <span style={{ color: "var(--c-red)" }}> · {s.criticalCount} critical</span>}
+                    {s.criticalCount > 0 && <span style={{ color: "var(--c-amber)" }}> · {s.criticalCount} critical</span>}
                     {s.highCount > 0 && <span style={{ color: "var(--c-amber)" }}> · {s.highCount} high</span>}
                     {" · "}
                     {s.triage.open} open · {s.triage.acknowledged} acknowledged · {s.triage.pushed} filed
                   </>
                 ) : (
-                  <span style={{ color: s.status === "failed" ? "var(--c-red)" : "var(--c-ink-4)" }}>{s.status}</span>
+                  <span style={{ color: s.status === "failed" ? "var(--c-amber)" : "var(--c-ink-4)" }}>{s.status}</span>
                 )}
                 {" · "}{age(s.finishedAt ?? s.createdAt)}
               </div>
@@ -360,8 +360,8 @@ export function ConfigAuditPanel({ scope }: { scope: Scope }) {
       <PanelState loading={loading} error={error} isEmpty={total === 0} onRetry={reload} emptyLabel="Configuration looks healthy.">
         {data && (
           <>
-            <IssueGroup label="Graph invalidated" tone="red" rows={data.staleGraphs.map((r) => repoRow(r, "URL changed — rebuild the graph"))} />
-            <IssueGroup label="Needs reconfiguration" tone="red" rows={data.needsReconfigRepos.map((r) => repoRow(r, "repository URL was cleared"))} />
+            <IssueGroup label="Graph invalidated" tone="amber" rows={data.staleGraphs.map((r) => repoRow(r, "URL changed — rebuild the graph"))} />
+            <IssueGroup label="Needs reconfiguration" tone="amber" rows={data.needsReconfigRepos.map((r) => repoRow(r, "repository URL was cleared"))} />
             <IssueGroup label="Unverified" tone="amber" rows={data.unverifiedRepos.map((r) => repoRow(r, "confirm after migration"))} />
             <IssueGroup
               label="No repository"
@@ -400,7 +400,7 @@ const ACCESS_LABELS: Record<string, string> = {
 function accessDot(action: string): Tone {
   if (action.includes("credential")) return "amber";
   if (action === "run.override_committed" || action === "project.updated") return "amber";
-  if (action === "member.removed" || action === "invite.canceled") return "red";
+  if (action === "member.removed" || action === "invite.canceled") return "amber";
   return "muted";
 }
 

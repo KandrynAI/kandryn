@@ -24,9 +24,9 @@ export function isSecret(key: string): boolean {
   return SECRET_KEYS.has(key);
 }
 
-// Success/error tones using brand tokens.
+// Success/error tones using brand tokens. Errors are amber: the app uses no red.
 export const GREEN = "var(--accent-green)";
-export const RED = "var(--accent-red)";
+export const AMBER = "var(--accent-amber)";
 export function tone(color: string): React.CSSProperties {
   return {
     color,

@@ -360,12 +360,12 @@ export default function ProjectSettingsPage() {
 
       {/* Danger zone */}
       <section>
-        <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent-red)" }}>
+        <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent-amber)" }}>
           Danger zone
         </div>
         <div
           className="flex items-center justify-between gap-4 rounded-md border p-4"
-          style={{ borderColor: "color-mix(in srgb, var(--accent-red) 30%, transparent)" }}
+          style={{ borderColor: "color-mix(in srgb, var(--accent-amber) 30%, transparent)" }}
         >
           <div className="text-sm text-muted-foreground">
             Delete this project and all its work items and runs. This does not touch your PLM or repository.

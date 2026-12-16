@@ -108,6 +108,17 @@ export type FailureCode =
   | "run_not_ready"
   // A commit refused because a file it edits changed after the run read it.
   | "commit_file_changed"
+  // A commit refused because a file it creates now exists.
+  | "commit_create_exists"
+  // A commit refused because the default branch moved while it was prepared.
+  | "commit_head_moved"
+  // A scheduled run held at dispatch, and a decided run nobody started.
+  | "held_item_busy"
+  | "held_starter_left"
+  | "decision_never_started"
+  // The global error handler's answer to anything unexpected.
+  | "server_error"
+  | "request_failed"
   | "unknown";
 
 export interface FailureCopy {
@@ -423,6 +434,35 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
       "A file this change edits was changed or removed in the repository after the run read it, and the edit no longer fits. Nothing was committed.",
     action: "Regenerate to build the change against the latest code.",
   },
+  commit_create_exists: {
+    sentence:
+      "A file this change creates now exists in the repository, and committing would overwrite it. Nothing was committed.",
+    action: "Regenerate to build the change against the latest code.",
+  },
+  commit_head_moved: {
+    sentence: "The default branch changed while this commit was being prepared, so nothing was written.",
+    action: "Commit again to use the latest code.",
+  },
+  held_item_busy: {
+    sentence: "Held: another run on this item was already in progress when this one was due, so it did not start.",
+    action: "Start it again once that run has finished.",
+  },
+  held_starter_left: {
+    sentence: "Held: the person who scheduled this run is no longer in this project's workspace, so it did not start.",
+    action: "A member of the workspace can run the item again.",
+  },
+  decision_never_started: {
+    sentence: "This run's plan was approved or edited, but the run never started.",
+    action: RERUN,
+  },
+  server_error: {
+    sentence: "Something went wrong on our side and the request did not complete.",
+    action: "Try again. If it keeps happening, contact support with the reference shown.",
+  },
+  request_failed: {
+    sentence: "This request could not be completed.",
+    action: "Check what was entered and try again. If it keeps happening, contact support with the reference shown.",
+  },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",
     action: RERUN,
@@ -436,6 +476,15 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
  */
 export function runActiveFailure(name: string): FailureCopy {
   return { code: "run_active", sentence: `Running now, started by ${name}.`, action: FAILURE_COPY.run_active.action };
+}
+
+/** A scheduled run on the item counts as active from 15 minutes before its time. */
+export function runScheduledSoonFailure(name: string): FailureCopy {
+  return {
+    code: "run_active",
+    sentence: `A run on this item, scheduled by ${name}, starts within 15 minutes.`,
+    action: "Wait for that run to finish, or cancel it, then start another.",
+  };
 }
 
 export function actionBusyFailure(name: string): FailureCopy {
@@ -659,6 +708,13 @@ export function classifyRunError(error: unknown): FailureCode {
   if (msg.startsWith("Repository needs reconfiguration")) return "repo_unconfigured";
   if (msg.startsWith("Kandryn could not read")) return "repo_unreadable";
   if (msg.startsWith("The branch changed while this run was in progress")) return "stale_branch";
+  // An auto commit stores these two sentences as the run's error.
+  if (msg.startsWith(FAILURE_COPY.commit_create_exists.sentence)) return "commit_create_exists";
+  if (msg.startsWith(FAILURE_COPY.commit_head_moved.sentence)) return "commit_head_moved";
+  // Written by the dispatcher (scheduledDispatch.ts and its release sweep).
+  if (msg.startsWith(FAILURE_COPY.held_item_busy.sentence)) return "held_item_busy";
+  if (msg.startsWith(FAILURE_COPY.held_starter_left.sentence)) return "held_starter_left";
+  if (msg.startsWith(FAILURE_COPY.decision_never_started.sentence)) return "decision_never_started";
   if (msg.startsWith("Run timed out")) return "run_timed_out";
   if (msg.startsWith("Run was never started")) return "never_started";
   if (msg.startsWith("Item closed in")) return "item_closed";

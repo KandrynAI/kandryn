@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import { db, runsTable, runEventsTable, tasksTable, suggestionsTable } from "@workspace/db";
 import { z } from "zod/v4";
 import { executeRun, commitFromSuggestion, reviseAndRegenerate, regenerateCurrentPlan, approvePlan, rejectPlan, RunError } from "../services/runService.js";
@@ -57,7 +57,7 @@ import { rowCount } from "../services/preview/detailClaim.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 import { publicBehaviorPreview, requestBehaviorTable } from "../services/preview/behaviorTableService.js";
 import { splitCriteria } from "../services/preview/behaviorTableCore.js";
-import { projectAccess, runAccess, workItemAccess } from "../services/access.js";
+import { projectAccess, projectActorFor, runAccess, workItemAccess } from "../services/access.js";
 import { cancelsRun, runCapabilities, runStarter } from "../services/accessCore.js";
 import { requireRunWork, requireWorkItemWork } from "../services/projectWork.js";
 import {
@@ -69,7 +69,8 @@ import {
   releaseRunActionAny,
 } from "../services/runClaims.js";
 import { runOverlaps, type OverlapView } from "../services/overlapService.js";
-import { actionBusyFailure, runActiveFailure } from "../services/failureCopy.js";
+import { actionBusyFailure, runActiveFailure, runScheduledSoonFailure } from "../services/failureCopy.js";
+import { SCHEDULED_ACTIVE_LEAD_MINUTES } from "../services/scheduledDispatchCore.js";
 
 const router: IRouter = Router();
 
@@ -167,7 +168,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   // is the check that holds.
   const active = await activeRunOn(workItem.id);
   if (active) {
-    const failure = runActiveFailure(await displayName(runStarter(active)));
+    const failure = await activeRunFailure(active);
     res.status(409).json({ error: failure.sentence, failure, activeRunId: active.id });
     return;
   }
@@ -297,7 +298,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
     const [busy] = await tx
       .select()
       .from(runsTable)
-      .where(and(eq(runsTable.workItemId, workItem.id), inArray(runsTable.status, ACTIVE_RUN_STATUSES)))
+      .where(activeOnItem(workItem.id))
       .limit(1);
     if (busy) return { busy, run: null, overrideId: null };
     const [created] = await tx
@@ -345,7 +346,7 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
     return { run: created, overrideId: ov.id };
   });
   if (created_.busy) {
-    const failure = runActiveFailure(await displayName(runStarter(created_.busy)));
+    const failure = await activeRunFailure(created_.busy);
     res.status(409).json({ error: failure.sentence, failure, activeRunId: created_.busy.id });
     return;
   }
@@ -408,17 +409,35 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   res.status(202).json(publicRun(run));
 });
 
-/** A run counts as active on its item while it is queued or running (TA-5). */
-const ACTIVE_RUN_STATUSES: Array<"queued" | "running"> = ["queued", "running"];
+/**
+ * A run counts as active on its item while it is queued or running (TA-5),
+ * and a scheduled run from 15 minutes before its time
+ * (SCHEDULED_ACTIVE_LEAD_MINUTES), so nobody starts a run that the
+ * dispatcher would then have to hold.
+ */
+function activeOnItem(workItemId: number) {
+  return and(
+    eq(runsTable.workItemId, workItemId),
+    or(
+      inArray(runsTable.status, ["queued", "running"]),
+      and(
+        eq(runsTable.status, "scheduled"),
+        lte(runsTable.scheduledAt, sql`now() + make_interval(mins => ${SCHEDULED_ACTIVE_LEAD_MINUTES})`),
+      ),
+    ),
+  );
+}
 
 /** The active run on an item, if any. */
 async function activeRunOn(workItemId: number): Promise<typeof runsTable.$inferSelect | null> {
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.workItemId, workItemId), inArray(runsTable.status, ACTIVE_RUN_STATUSES)))
-    .limit(1);
+  const [run] = await db.select().from(runsTable).where(activeOnItem(workItemId)).limit(1);
   return run ?? null;
+}
+
+/** The refusal for an active run: running now, or scheduled to start soon. */
+async function activeRunFailure(run: typeof runsTable.$inferSelect) {
+  const name = await displayName(runStarter(run));
+  return run.status === "scheduled" ? runScheduledSoonFailure(name) : runActiveFailure(name);
 }
 
 /** A refused claim, answered in failureCopy's words with the holder's name. */
@@ -545,11 +564,8 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     plan,
     // What the server will accept from this caller on this run, from the same
     // rules the run routes enforce, so the page shows no button it would refuse.
-    capabilities: runCapabilities(run, access.project, {
-      userId: req.userId,
-      teamId: req.teamId ?? null,
-      teamRole: req.teamRole ?? null,
-    }, access),
+    // The caller's role is the one in this project's workspace (projectActorFor).
+    capabilities: runCapabilities(run, access.project, await projectActorFor(req.userId, access), access),
     // Who is doing what on this run right now (TA-5), by display name only,
     // so the page can disable a button another person is already pressing.
     busy: await busyMap(run.id, req.userId),

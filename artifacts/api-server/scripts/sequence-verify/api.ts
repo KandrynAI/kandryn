@@ -2,8 +2,8 @@
 // spec tests 13-19 and 23. Needs DATABASE_URL — see README.md.
 import express from "express";
 import { db, tasksTable, projectsTable, teamsTable, repositoriesTable, runsTable,
-  workItemLinksTable, sequenceChecksTable, sequenceOverridesTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+  workItemLinksTable, sequenceChecksTable, sequenceOverridesTable, teamMembersTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
 import runsRouter from "../../src/routes/runs.js";
 import sequenceRouter from "../../src/routes/sequence.js";
 import { logger } from "../../src/lib/logger.js";
@@ -117,9 +117,13 @@ async function main() {
   // 18
   seeded = await seed("admin_override_only"); B = seeded.B;
   const memberBlock = await blockFor(B);
+  // The role is read from the project's own workspace (RUN SAFETY g): the
+  // membership row decides, not the request's active-workspace role.
+  await db.update(teamMembersTable).set({ role: "member" }).where(and(eq(teamMembersTable.teamId, seeded.team.id), eq(teamMembersTable.userId, "u1")));
   CURRENT = { userId: "u1", teamId: seeded.team.id, teamRole: "member" };
   r = await call("POST", `/work-items/${B.id}/runs`, { scheduledAt: soon(), sequence: memberBlock });
   t("18. member under admin_override_only -> 403", r.status === 403 && r.body.code === "OVERRIDE_NOT_PERMITTED", `${r.status} ${r.body.code}`);
+  await db.update(teamMembersTable).set({ role: "admin" }).where(and(eq(teamMembersTable.teamId, seeded.team.id), eq(teamMembersTable.userId, "u1")));
   CURRENT = { userId: "u1", teamId: seeded.team.id, teamRole: "admin" };
   r = await call("POST", `/work-items/${B.id}/runs`, { scheduledAt: soon(), sequence: await blockFor(B) });
   t("18b. admin -> accepted", r.status === 202, `${r.status} ${JSON.stringify(r.body).slice(0,120)}`);

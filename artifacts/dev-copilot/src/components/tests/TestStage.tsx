@@ -18,7 +18,7 @@ import { failureOrMessage } from "@/lib/runFailures";
 type CaseRow = TestCase & { selected: boolean };
 type Filter = "all" | "happy-path" | "edge-case" | "failure";
 
-const PRIORITY_DOT: Record<string, string> = { high: "var(--c-red)", medium: "var(--c-amber)", low: "var(--c-ink-4)" };
+const PRIORITY_DOT: Record<string, string> = { high: "var(--c-amber)", medium: "var(--c-amber)", low: "var(--c-ink-4)" };
 const TYPE_LABEL: Record<string, string> = { "happy-path": "happy", "edge-case": "edge", failure: "fail" };
 
 const FILTERS: { key: Filter; label: string }[] = [

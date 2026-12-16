@@ -32,6 +32,38 @@ export async function projectAccess(userId: string, projectId: number): Promise<
 }
 
 /**
+ * The caller as a POLICY check on one project sees them: their role in THAT
+ * project's workspace (`team_members`), never their active workspace
+ * (`req.teamRole`, the workspace they joined last). A person in two
+ * workspaces is an admin of one and a member of the other, and the second
+ * approver rule, the security override and the run-order override must each
+ * read the role that applies to the project in front of them.
+ */
+export async function projectActor(
+  userId: string,
+  teamId: number | null,
+): Promise<{ userId: string; teamId: number | null; teamRole: "admin" | "member" | null }> {
+  if (teamId == null) return { userId, teamId: null, teamRole: null };
+  const [m] = await db
+    .select({ role: teamMembersTable.role })
+    .from(teamMembersTable)
+    .where(and(eq(teamMembersTable.teamId, teamId), eq(teamMembersTable.userId, userId)));
+  const role = m?.role === "admin" || m?.role === "member" ? m.role : null;
+  return { userId, teamId, teamRole: role };
+}
+
+/** The same, from an access decision already made: no query when the project is shared. */
+export async function projectActorFor(
+  userId: string,
+  access: ProjectAccess,
+): Promise<{ userId: string; teamId: number | null; teamRole: "admin" | "member" | null }> {
+  if (access.shared && (access.role === "admin" || access.role === "member")) {
+    return { userId, teamId: access.project.teamId, teamRole: access.role };
+  }
+  return projectActor(userId, access.project.teamId);
+}
+
+/**
  * The same rule as a WHERE clause over `projects`, for lists. Equivalent to
  * `decideProjectAccess(...) != null`: a shared project with the caller in its
  * workspace, or a project that is not shared and is the caller's own.

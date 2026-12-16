@@ -26,7 +26,7 @@ const STATUS_META: Record<RunStatus, { label: string; className: string; icon: t
   running: { label: "Running", className: "text-blue-700 border-blue-600/40", icon: Loader2 },
   awaiting_review: { label: "Needs review", className: "text-amber-700 border-amber-600/40", icon: AlertTriangle },
   succeeded: { label: "Succeeded", className: "text-emerald-700 border-emerald-600/40", icon: CheckCircle2 },
-  failed: { label: "Failed", className: "text-red-700 border-red-600/40", icon: XCircle },
+  failed: { label: "Failed", className: "text-[var(--c-amber)] border-[var(--c-amber)]/40", icon: XCircle },
   canceled: { label: "Canceled", className: "text-muted-foreground border-border", icon: XCircle },
 };
 

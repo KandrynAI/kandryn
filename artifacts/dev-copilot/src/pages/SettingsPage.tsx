@@ -198,7 +198,7 @@ function NotionIcon() {
 // ─── Tone helpers (success/error using brand tokens) ────────────────────────────
 
 const GREEN = "var(--accent-green)";
-const RED = "var(--accent-red)";
+const AMBER = "var(--accent-amber)";
 function tone(color: string): React.CSSProperties {
   return {
     color,
@@ -374,12 +374,12 @@ function IntegrationCard({
           </div>
 
           {removeError && (
-            <div className="mt-3.5 flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(RED)}>
+            <div className="mt-3.5 flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(AMBER)}>
               <X className="h-4 w-4" /> {removeError}
             </div>
           )}
           {testResult && (
-            <div className="mt-3.5 flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(testResult.ok ? GREEN : RED)}>
+            <div className="mt-3.5 flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(testResult.ok ? GREEN : AMBER)}>
               {testResult.ok ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />} {testResult.message}
             </div>
           )}
@@ -551,7 +551,7 @@ export default function SettingsPage() {
           ))}
         </div>
       ) : error ? (
-        <div className="rounded-md border px-4 py-3 text-[13px]" style={tone(RED)}>{error}</div>
+        <div className="rounded-md border px-4 py-3 text-[13px]" style={tone(AMBER)}>{error}</div>
       ) : (
         <>
           <IdentityBlock teamName={team?.name ?? null} role={isAdmin ? "Admin" : team ? "Member" : null} />

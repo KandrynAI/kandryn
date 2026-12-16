@@ -3,7 +3,7 @@ import { Plus, Pencil, Minus, ChevronDown, ChevronRight, ListChecks, Pencil as E
 import type { RunPlan, RunPlanFile } from "@/services/api";
 
 const OP_ICON = { create: Plus, edit: Pencil, delete: Minus } as const;
-const OP_COLOR = { create: "var(--c-green)", edit: "var(--c-ink-3)", delete: "var(--c-red)" } as const;
+const OP_COLOR = { create: "var(--c-green)", edit: "var(--c-ink-3)", delete: "var(--c-amber)" } as const;
 
 function baseName(path: string): string {
   const i = path.lastIndexOf("/");

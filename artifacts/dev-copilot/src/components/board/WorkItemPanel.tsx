@@ -33,7 +33,7 @@ function runBadge(status: Run["status"]): { label: string; bg: string; fg: strin
     case "queued":
       return { label: "RUNNING", bg: "var(--c-blue-bg)", fg: "var(--c-blue)" };
     case "failed":
-      return { label: "FAILED", bg: "var(--c-red-bg)", fg: "var(--c-red)" };
+      return { label: "FAILED", bg: "var(--c-amber-bg)", fg: "var(--c-amber)" };
     case "scheduled":
       return { label: "SCHED", bg: "var(--c-raised)", fg: "var(--c-ink-3)" };
     default:
@@ -210,7 +210,7 @@ function PanelInner({ item, onClose, onRun, onSchedule, canAct }: WorkItemPanelP
               <div className="skeleton" style={{ height: 28, borderRadius: 3 }} />
             </div>
           ) : isError ? (
-            <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Could not load run history.</p>
+            <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>Could not load run history.</p>
           ) : !runs || runs.length === 0 ? (
             <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>No runs yet for this item.</p>
           ) : (

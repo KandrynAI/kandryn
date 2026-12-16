@@ -15,7 +15,8 @@ import { buildRepoPathBlock, selectRepoPaths } from "./repoPaths.js";
 import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
 import { previewSuggestions } from "./preview/previewService.js";
-import { resolveCommitFiles, STALE_BRANCH_MESSAGE } from "./commitResolver.js";
+import { STALE_BRANCH_MESSAGE, type ReappliedEdit } from "./commitResolver.js";
+import { commitAtHead, committedFileUpdate } from "./pinnedCommit.js";
 import {
   AIOrchestrator,
   SynthesisEngine,
@@ -28,7 +29,7 @@ import {
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
 import { decidesPlan, worksOnProject } from "./accessCore.js";
-import { projectAccess } from "./access.js";
+import { projectAccess, projectActorFor } from "./access.js";
 import { claimRunAction, displayName, releaseRunAction } from "./runClaims.js";
 import { PR_TITLE_PREFIX } from "../../../../shared/types/branding.js";
 import {
@@ -905,6 +906,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     let prUrl: string | null = null;
     let commitHash: string | null = null;
     let committedSuggestionId: number | null = null;
+    let autoReapplied: ReappliedEdit[] = [];
+    let autoCommittedPaths: string[] = [];
     if (run.autoCommit && ranked.length > 0) {
       // Only the Recommended suggestion is auto-committed. The coherence
       // exclusion rule guarantees a failed suggestion is never Recommended, so
@@ -924,25 +927,34 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           githubToken: creds.githubToken,
           azureReposToken: creds.azureReposToken,
         });
-        // Re-check staleness against the current branch before committing (1.5).
-        const resolved = await resolveCommitFiles(top.files, (p) => git.fetchFileWithSha(p));
-        if (!resolved.ok) {
-          throw new Error(
-            `${STALE_BRANCH_MESSAGE} ${resolved.path} moved (${resolved.reason}). Re-run to regenerate against the latest code.`,
-          );
-        }
-        const branchName = `task/${workItem.id}`;
         // Refuse before writing. Without this the client is built
         // unauthenticated and the provider answers 404, which reads as a
         // missing branch rather than a missing credential.
         const autoRefusal = gitWriteRefusal(creds, repo.provider, creds.actorIsAdmin);
         if (autoRefusal) throw new Error(autoRefusal);
-        await git.createBranch(String(workItem.id));
-        commitHash = await git.commitChanges({
-          branchName,
+        // Every file read at one commit of the default branch and the commit
+        // built on exactly that commit (commitAtHead), as on a manual commit.
+        const branchName = `task/${workItem.id}`;
+        const pinned = await commitAtHead(git, top.files, {
+          taskId: String(workItem.id),
           message: `Kandryn: ${workItem.title}`,
-          files: resolved.files,
+          creds,
+          provider: repo.provider,
+          actorIsAdmin: creds.actorIsAdmin,
         });
+        if (!pinned.ok) {
+          if (pinned.code === "git_refused") throw new Error(pinned.message);
+          if (pinned.code === "commit_file_changed") {
+            throw new Error(
+              `${STALE_BRANCH_MESSAGE} ${pinned.path} moved (${pinned.reason}). Re-run to regenerate against the latest code.`,
+            );
+          }
+          // Stored as the run's error, and read back by classifyRunError.
+          throw new Error(describeFailure(pinned.code).sentence);
+        }
+        commitHash = pinned.commitHash;
+        autoReapplied = pinned.reapplied;
+        autoCommittedPaths = pinned.files.map((f) => f.path);
         prUrl = await git.createPullRequest({
           title: `${PR_TITLE_PREFIX} ${workItem.title}`,
           body: pullRequestBody(
@@ -955,6 +967,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         });
         committedSuggestionId = inserted[insertedIdx]?.id ?? null;
         await db.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
+        if (committedSuggestionId != null) await recordCommittedContent(db, committedSuggestionId, autoReapplied);
         // The repo changed — schedule a Graphify re-index so future runs use a
         // fresh graph (Phase 3). QUEUED rather than dispatched now (0048): the
         // graph is read by the NEXT run, minutes or hours away, so an outbound
@@ -966,7 +979,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         // A committed styling change means the stored UI style profile no
         // longer describes the repository (0042). Fire-and-forget, and never a
         // re-extraction: the tab offers Re-extract and a human decides.
-        markStaleIfStyling(run.projectId, resolved.files.map((f) => f.path));
+        markStaleIfStyling(run.projectId, autoCommittedPaths);
         emit({
           agent: "system",
           type: "stage.completed",
@@ -1094,10 +1107,12 @@ export interface ApprovalResult {
 async function reviewContext(run: typeof runsTable.$inferSelect, actor: ReviewActor) {
   const access = await projectAccess(actor.userId, run.projectId);
   if (!access) throw new RunError("Run not found", 404);
+  // The role is the caller's in the PROJECT's workspace, whatever workspace
+  // they last joined.
   return decidesPlan(
     run,
     { teamId: access.project.teamId, requireSecondApprover: access.project.requireSecondApprover },
-    actor,
+    await projectActorFor(actor.userId, access),
     worksOnProject(access),
   );
 }
@@ -1173,6 +1188,25 @@ export async function rejectPlan(runId: number, actor: ReviewActor): Promise<voi
 }
 
 /**
+ * Bring a committed suggestion's file rows to what was committed, for the
+ * edits the commit re-applied onto newer code (committedFileUpdate). A no-op
+ * when nothing was re-applied, which is nearly always.
+ */
+async function recordCommittedContent(
+  exec: Pick<typeof db, "update">,
+  suggestionId: number,
+  reapplied: ReappliedEdit[],
+): Promise<void> {
+  for (const edit of reapplied) {
+    const u = committedFileUpdate(edit);
+    await exec
+      .update(suggestionFilesTable)
+      .set({ ...u, diff: u.diff as typeof suggestionFilesTable.$inferInsert.diff })
+      .where(and(eq(suggestionFilesTable.suggestionId, suggestionId), eq(suggestionFilesTable.filePath, edit.path)));
+  }
+}
+
+/**
  * Commit a persisted suggestion (spec §3.3 POST /runs/:id/commit). Creates a
  * branch, commits the suggestion, opens a PR, moves the work item to review.
  */
@@ -1237,29 +1271,36 @@ export async function commitFromSuggestion(
     githubToken: creds.githubToken,
     azureReposToken: creds.azureReposToken,
   });
-  // Re-check staleness against the current branch before committing (1.5).
-  // Nothing has been written to the repository or the run at this point. The
-  // strict re-application in resolveCommitFiles is unchanged: a stored edit
-  // that no longer matches exactly once is refused, never remapped.
-  const resolved = await resolveCommitFiles(sugFiles, (p) => git.fetchFileWithSha(p));
-  if (!resolved.ok) {
-    // The reason is the patch engine's own text: logged with the run id, never sent.
-    logger.warn({ runId, suggestionId, path: resolved.path, reason: resolved.reason }, "Commit refused: a file changed since the run read it");
-    const failure = describeFailure("commit_file_changed");
-    throw new RunError(failure.sentence, 409, failure, { path: resolved.path });
-  }
   const branchName = `task/${workItem.id}`;
+  // Read the default branch's head once and every file at that commit, then
+  // write on top of exactly that commit (commitAtHead). The strict
+  // re-application in resolveCommitFiles is unchanged: a stored edit that no
+  // longer matches exactly once is refused, never remapped; a create whose
+  // path now exists is refused; nothing is written until every file resolved.
   // Refuse before writing, with the remedy. This is the exact failure seen on
   // run #42: no token resolved, an anonymous client was built, and GitHub
   // answered 404 with a documentation link about git refs.
   const refusal = gitWriteRefusal(creds, repo.provider, creds.actorIsAdmin);
   if (refusal) throw new RunError(refusal, 424);
-  await git.createBranch(String(workItem.id));
-  const commitHash = await git.commitChanges({
-    branchName,
+  const pinned = await commitAtHead(git, sugFiles, {
+    taskId: String(workItem.id),
     message: commitMessage ?? `Kandryn: ${workItem.title}`,
-    files: resolved.files,
+    creds,
+    provider: repo.provider,
+    actorIsAdmin: creds.actorIsAdmin,
   });
+  if (!pinned.ok) {
+    if (pinned.code === "git_refused") throw new RunError(pinned.message, 424);
+    const failure = describeFailure(pinned.code);
+    if (pinned.code === "commit_head_moved") {
+      logger.warn({ runId, suggestionId }, "Commit refused: the default branch moved while it was prepared");
+      throw new RunError(failure.sentence, 409, failure);
+    }
+    // The reason is the patch engine's own text: logged with the run id, never sent.
+    logger.warn({ runId, suggestionId, path: pinned.path, reason: pinned.reason, code: pinned.code }, "Commit refused at the file check");
+    throw new RunError(failure.sentence, 409, failure, { path: pinned.path });
+  }
+  const { commitHash } = pinned;
   const prUrl = await git.createPullRequest({
     title: `${PR_TITLE_PREFIX} ${workItem.title}`,
     body: pullRequestBody(`Kandryn suggestion (run #${runId}).`, commitHash, await requesterName(actor?.userId ?? userId)),
@@ -1267,15 +1308,19 @@ export async function commitFromSuggestion(
     base: git.defaultBranch,
   });
 
-  await db.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
-  await db
-    .update(runsTable)
-    .set({ prUrl, commitHash, committedSuggestionId: sug.id })
-    .where(eq(runsTable.id, runId));
+  await db.transaction(async (tx) => {
+    await tx.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
+    await tx
+      .update(runsTable)
+      .set({ prUrl, commitHash, committedSuggestionId: sug.id })
+      .where(eq(runsTable.id, runId));
+    // What the review, security scan and runbook read is what was committed.
+    await recordCommittedContent(tx, sug.id, pinned.reapplied);
+  });
   // The repo changed — schedule a Graphify re-index (Phase 3). Queued, as in
   // executeRun above.
   await queueRepoIndex(repo.id, run.userId, logger);
-  markStaleIfStyling(run.projectId, resolved.files.map((f) => f.path));
+  markStaleIfStyling(run.projectId, pinned.files.map((f) => f.path));
   recordOverrideOutcome(runId, "committed", { autoCommit: false });
   return { commitHash, prUrl };
 }

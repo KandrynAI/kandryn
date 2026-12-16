@@ -12,6 +12,7 @@ import { getRunRepository } from "./repoResolver.js";
 import { credentialProjectForRun, resolveProjectCredential } from "./projectCredentials.js";
 import { postSecurityStatus } from "./securityStatus.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { projectActor } from "./access.js";
 import { logger } from "../lib/logger.js";
 import { normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
 
@@ -64,6 +65,8 @@ interface OverrideContext {
   requireSecondApprover: boolean;
   triggeredBy: string | null;
   sameActor: boolean | null;
+  /** The caller with their role in this project's workspace (projectActor). */
+  policyActor: { userId: string; teamId: number | null; teamRole: string | null };
 }
 
 /**
@@ -89,8 +92,11 @@ async function loadContext(
         .where(eq(projectsTable.id, run.projectId))
     : [];
 
+  // The caller's role in THIS run's project's workspace, whatever workspace
+  // they joined last: the rules below read it, never the active workspace.
+  const policyActor = await projectActor(actor.userId, proj?.teamId ?? null);
   if (!opts.readChecked && run.userId !== actor.userId) {
-    const isTeamProject = actor.teamId != null && proj?.teamId === actor.teamId;
+    const isTeamProject = policyActor.teamRole != null;
     if (!isTeamProject) throw new RunError("Access denied.", 403);
   }
 
@@ -103,6 +109,7 @@ async function loadContext(
     requireSecondApprover: proj?.requireSecondApprover ?? false,
     triggeredBy,
     sameActor: triggeredBy != null ? triggeredBy === actor.userId : null,
+    policyActor,
   };
 }
 
@@ -123,7 +130,7 @@ function evaluatePolicy(ctx: OverrideContext, actor: OverrideActor): OverridePol
   // project (no team) the owner administers it: there is no second admin to
   // escalate to, and locking the only responsible party out of their own gate
   // would leave them no path at all.
-  if (!canAdminister(actor, { ownerUserId: ctx.run.userId, teamId: ctx.teamId })) {
+  if (!canAdminister(ctx.policyActor, { ownerUserId: ctx.run.userId, teamId: ctx.teamId })) {
     return deny(
       ctx.teamId != null
         ? "Only an admin of this project's team can clear a security gate. Ask an admin on your team to review this run."

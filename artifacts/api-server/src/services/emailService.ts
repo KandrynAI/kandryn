@@ -306,6 +306,32 @@ export async function sendRunHeld(
   await sendViaResend({ to: [to], subject: `Run held: ${d.itemTitle}`, text });
 }
 
+/**
+ * A scheduled run held at dispatch for a reason that is not the run order:
+ * another run on the item was in progress, or the person who scheduled it has
+ * left the project's workspace. The wording is failureCopy's, never raw text.
+ */
+export async function sendScheduledRunHeld(
+  to: string[],
+  d: { itemTitle: string; itemKey?: string | null; runId: number; failure: FailureCopy; forAdmins: boolean },
+): Promise<void> {
+  if (to.length === 0) return;
+  const text = [
+    d.forAdmins ? "A scheduled Kandryn run in your workspace was held before it started." : "Your scheduled Kandryn run was held before it started.",
+    "",
+    `Work item: ${d.itemKey ? `${d.itemKey} — ` : ""}${d.itemTitle}`,
+    "",
+    d.failure.sentence,
+    d.failure.action,
+    "",
+    "No code was generated and nothing was committed:",
+    `${APP_BASE}/runs/${d.runId}`,
+    "",
+    "— kandryn.com",
+  ].join("\n");
+  await sendViaResend({ to, subject: `Run held: ${d.itemTitle}`, text });
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")

@@ -3,6 +3,7 @@ import { sql, eq } from "drizzle-orm";
 import { db, repositoriesTable } from "@workspace/db";
 import { executeRun } from "../services/runService.js";
 import { holdIfOrderChanged } from "../services/sequenceGate.js";
+import { holdBeforeDispatch, releaseStrandedDecisions } from "../services/scheduledDispatch.js";
 import { dispatchPendingProfiles } from "../services/uiStyleService.js";
 import { runJiraRetention } from "../services/jiraExt/installations.js";
 import { dispatchQueuedIndexes } from "../services/graphifyService.js";
@@ -73,6 +74,7 @@ function authorized(header: string | undefined): boolean {
  * the run dispatch above it.
  *   1. Sweep stuck `running` rows (>20 min) to `failed`.
  *   1b. Fail manual runs stranded in `queued` with no execution.
+ *   1c. Release decided (approved or edited) runs nobody started.
  *   2. Claim up to DISPATCH_BATCH due `scheduled` rows with FOR UPDATE SKIP
  *      LOCKED so concurrent ticks never grab the same run, flip them to
  *      `queued`, and execute each inline.
@@ -137,6 +139,12 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
   );
   const strandedCount = strandedManual.rows.length;
 
+  // 1c. Decided runs nobody started. Approving a parked plan or editing a plan
+  // leaves the run `queued` for the browser to start; a browser closed in
+  // between used to leave it there for ever, blocking its item. Released after
+  // the same 10 minutes (scheduledDispatch.releaseStrandedDecisions).
+  const releasedDecisions = await releaseStrandedDecisions();
+
   // 2. Atomically claim due scheduled runs.
   const claimed = await db.execute(
     sql`UPDATE runs SET status = 'queued'
@@ -151,8 +159,11 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
   );
   const ids = claimed.rows.map((r) => Number((r as { id: number }).id));
 
-  if (sweptCount > 0 || strandedCount > 0 || ids.length > 0) {
-    logger.info({ swept: sweptCount, stranded: strandedCount, claimed: ids }, "dispatch-runs tick");
+  if (sweptCount > 0 || strandedCount > 0 || releasedDecisions.length > 0 || ids.length > 0) {
+    logger.info(
+      { swept: sweptCount, stranded: strandedCount, released: releasedDecisions, claimed: ids },
+      "dispatch-runs tick",
+    );
   }
 
   // Execute claimed runs sequentially — each executeRun never throws (it records
@@ -161,12 +172,24 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
   // The run-order re-check happens here rather than at scheduling time: the gap
   // between the two is exactly where a new blocker appears, and a run nobody is
   // watching should not start into an order its owner never agreed to (0038).
+  //
+  // Before that, two checks a run nobody is watching must pass
+  // (scheduledDispatch.holdBeforeDispatch): no other run on its item is in
+  // progress, and the person who scheduled it is still in the project's
+  // workspace. Either one holds the run with the reason shown on its page.
   let held = 0;
+  const dispatchedItems = new Set<number>();
   for (const id of ids) {
+    const check = await holdBeforeDispatch(id, dispatchedItems);
+    if (check.held) {
+      held++;
+      continue;
+    }
     if (await holdIfOrderChanged(id)) {
       held++;
       continue;
     }
+    if (check.workItemId != null) dispatchedItems.add(check.workItemId);
     await executeRun(id);
   }
 

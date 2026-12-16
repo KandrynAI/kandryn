@@ -101,7 +101,7 @@
   --muted-foreground: 213 8% 45%;
   --accent: 222 100% 97%;          /* shadcn subtle hover = blue-bg */
   --accent-foreground: 224 81% 36%;
-  --destructive: 6 63% 46%;
+  --destructive: 31 87% 31%;      /* the role keeps its shadcn name; its colour is --c-amber (#92500a): the app uses no red */
   --destructive-foreground: 0 0% 100%;
   --chart-1: 221 79% 48%;
   --chart-2: 224 81% 62%;
@@ -132,8 +132,6 @@
   --c-blue-2:   #123ba8;
   --c-green:    #1a7f4b;
   --c-green-bg: #eafaf1;
-  --c-red:      #c0392b;
-  --c-red-bg:   #fef2f2;
   --c-amber:    #92500a;
   --c-amber-bg: #fffbeb;
 
@@ -146,9 +144,9 @@
   --c-diff-add-bg:        #e6ffec;
   --c-diff-add-bg-strong: #abf2bc;
   --c-diff-add-border:    #2da44e;
-  --c-diff-del-bg:        #ffebe9;
-  --c-diff-del-bg-strong: #ffc9c4;
-  --c-diff-del-border:    #cf222e;
+  --c-diff-del-bg:        var(--c-raised);   /* removed lines are neutral, not red */
+  --c-diff-del-bg-strong: var(--c-border-s);
+  --c-diff-del-border:    var(--c-ink-3);
   --c-diff-gutter-fg:     #9ba3ac;
   --c-diff-expand-bg:     #ddf4ff;
   --c-diff-expand-fg:     #0969da;
@@ -200,7 +198,6 @@
   --color-accent-700: #123ba8;
   --color-accent-800: #0d2b76;
   --color-success: #1a7f4b;
-  --color-danger: #c0392b;
   --color-warning: #92500a;
   --shadow-sm: 0 1px 2px rgba(20,22,24,0.06);
   --shadow-md: 0 4px 12px rgba(20,22,24,0.08);
@@ -222,7 +219,6 @@
   --accent-soft: var(--c-blue-bg);
   --accent-green: var(--c-green);
   --accent-amber: var(--c-amber);
-  --accent-red: var(--c-red);
   --accent-purple: #6a4ee0;
 
   /* legacy aliases */
@@ -301,7 +297,7 @@ a:hover { text-decoration: underline; }
 }
 .bm-badge-succeeded, .bm-badge-committed, .bm-badge-done { background: var(--c-green-bg); color: var(--c-green); }
 .bm-badge-running, .bm-badge-queued { background: var(--c-blue-bg); color: var(--c-blue); }
-.bm-badge-failed { background: var(--c-red-bg); color: var(--c-red); }
+.bm-badge-failed { background: var(--c-amber-bg); color: var(--c-amber); }
 .bm-badge-scheduled { background: var(--c-raised); color: var(--c-ink-3); border: 1px solid var(--c-border); }
 .bm-badge-canceled { background: var(--c-raised); color: var(--c-ink-4); }
 
@@ -310,7 +306,7 @@ a:hover { text-decoration: underline; }
 .bm-type-epic  { background: #f0ebff; color: #5b21b6; }
 .bm-type-story { background: var(--c-blue-bg); color: var(--c-blue-2); }
 .bm-type-task  { background: var(--c-raised); color: var(--c-ink-3); }
-.bm-type-bug   { background: var(--c-red-bg); color: var(--c-red); }
+.bm-type-bug   { background: var(--c-amber-bg); color: var(--c-amber); }
 .bm-type-test_case { background: var(--c-raised); color: var(--c-ink-3); }
 
 /* ---- Ghost button (top bar / dialogs) ---- */
