@@ -140,6 +140,7 @@ export type FailureCode =
   | "dependency_tree_unreadable"
   | "dependency_tree_truncated"
   | "dependency_read_interrupted"
+  | "dependency_repository_no_url"
   | "unknown";
 
 export interface FailureCopy {
@@ -555,6 +556,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   dependency_read_interrupted: {
     sentence: "A dependency read stopped before it finished.",
     action: "Kandryn tries again on its next refresh.",
+  },
+  dependency_repository_no_url: {
+    sentence: "This repository has no address saved, so its dependencies cannot be read.",
+    action: "Set the repository's URL in its settings, then read the dependencies again.",
   },
   unknown: {
     sentence: "The agent stopped for a reason Kandryn could not identify.",

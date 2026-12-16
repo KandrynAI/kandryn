@@ -10,6 +10,13 @@
  * finished as such, pruning to three, the stack profile keeping its fields,
  * and both routes refusing another user's repository with 404.
  *
+ * Team access (TA-1 to TA-8): on a shared project a member reads the summary,
+ * only an admin of the project's workspace asks for a read, another
+ * workspace's admin gets 404; the background read spends the WORKSPACE's
+ * repository connection, never the creator's own, and is refused in
+ * failureCopy words without one; a project being deleted is never due.
+ * Needs CONFIG_ENCRYPTION_KEY (the connections are stored encrypted).
+ *
  * Every provider call goes to a fake source that records what was requested,
  * so nothing leaves the machine. Needs DATABASE_URL. Truncates repositories
  * and the three dependency tables. See README.md.
@@ -17,8 +24,18 @@
 
 import express from "express";
 import type { AddressInfo } from "node:net";
-import { sql } from "drizzle-orm";
-import { db, pool } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
+import {
+  db,
+  integrationConfigsTable,
+  pool,
+  projectsTable,
+  repositoriesTable,
+  teamIntegrationsTable,
+  teamMembersTable,
+  teamsTable,
+} from "@workspace/db";
+import { encryptSecret } from "../../src/services/configCrypto.js";
 import {
   claimRepository,
   dispatchDependencyReads,
@@ -240,6 +257,14 @@ async function main() {
     const counts = (await db.execute<{ repository_id: number; n: number }>(sql`SELECT repository_id, count(*)::int n FROM dependency_snapshots GROUP BY repository_id`)).rows;
     check("each repository read at most once", counts.every((r) => r.n === 1));
     check("nothing is started after the deadline", (await dispatchDependencyReads(Date.now() - 1, fake.sourceFor)).length === 0);
+    // The race, made deterministic: a tick listed `d` as due, then the other
+    // tick read it and released the claim before this one claimed it.
+    const d = await newRepo(OWNER);
+    check("listed as due", (await dueRepositories(10)).includes(d));
+    await readClaimedRepository((await claimRepository(d))!, fake.sourceFor);
+    check("a repository read since it was listed is not claimed again by the dispatcher", (await claimRepository(d, { onlyIfDue: true })) === null);
+    await db.execute(sql`UPDATE repositories SET dependencies_requested_at = now() WHERE id = ${d}`);
+    check("...unless a fresh read was asked for", (await claimRepository(d, { onlyIfDue: true })) !== null);
     void a;
     void b;
     void c;
@@ -281,6 +306,104 @@ async function main() {
       const failedBody = await json(await call("GET", `/repositories/${repo}/dependencies`, OWNER));
       check("a failed read shows failureCopy, never provider text", failedBody.failure?.code === "dependency_tree_unreadable" && !JSON.stringify(failedBody).includes("Bad credentials"));
     } finally {
+      server.close();
+    }
+  }
+
+  console.log("Team access");
+  {
+    await db.execute(sql`TRUNCATE dependency_alerts, repository_dependencies, dependency_snapshots, repositories, projects, team_integrations, team_members, teams, integration_configs RESTART IDENTITY CASCADE`);
+    const T = { creator: "user_ta_creator", admin: "user_ta_admin", outsider: "user_ta_outsider" };
+    const [teamA] = await db.insert(teamsTable).values({ name: "SDTA workspace A", ownerUserId: T.admin }).returning();
+    const [teamB] = await db.insert(teamsTable).values({ name: "SDTA workspace B", ownerUserId: T.outsider }).returning();
+    await db.insert(teamMembersTable).values([
+      { teamId: teamA.id, userId: T.admin, role: "admin" },
+      { teamId: teamA.id, userId: T.creator, role: "member" },
+      { teamId: teamB.id, userId: T.outsider, role: "admin" },
+    ]);
+    // The member who created the project has their own GitHub token; the workspace has none yet.
+    await db.insert(integrationConfigsTable).values({ userId: T.creator, key: "GITHUB_TOKEN", value: encryptSecret("personal-gh-token") });
+    const [project] = await db
+      .insert(projectsTable)
+      .values({ userId: T.creator, name: "SDTA shared project", plmProvider: "jira", plmProjectKey: "SDTA", teamId: teamA.id, visibility: "team" })
+      .returning();
+    const [repo] = await db
+      .insert(repositoriesTable)
+      .values({ userId: T.creator, name: "SDTA-repo", provider: "github", url: "https://github.com/example/sdta", defaultBranch: "main", projectId: project.id, stackProfile: { frontend: "react", backend: "nodejs", database: "unknown", language: "typescript", testFramework: "jest", packageManager: "npm" } })
+      .returning();
+
+    const app = express();
+    app.use((req, _res, next) => {
+      (req as unknown as { userId: string }).userId = String(req.headers["x-user"]);
+      (req as unknown as { log: { info: () => void } }).log = { info: () => undefined };
+      next();
+    });
+    app.use("/api", dependenciesRouter);
+    const server = app.listen(0);
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+    const bodies: string[] = [];
+    const call = async (method: string, path: string, user: string) => {
+      const r = await fetch(`${base}${path}`, { method, headers: { "x-user": user } });
+      const text = await r.text();
+      bodies.push(text);
+      return { status: r.status, body: text ? JSON.parse(text) : null, text };
+    };
+    // Every request that is not to this test server is recorded and answered 401.
+    const realFetch = globalThis.fetch;
+    const outbound: { host: string; auth: string }[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.hostname === "127.0.0.1") return realFetch(input, init);
+      const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      outbound.push({ host: url.hostname, auth: h.get("authorization") ?? "" });
+      return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      const member = await call("GET", `/repositories/${repo.id}/dependencies`, T.creator);
+      check("a member reads a shared project's summary", member.status === 200 && member.body.status === "none");
+      const memberPost = await call("POST", `/repositories/${repo.id}/dependencies/read`, T.creator);
+      check("a member (even its creator) cannot ask for a read: 403 admin_only", memberPost.status === 403 && memberPost.body.failure?.code === "admin_only");
+      const adminPost = await call("POST", `/repositories/${repo.id}/dependencies/read`, T.admin);
+      check("an admin of the project's workspace asks for a read: 202, nothing read inline", adminPost.status === 202 && (await snapshots(repo.id)).length === 0 && outbound.length === 0);
+      const outGet = await call("GET", `/repositories/${repo.id}/dependencies`, T.outsider);
+      const outPost = await call("POST", `/repositories/${repo.id}/dependencies/read`, T.outsider);
+      check("another workspace's admin: 404 on both, naming nothing", outGet.status === 404 && outPost.status === 404 && !outGet.text.includes("SDTA") && !outPost.text.includes("SDTA"));
+
+      // Background read with the real source: the workspace has no connection.
+      const claimed = await claimRepository(repo.id);
+      await readClaimedRepository(claimed!);
+      const [noConn] = await snapshots(repo.id);
+      check("without a workspace connection the read fails as workspace_repository_missing", noConn?.status === "failed" && noConn.error_code === "workspace_repository_missing", JSON.stringify(noConn));
+      check("...and the creator's own token was never sent anywhere", outbound.length === 0, JSON.stringify(outbound.map((o) => o.host)));
+      const memberView = await call("GET", `/repositories/${repo.id}/dependencies`, T.creator);
+      const adminView = await call("GET", `/repositories/${repo.id}/dependencies`, T.admin);
+      check("a member is told to ask an admin", memberView.body.failure?.code === "workspace_repository_missing");
+      check("an admin is told where to connect it", adminView.body.failure?.code === "workspace_repository_missing_admin");
+
+      // With a workspace connection the read spends it, and only it.
+      await db.insert(teamIntegrationsTable).values({ teamId: teamA.id, key: "GITHUB_TOKEN", value: encryptSecret("workspace-gh-token"), setBy: T.admin });
+      await readClaimedRepository((await claimRepository(repo.id))!);
+      const gh = outbound.filter((o) => o.host === "api.github.com");
+      check(
+        "with a workspace connection the read sends the workspace's token, never the creator's",
+        gh.length > 0 && gh.every((o) => o.auth.includes("workspace-gh-token")) && !outbound.some((o) => o.auth.includes("personal-gh-token")),
+        JSON.stringify(gh.map((o) => o.auth.replace(/[A-Za-z0-9-]{6,}$/, "…")).slice(0, 2)),
+      );
+      const latest = (await snapshots(repo.id)).at(-1);
+      check("a provider refusal lands as failureCopy, never provider text", latest?.error_code === "dependency_tree_unreadable");
+
+      // Nothing drawn names a person.
+      const all = bodies.join("\n");
+      check("no response carries a user id", !Object.values(T).some((id) => all.includes(id)));
+
+      // A project being deleted (TA-8) is never due; a stale mark is.
+      await db.update(repositoriesTable).set({ dependenciesRequestedAt: new Date() }).where(eq(repositoriesTable.id, repo.id));
+      await db.update(projectsTable).set({ deletingAt: new Date() }).where(eq(projectsTable.id, project.id));
+      check("a repository whose project is being deleted is not due", !(await dueRepositories(10)).includes(repo.id));
+      await db.update(projectsTable).set({ deletingAt: new Date(Date.now() - 20 * 60_000) }).where(eq(projectsTable.id, project.id));
+      check("a stale delete mark does not hold it back", (await dueRepositories(10)).includes(repo.id));
+    } finally {
+      globalThis.fetch = realFetch;
       server.close();
     }
   }

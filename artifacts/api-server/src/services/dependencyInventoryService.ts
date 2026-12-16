@@ -2,7 +2,8 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { db, dependencySnapshotsTable, repositoriesTable, repositoryDependenciesTable } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { GitService } from "./gitService.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { ConnectionMissingError, credentialProjectForRepository, resolveProjectCredential } from "./projectCredentials.js";
+import { NOT_BEING_DELETED_SQL } from "./projectDelete.js";
 import type { FileRead } from "./fileRead.js";
 import { describeFailure, type FailureCopy } from "./failureCopy.js";
 import { discover, isForbidden } from "./dependencies/discover.js";
@@ -20,8 +21,11 @@ import type { StackVersions } from "./dependencies/types.js";
  * One claim per repository (`repositories.dependencies_claimed_at`, 0064),
  * taken by a single conditional UPDATE, so two ticks never read the same
  * repository at once. Nothing read here leaves Kandryn: the files are fetched
- * from the repository's own provider with the owner's credentials, parsed in
- * memory and stored in the owner's rows.
+ * from the repository's own provider with its PROJECT's connection (TA-3,
+ * through resolveProjectCredential: a shared project's workspace connection,
+ * never a person's), parsed in memory and stored in rows carrying the
+ * repository's user id, the way tasks keep the creator's id. Who may read
+ * them is decided by the repository's project (TA-1), in the routes.
  */
 
 /** A claim older than this belongs to a read that died; it may be taken again. */
@@ -42,26 +46,41 @@ export type SnapshotErrorCode =
   | "dependency_read_failed"
   | "dependency_tree_unreadable"
   | "dependency_tree_truncated"
-  | "dependency_read_interrupted";
+  | "dependency_read_interrupted"
+  // A shared project whose workspace has no repository connection (TA-3).
+  | "workspace_repository_missing";
 
-type ClaimedRepo = { id: number; userId: string };
+export type ClaimedRepo = { id: number; userId: string; projectId: number | null; provider: string };
 
 /**
  * Take the per-repository claim. Returns the repository when this caller won,
  * null when someone else holds a fresh claim. Clears a pending on-demand
  * request: this read answers it.
+ *
+ * `onlyIfDue` (the dispatcher) also requires the repository to still be due
+ * inside the same UPDATE: a tick lists what is due before it claims, and the
+ * other tick may have read and released a repository in between, so a claim
+ * on the claim column alone would read it twice.
  */
-export async function claimRepository(repoId: number): Promise<ClaimedRepo | null> {
-  const rows = await db.execute<{ id: number; user_id: string }>(sql`
+export async function claimRepository(repoId: number, opts: { onlyIfDue?: boolean } = {}): Promise<ClaimedRepo | null> {
+  const stillDue = opts.onlyIfDue
+    ? sql`AND (dependencies_requested_at IS NOT NULL
+               OR NOT EXISTS (
+                 SELECT 1 FROM dependency_snapshots s
+                  WHERE s.repository_id = repositories.id AND s.user_id = repositories.user_id
+                    AND s.created_at >= now() - make_interval(days => ${REFRESH_AFTER_DAYS})))`
+    : sql``;
+  const rows = await db.execute<{ id: number; user_id: string; project_id: number | null; provider: string }>(sql`
     UPDATE repositories
        SET dependencies_claimed_at = now(), dependencies_requested_at = NULL
      WHERE id = ${repoId}
        AND url IS NOT NULL
        AND (dependencies_claimed_at IS NULL
             OR dependencies_claimed_at < now() - make_interval(mins => ${READ_CLAIM_STALE_MINUTES}))
-     RETURNING id, user_id`);
+       ${stillDue}
+     RETURNING id, user_id, project_id, provider`);
   const row = rows.rows[0];
-  return row ? { id: row.id, userId: row.user_id } : null;
+  return row ? { id: row.id, userId: row.user_id, projectId: row.project_id, provider: row.provider } : null;
 }
 
 async function releaseClaim(repoId: number): Promise<void> {
@@ -71,7 +90,8 @@ async function releaseClaim(repoId: number): Promise<void> {
 /**
  * Repositories due a read: asked for on demand, never read, or whose latest
  * snapshot is older than REFRESH_AFTER_DAYS. On-demand requests first, then
- * never read, then the stalest. Only repositories with a URL and no live claim.
+ * never read, then the stalest. Only repositories with a URL and no live claim,
+ * and never one whose project is being deleted (TA-8).
  */
 export async function dueRepositories(limit: number = BATCH): Promise<number[]> {
   const rows = await db.execute<{ id: number }>(sql`
@@ -83,6 +103,7 @@ export async function dueRepositories(limit: number = BATCH): Promise<number[]> 
          ORDER BY s.created_at DESC, s.id DESC LIMIT 1
       ) latest ON true
      WHERE r.url IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id AND NOT ${NOT_BEING_DELETED_SQL})
        AND (r.dependencies_claimed_at IS NULL
             OR r.dependencies_claimed_at < now() - make_interval(mins => ${READ_CLAIM_STALE_MINUTES}))
        AND (r.dependencies_requested_at IS NOT NULL
@@ -136,9 +157,22 @@ export interface InventorySource {
   readFile(path: string): Promise<FileRead>;
 }
 
-async function gitSource(repoId: number, ownerId: string): Promise<InventorySource> {
-  const creds = await resolveGitCreds(ownerId);
-  const git = await GitService.forRepo(repoId, creds, { skipDetect: true });
+/**
+ * The repository's PROJECT's connection (TA-3). Background work, so no actor:
+ * a shared project without a workspace connection throws the plain refusal,
+ * which lands on the snapshot as its code.
+ */
+async function gitSource(repo: ClaimedRepo): Promise<InventorySource> {
+  const creds = await resolveProjectCredential(await credentialProjectForRepository(repo), {
+    kind: "repository",
+    provider: repo.provider,
+  });
+  if (creds.refusal) throw new ConnectionMissingError(creds.refusal);
+  const git = await GitService.forRepo(
+    repo.id,
+    { githubToken: creds.githubToken, azureReposToken: creds.azureReposToken },
+    { skipDetect: true },
+  );
   return {
     defaultBranchSha: () => git.defaultBranchSha(),
     tree: () => git.fetchFileTree(),
@@ -152,7 +186,7 @@ async function gitSource(repoId: number, ownerId: string): Promise<InventorySour
  */
 export async function readClaimedRepository(
   repo: ClaimedRepo,
-  sourceFor: (repoId: number, ownerId: string) => Promise<InventorySource> = gitSource,
+  sourceFor: (repo: ClaimedRepo) => Promise<InventorySource> = gitSource,
 ): Promise<{ snapshotId: number | null; status: string }> {
   let snapshotId: number | null = null;
   const started = Date.now();
@@ -178,10 +212,15 @@ export async function readClaimedRepository(
     let sha: string;
     let tree: { paths: string[]; truncated: boolean };
     try {
-      source = await sourceFor(repo.id, repo.userId);
+      source = await sourceFor(repo);
       sha = await source.defaultBranchSha();
       tree = await source.tree();
     } catch (err) {
+      if (err instanceof ConnectionMissingError) {
+        logger.warn({ repoId: repo.id, snapshotId, code: err.failure.code }, "Dependency inventory: no repository connection");
+        await finishSnapshot(snapshotId, repo.userId, { status: "failed", errorCode: "workspace_repository_missing" });
+        return { snapshotId, status: "failed" };
+      }
       logger.warn({ repoId: repo.id, snapshotId, err }, "Dependency inventory: repository tree could not be read");
       await finishSnapshot(snapshotId, repo.userId, { status: "failed", errorCode: "dependency_tree_unreadable" });
       return { snapshotId, status: "failed" };
@@ -284,12 +323,12 @@ async function finishSnapshot(
  */
 export async function dispatchDependencyReads(
   deadline: number,
-  sourceFor: (repoId: number, ownerId: string) => Promise<InventorySource> = gitSource,
+  sourceFor: (repo: ClaimedRepo) => Promise<InventorySource> = gitSource,
 ): Promise<number[]> {
   const read: number[] = [];
   for (const repoId of await dueRepositories(BATCH)) {
     if (Date.now() >= deadline) break;
-    const claimed = await claimRepository(repoId);
+    const claimed = await claimRepository(repoId, { onlyIfDue: true });
     if (!claimed) continue;
     await readClaimedRepository(claimed, sourceFor);
     read.push(repoId);
@@ -297,21 +336,19 @@ export async function dispatchDependencyReads(
   return read;
 }
 
+/** The repository fields the two routes pass in, after the access check (TA-1). */
+export type CheckedRepo = { id: number; userId: string; url: string | null };
+
 /**
- * Ask for a fresh read of a repository the caller OWNS. Returns false when it
- * is not theirs (the route answers 404) or has no URL to read.
+ * Ask for a fresh read of a repository the route has already checked: the
+ * caller administers its project (requireRepositoryAdmin).
  */
-export async function requestRead(repoId: number, userId: string): Promise<"queued" | "not_found" | "no_url"> {
-  const [repo] = await db
-    .select({ id: repositoriesTable.id, url: repositoriesTable.url })
-    .from(repositoriesTable)
-    .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
-  if (!repo) return "not_found";
+export async function requestRead(repo: CheckedRepo): Promise<"queued" | "no_url"> {
   if (!repo.url) return "no_url";
   await db
     .update(repositoriesTable)
     .set({ dependenciesRequestedAt: new Date() })
-    .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
+    .where(and(eq(repositoriesTable.id, repo.id), eq(repositoriesTable.userId, repo.userId)));
   return "queued";
 }
 
@@ -337,8 +374,14 @@ export interface InventorySummary {
   }>;
 }
 
-/** The latest snapshot's summary for a repository the caller OWNS; null otherwise. No package list. */
-export async function inventorySummary(repoId: number, userId: string): Promise<InventorySummary | null> {
+/**
+ * The latest snapshot's summary for a repository the route has already let
+ * the caller read (repositoryAccess). Rows are read by the repository and
+ * the user id they were stored under. No package list, and no user id.
+ */
+export async function inventorySummary(checked: CheckedRepo): Promise<InventorySummary | null> {
+  const repoId = checked.id;
+  const userId = checked.userId;
   const [repo] = await db
     .select({ id: repositoriesTable.id, requestedAt: repositoriesTable.dependenciesRequestedAt })
     .from(repositoriesTable)

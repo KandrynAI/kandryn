@@ -110,6 +110,7 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /repositories/:repoId/baseline": "project-read",
   "GET /baseline-scans/:id": "project-read",
   "GET /repositories/:repoId/review": "project-read",
+  "GET /repositories/:repoId/dependencies": "project-read",
   "GET /review-scans/:id": "project-read",
   // Dashboard counts and delivery reports (TA-6): by project, through the
   // shared check, for every member (services/reportScope.ts).
@@ -221,6 +222,7 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "DELETE /repositories/:id": "admin",
   "POST /repositories/:repoId/graph": "admin",
   "POST /repositories/:repoId/graph/rebuild": "admin",
+  "POST /repositories/:repoId/dependencies/read": "admin",
   "GET /plm/:provider/projects": "admin",
   "POST /repositories/estimate": "admin",
   "POST /projects": "admin",

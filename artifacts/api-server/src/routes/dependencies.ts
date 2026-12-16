@@ -1,12 +1,18 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import { inventorySummary, requestRead } from "../services/dependencyInventoryService.js";
+import { repositoryAccess } from "../services/access.js";
+import { administersProject } from "../services/accessCore.js";
+import { requireRepositoryAdmin } from "../services/settingsAccess.js";
+import { describeFailure } from "../services/failureCopy.js";
 
 /**
- * The dependency inventory (SD-1b). Owner-only, like the stack route: a
- * repository that is not the caller's is 404, never 403. Neither route reads
- * anything from the repository itself: POST marks it due and dispatcher step
- * 8b does the read, so a request never waits on a provider.
+ * The dependency inventory (SD-1b). Access follows the repository's project
+ * (TA-1, TA-7): anyone who may read the project reads the summary, an admin
+ * of its workspace asks for a fresh read, and anyone else gets 404, never
+ * 403. Neither route reads anything from the repository itself: POST marks it
+ * due and dispatcher step 8b does the read with the project's own connection,
+ * so a request never waits on a provider.
  */
 const router: IRouter = Router();
 
@@ -18,13 +24,14 @@ router.post("/repositories/:repoId/dependencies/read", async (req, res): Promise
     res.status(400).json({ error: "Invalid repository id" });
     return;
   }
-  const outcome = await requestRead(params.data.repoId, req.userId);
-  if (outcome === "not_found") {
-    res.status(404).json({ error: "Repository not found" });
-    return;
-  }
+  // Asking the repository host for its files again is a repository setting's
+  // weight (like Rebuild graph): the project's admins (TA-7).
+  const found = await requireRepositoryAdmin(req.userId, res, params.data.repoId);
+  if (!found) return;
+  const outcome = await requestRead(found.repo);
   if (outcome === "no_url") {
-    res.status(400).json({ error: "Repository needs reconfiguration — set a valid repository URL first." });
+    const failure = describeFailure("dependency_repository_no_url");
+    res.status(400).json({ error: failure.sentence, failure });
     return;
   }
   req.log.info({ repoId: params.data.repoId }, "Dependency read requested");
@@ -37,10 +44,17 @@ router.get("/repositories/:repoId/dependencies", async (req, res): Promise<void>
     res.status(400).json({ error: "Invalid repository id" });
     return;
   }
-  const summary = await inventorySummary(params.data.repoId, req.userId);
-  if (!summary) {
+  const found = await repositoryAccess(req.userId, params.data.repoId);
+  const summary = found ? await inventorySummary(found.repo) : null;
+  if (!found || !summary) {
     res.status(404).json({ error: "Repository not found" });
     return;
+  }
+  // A missing workspace connection is stored as the plain refusal; an admin
+  // of the project's workspace is told where to connect it instead (TA-3).
+  const admin = found.access == null || administersProject(found.access);
+  if (admin && summary.failure?.code === "workspace_repository_missing") {
+    summary.failure = describeFailure("workspace_repository_missing_admin");
   }
   res.json(summary);
 });
