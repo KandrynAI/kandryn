@@ -267,6 +267,8 @@ export interface Project {
   lastSyncedAt: string | null;
   createdAt: string;
   counts?: { open: number; running: number; review: number };
+  /** Not shared with a workspace (TA-8): its creator's alone, labelled "Personal". */
+  personal?: boolean;
   /** The viewer's role on this project (TA-1). Present on GET /projects/:id. */
   role?: 'admin' | 'member' | 'creator';
   /** What the viewer may do here (TA-1). Read through `projectCaps`. */
@@ -457,8 +459,11 @@ export interface Run {
   committedSuggestionId: number | null;
   /** Who triggered the run (0032). Null on runs predating it. */
   runByUserId?: string | null;
-  /** Who approved a parked plan, and when (governance item 6). */
-  approvedByUserId?: string | null;
+  /** Who approved a parked plan, and when (governance item 6). A display
+   *  name since TA-8: the user id no longer leaves the server. */
+  approvedByName?: string | null;
+  /** Display name of who started the run (TA-8), on the runs list. */
+  startedByName?: string | null;
   approvedAt?: string | null;
   usedGraphContext?: boolean;
   stackDesc?: string | null;
@@ -609,8 +614,9 @@ export interface AegisOverrideRow {
   id: number;
   runId: number;
   projectId: number | null;
-  overriddenBy: string;
-  triggeredBy: string | null;
+  /** Display names since TA-8, never user ids. */
+  overriddenByName: string;
+  triggeredByName: string | null;
   sameActor: boolean | null;
   secondApproverRequired: boolean;
   reason: string;
@@ -1435,7 +1441,8 @@ export interface BaselineScan {
   repositoryId: number;
   projectId: number | null;
   teamId: number | null;
-  triggeredBy: string;
+  /** Display name of who started it (TA-8), never an id. */
+  triggeredByName: string | null;
   status: 'queued' | 'scanning' | 'succeeded' | 'failed' | 'canceled';
   filesTotal: number;
   filesScanned: number;
@@ -1474,7 +1481,8 @@ export interface BaselineFinding {
   plmTicketKey: string | null;
   plmTicketUrl: string | null;
   status: 'open' | 'acknowledged' | 'pushed';
-  acknowledgedBy: string | null;
+  /** Display name (TA-8), never an id. */
+  acknowledgedByName: string | null;
   acknowledgedAt: string | null;
   acknowledgeReason: string | null;
   createdAt: string;
@@ -1590,7 +1598,8 @@ export interface CodeReviewFinding {
   lineRef: string | null;
   remediation: string;
   status: 'open' | 'acknowledged';
-  acknowledgedBy: string | null;
+  /** Display name (TA-8), never an id. */
+  acknowledgedByName: string | null;
   acknowledgedAt: string | null;
   acknowledgeReason: string | null;
 }
@@ -1744,6 +1753,8 @@ export function fetchAuditLog(params: {
   person?: string;
   before?: string;
   limit?: number;
+  /** Only the rows about the caller's own personal projects (TA-8): what a member reads. */
+  mine?: boolean;
 }): Promise<AuditLogResponse> {
   const p = new URLSearchParams();
   if (params.days) p.set('days', String(params.days));
@@ -1751,7 +1762,7 @@ export function fetchAuditLog(params: {
   if (params.person) p.set('person', params.person);
   if (params.before) p.set('before', params.before);
   if (params.limit) p.set('limit', String(params.limit));
-  return request<AuditLogResponse>(`/api/audit?${p}`);
+  return request<AuditLogResponse>(`/api/audit${params.mine ? "/mine" : ""}?${p}`);
 }
 
 export function fetchAuditActions(): Promise<{ actions: string[] }> {
@@ -1915,8 +1926,8 @@ export function fetchAccessChanges(days?: number): Promise<{ items: AccessChange
   return request<{ items: AccessChange[] }>(`/api/reports/admin/access-changes${adminQuery(undefined, days)}`);
 }
 
-export function auditLogCsvUrl(days: number): string {
-  return `/api/audit/export.csv?days=${days}`;
+export function auditLogCsvUrl(days: number, mine = false): string {
+  return `/api/audit${mine ? "/mine" : ""}/export.csv?days=${days}`;
 }
 
 /* ---- Teams / multi-tenancy (Phase 1) ---- */
@@ -1925,7 +1936,6 @@ export interface TeamInfo {
   id: number;
   name: string;
   slug: string | null;
-  ownerUserId: string;
   plan: string;
   /** Per-team audit retention override (governance item 5). null = plan default. */
   auditRetentionDays: number | null;
@@ -1938,6 +1948,33 @@ export interface TeamMe {
   memberCount?: number;
   /** The retention actually applied: override, else plan default. */
   effectiveAuditRetentionDays?: number;
+  /** Every workspace the caller belongs to (TA-8), for the switcher. */
+  workspaces?: WorkspaceChoice[];
+}
+
+export interface WorkspaceChoice {
+  id: number;
+  name: string;
+  role: 'admin' | 'member';
+  active: boolean;
+}
+
+/** Make another of the caller's own workspaces the active one (TA-8). Stored on the server. */
+export function switchWorkspace(teamId: number): Promise<{ ok: true; teamId: number }> {
+  return request('/api/teams/switch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ teamId }),
+  });
+}
+
+/** Move a personal project into a workspace (TA-8). Its creator, as an admin there. */
+export function moveProjectToWorkspace(projectId: number, teamId: number): Promise<{ ok: true; teamId: number }> {
+  return request(`/api/projects/${projectId}/move-to-workspace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ teamId }),
+  });
 }
 
 export function fetchMyTeam(): Promise<TeamMe> {
@@ -2066,7 +2103,6 @@ export interface TeamInviteRow {
 
 export interface TeamIntegrationRow {
   key: string;
-  setBy: string;
   setAt: string;
   masked: string;
   /** Present for non-secret preference keys (e.g. AEGIS_JIRA_ISSUE_TYPE). */

@@ -22,10 +22,12 @@ import { deleteProject } from "../services/projectDelete.js";
 import { describeFailure, type FailureCode } from "../services/failureCopy.js";
 import { requireProjectWork } from "../services/projectWork.js";
 import { ensureUserHasTeam } from "../services/teamService.js";
-import { projectAccess, readableProjectCondition, repositoryAccess } from "../services/access.js";
-import { administersProject, decideProjectAccess, projectCapabilities } from "../services/accessCore.js";
+import { activeViewCondition, projectAccess, readableProjectCondition, repositoryAccess } from "../services/access.js";
+import { administersProject, decideProjectAccess, isShared, projectCapabilities } from "../services/accessCore.js";
 import { displayName } from "../services/runClaims.js";
 import { boardOverlaps, type BoardItemOverlaps } from "../services/overlapService.js";
+import { refuseLegacyWrite } from "../services/legacyTasks.js";
+import { moveProjectToWorkspace } from "../services/projectMove.js";
 
 const router: IRouter = Router();
 
@@ -73,105 +75,27 @@ function sendFailure(res: import("express").Response, status: number, code: Fail
   res.status(status).json({ error: failure.sentence, failure });
 }
 
-/**
- * Idempotent backfill of legacy tasks into projects (spec §2.5). Groups a
- * user's project-less tasks by repository, binds one "Migrated" project per
- * repo, and attaches the tasks. Tasks with no repository can't bind (skipped).
- * Safe to re-run: existing migrated projects are reused; only still-orphan
- * tasks are attached.
- */
-async function backfillUserProjects(userId: string) {
-  const orphans = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.userId, userId), isNull(tasksTable.projectId)));
-
-  const byRepo = new Map<number, typeof orphans>();
-  let skipped = 0;
-  for (const t of orphans) {
-    if (t.repositoryId == null) {
-      skipped++;
-      continue;
-    }
-    const list = byRepo.get(t.repositoryId) ?? [];
-    list.push(t);
-    byRepo.set(t.repositoryId, list);
-  }
-
-  let created = 0;
-  let attached = 0;
-  for (const [repoId, tasksForRepo] of byRepo) {
-    const source = tasksForRepo.find((t) => t.source === "azure-devops")?.source;
-    const plmProvider: "jira" | "azure-devops" = source === "azure-devops" ? "azure-devops" : "jira";
-
-    const [repo] = await db
-      .select()
-      .from(repositoriesTable)
-      .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
-
-    // Reuse the project that already owns this repo (repositories.project_id, 0020).
-    let proj:
-      | typeof projectsTable.$inferSelect
-      | undefined = undefined;
-    if (repo?.projectId != null) {
-      [proj] = await db
-        .select()
-        .from(projectsTable)
-        .where(and(eq(projectsTable.id, repo.projectId), isNull(projectsTable.plmProjectKey)));
-    }
-
-    if (!proj) {
-      // Backfill is the second path that creates projects, and it set no team
-      // at all — so a migrated project was team-less even for a user who had a
-      // team. Same guarantee as POST /projects.
-      const team = await ensureUserHasTeam(userId);
-      [proj] = await db
-        .insert(projectsTable)
-        .values({
-          userId,
-          name: repo ? `Migrated: ${repo.name}` : "Migrated project",
-          plmProvider,
-          plmProjectKey: null,
-          plmProjectName: null,
-          teamId: team.id,
-          visibility: "team",
-        })
-        .returning();
-      // Bind via project_id — projects.repository_id is deprecated (0020).
-      await db
-        .update(repositoriesTable)
-        .set({ projectId: proj.id })
-        .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
-      created++;
-    }
-
-    const updated = await db
-      .update(tasksTable)
-      .set({ projectId: proj.id })
-      .where(
-        and(
-          eq(tasksTable.userId, userId),
-          eq(tasksTable.repositoryId, repoId),
-          isNull(tasksTable.projectId),
-        ),
-      )
-      .returning({ id: tasksTable.id });
-    attached += updated.length;
-  }
-
-  return { created, attached, skipped };
-}
 
 // --- List with counts -------------------------------------------------------
+/**
+ * A project as it leaves the server (TA-8): the creator's user id stays here,
+ * because no page needs it as a handle, and `personal` says whether it is an
+ * unshared project, which every list labels "Personal".
+ */
+function publicProject<T extends { userId: string; teamId: number | null; visibility: string }>(p: T) {
+  const { userId: _creator, ...rest } = p;
+  return { ...rest, personal: !isShared(p) };
+}
+
 router.get("/projects", async (req, res): Promise<void> => {
-  // Every project the caller may read (TA-1): the shared projects of each
-  // workspace they belong to, and their own projects that are not shared. The
-  // same rule `projectAccess` applies to one project, so the list never offers
-  // a project that then answers "not found".
+  // The projects the caller may read (TA-1), in their active workspace's view
+  // (TA-8): its shared projects and the caller's own personal ones. Each is
+  // readable by the same rule `projectAccess` applies, so the list never
+  // offers a project that then answers "not found".
   const projects = await db
     .select()
     .from(projectsTable)
-    .where(readableProjectCondition(req.userId))
+    .where(and(readableProjectCondition(req.userId), activeViewCondition(req.userId, req.teamId ?? null)))
     .orderBy(projectsTable.createdAt);
   const ids = projects.map((p) => p.id);
 
@@ -217,7 +141,7 @@ router.get("/projects", async (req, res): Promise<void> => {
   const roleIn = new Map(memberships.map((m) => [m.teamId, m.role]));
   res.json(
     projects.map((p) => ({
-      ...p,
+      ...publicProject(p),
       // Same capabilities as the detail route; the list only offers projects
       // the caller may read, so decideProjectAccess answers for each.
       capabilities: projectCapabilities(
@@ -424,7 +348,7 @@ router.post("/projects", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(201).json(proj);
+    res.status(201).json(publicProject(proj));
   } catch (err) {
     // Lost a race with a concurrent create. Drizzle wraps the pg error, so the
     // SQLSTATE lives on err.cause.code (not err.code).
@@ -439,11 +363,10 @@ router.post("/projects", async (req, res): Promise<void> => {
 });
 
 // --- Backfill (static path — before /:id) -----------------------------------
-router.post("/projects/backfill", async (req, res): Promise<void> => {
-  const result = await backfillUserProjects(req.userId);
-  req.log.info(result, "Project backfill complete");
-  res.json(result);
-});
+// The legacy backfill turned single tasks into shared projects. It belongs to
+// the closed single-task flow (TA-8) and refuses: it let any member create a
+// shared project, which is a workspace admin's decision.
+router.post("/projects/backfill", (_req, res): void => refuseLegacyWrite(res));
 
 // --- PLM project list (wizard helper) ---------------------------------------
 router.get("/plm/:provider/projects", async (req, res): Promise<void> => {
@@ -487,7 +410,7 @@ router.get("/projects/:id", async (req, res): Promise<void> => {
   // The caller's role and what the server will accept from them (TA-1), so
   // the page offers no control the server would refuse.
   res.json({
-    ...access.project,
+    ...publicProject(access.project),
     role: access.role,
     capabilities: projectCapabilities(access),
   });
@@ -607,7 +530,7 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
       userAgent: req.headers["user-agent"],
     });
   }
-  res.json(proj);
+  res.json(publicProject(proj));
 });
 
 router.delete("/projects/:id", async (req, res): Promise<void> => {
@@ -651,6 +574,54 @@ router.delete("/projects/:id", async (req, res): Promise<void> => {
     userAgent: req.headers["user-agent"],
   });
   res.sendStatus(204);
+});
+
+// --- Move a personal project into a workspace (TA-8) -------------------------
+// Its creator, who must be an admin of the target workspace, moves it in. The
+// workspace must already hold every connection the project needs; afterwards
+// it is an ordinary shared project. Audited under the creator.
+const MoveProjectBody = z.object({ teamId: z.number().int().positive() });
+
+router.post("/projects/:id/move-to-workspace", async (req, res): Promise<void> => {
+  const params = IdParam.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: "Invalid project id" });
+    return;
+  }
+  // A personal project is readable by its creator only, so anyone else is told
+  // it does not exist, before the body is read.
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
+    res.status(404).json({ error: "Project not found" });
+    return;
+  }
+  if (access.shared) {
+    sendFailure(res, 409, "project_move_already_shared");
+    return;
+  }
+  const body = MoveProjectBody.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ error: "Choose a workspace." });
+    return;
+  }
+  if (!(await requireWorkspaceAdmin(req.userId, res, body.data.teamId))) return;
+  const result = await moveProjectToWorkspace(access.project.id, body.data.teamId, req.userId);
+  if (!result.ok) {
+    const failure = describeFailure(result.code);
+    res.status(result.status).json({ error: failure.sentence, failure, ...(result.missing ? { missing: result.missing } : {}) });
+    return;
+  }
+  audit.log({
+    userId: req.userId,
+    teamId: body.data.teamId,
+    action: "project.moved_to_workspace",
+    entityType: "project",
+    entityId: access.project.id,
+    metadata: { name: access.project.name, fromTeamId: result.fromTeamId, toTeamId: body.data.teamId },
+    ipAddress: audit.getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+  res.json({ ok: true, teamId: body.data.teamId });
 });
 
 // --- Hierarchy sync (Phase 2) -----------------------------------------------

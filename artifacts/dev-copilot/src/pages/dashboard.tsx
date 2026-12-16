@@ -140,7 +140,11 @@ export default function Dashboard() {
                 key={item.id ?? i}
                 className="dash-row"
                 data-testid={`activity-item-${item.id}`}
-                onClick={() => navigate(`/tasks/${item.id}`)}
+                onClick={() => {
+                  // Opens the item's project board (TA-8): the old task page is closed.
+                  const projectId = (item as { projectId?: number | null }).projectId;
+                  if (projectId != null) navigate(`/p/${projectId}/board`);
+                }}
                 role="button"
                 title={`Open ${item.title}`}
                 style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 10, padding: "8px 4px", borderBottom: "1px solid var(--c-border)" }}

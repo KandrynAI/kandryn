@@ -46,6 +46,16 @@ export function isShared(project: Pick<AccessProject, "teamId" | "visibility">):
 }
 
 /**
+ * The workspace that governs a project (TA-8): its own when it is shared, and
+ * none when it is not, even if the row carries a workspace id. A personal
+ * project is judged as personal everywhere: by its creator alone, never by a
+ * workspace role, in the scan, override and plan rules as in the read rule.
+ */
+export function governingTeamId(project: Pick<AccessProject, "teamId" | "visibility">): number | null {
+  return isShared(project) ? project.teamId : null;
+}
+
+/**
  * The read rule. `memberRole` is the caller's row in `team_members` for the
  * PROJECT's workspace (null when they are not a member of it).
  */

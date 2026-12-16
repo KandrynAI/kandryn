@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { and, asc, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
-import { db, runsTable, runEventsTable, tasksTable, suggestionsTable } from "@workspace/db";
+import { db, runsTable, runEventsTable, tasksTable, suggestionsTable, projectsTable } from "@workspace/db";
 import { z } from "zod/v4";
 import { executeRun, commitFromSuggestion, reviseAndRegenerate, regenerateCurrentPlan, approvePlan, rejectPlan, RunError } from "../services/runService.js";
 import { kandrynRunsToday, dailyRunCap } from "../services/modelKey.js";
@@ -57,7 +57,7 @@ import { rowCount } from "../services/preview/detailClaim.js";
 import { publicPreviewDetail, requestScreenMockup } from "../services/preview/mockupService.js";
 import { publicBehaviorPreview, requestBehaviorTable } from "../services/preview/behaviorTableService.js";
 import { splitCriteria } from "../services/preview/behaviorTableCore.js";
-import { projectAccess, projectActorFor, runAccess, workItemAccess } from "../services/access.js";
+import { activeViewProjectIds, projectAccess, projectActorFor, runAccess, workItemAccess } from "../services/access.js";
 import { cancelsRun, runCapabilities, runStarter } from "../services/accessCore.js";
 import { requireRunWork, requireWorkItemWork } from "../services/projectWork.js";
 import {
@@ -71,6 +71,8 @@ import {
 import { runOverlaps, type OverlapView } from "../services/overlapService.js";
 import { actionBusyFailure, runActiveFailure, runScheduledSoonFailure } from "../services/failureCopy.js";
 import { SCHEDULED_ACTIVE_LEAD_MINUTES } from "../services/scheduledDispatchCore.js";
+import { isBeingDeleted } from "../services/projectDelete.js";
+import { namesFor } from "../services/reportPeople.js";
 
 const router: IRouter = Router();
 
@@ -294,6 +296,16 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   // lock, so of two people starting a run on one item at once, one run is
   // created and the other request is told who started it (TA-5).
   const created_ = await db.transaction(async (tx) => {
+    // The project row first, under a share lock (TA-8): a delete marks the row
+    // under an update lock, so either this sees the mark and stops, or the run
+    // is committed before the delete checks for runs in flight. Project before
+    // item, the order the delete's cascade takes, so the two cannot deadlock.
+    const [owning] = await tx
+      .select({ deletingAt: projectsTable.deletingAt })
+      .from(projectsTable)
+      .where(eq(projectsTable.id, workItem.projectId!))
+      .for("share");
+    if (!owning || isBeingDeleted(owning.deletingAt)) return { deleting: true as const, busy: null, run: null, overrideId: null };
     await tx.select({ id: tasksTable.id }).from(tasksTable).where(eq(tasksTable.id, workItem.id)).for("update");
     const [busy] = await tx
       .select()
@@ -345,6 +357,10 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
       .returning({ id: sequenceOverridesTable.id });
     return { run: created, overrideId: ov.id };
   });
+  if ("deleting" in created_) {
+    res.status(409).json({ error: describeFailure("project_deleting").sentence, failure: describeFailure("project_deleting") });
+    return;
+  }
   if (created_.busy) {
     const failure = await activeRunFailure(created_.busy);
     res.status(409).json({ error: failure.sentence, failure, activeRunId: created_.busy.id });
@@ -476,7 +492,14 @@ router.get("/runs", async (req, res): Promise<void> => {
       return;
     }
   } else {
+    // The caller's own runs, in their active workspace's view (TA-8).
     conds.push(eq(runsTable.userId, req.userId));
+    const view = await activeViewProjectIds(req.userId, req.teamId ?? null);
+    if (view.length === 0) {
+      res.json([]);
+      return;
+    }
+    conds.push(inArray(runsTable.projectId, view));
   }
   if (query.data.workItemId != null) conds.push(eq(runsTable.workItemId, query.data.workItemId));
   if (query.data.status) conds.push(eq(runsTable.status, query.data.status));
@@ -492,7 +515,10 @@ router.get("/runs", async (req, res): Promise<void> => {
     .where(and(...conds))
     .orderBy(desc(runsTable.createdAt))
     .limit(limit);
-  res.json(runs.map(publicRun));
+  // Who started each run, by display name (TA-8). The user ids stay as the
+  // handle the page compares with the viewer (cancel), never drawn.
+  const names = await namesFor(runs.map((r) => runStarter(r)));
+  res.json(runs.map((r) => ({ ...publicRun(r), startedByName: names.get(runStarter(r)) ?? "Another member" })));
 });
 
 // ---------------------------------------------------------------------------
@@ -544,7 +570,11 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     req.log.warn({ err, runId: run.id }, "Run file overlap check failed");
   }
   res.json({
-    run: publicRun(run),
+    run: {
+      ...publicRun(run),
+      // Who approved a parked plan, by display name (TA-8).
+      approvedByName: run.approvedByUserId ? await displayName(run.approvedByUserId) : null,
+    },
     suggestions: suggestions.map((s) => ({
       ...s,
       files: withApplyReasonCopy(detailFiles[s.id] ?? []),
@@ -565,7 +595,12 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     // What the server will accept from this caller on this run, from the same
     // rules the run routes enforce, so the page shows no button it would refuse.
     // The caller's role is the one in this project's workspace (projectActorFor).
-    capabilities: runCapabilities(run, access.project, await projectActorFor(req.userId, access), access),
+    capabilities: runCapabilities(
+      run,
+      { teamId: access.project.teamId, requireSecondApprover: access.project.requireSecondApprover },
+      await projectActorFor(req.userId, access),
+      access,
+    ),
     // Who is doing what on this run right now (TA-5), by display name only,
     // so the page can disable a button another person is already pressing.
     busy: await busyMap(run.id, req.userId),
@@ -2150,6 +2185,11 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
   }
 
   const project = found.access.project;
+  // No new ticket or run on a project an admin is deleting (TA-8).
+  if (action === "remediate-now" && isBeingDeleted(project.deletingAt)) {
+    res.status(409).json({ error: describeFailure("project_deleting").sentence, failure: describeFailure("project_deleting") });
+    return;
+  }
   // The run's repository via snapshot / project_id (0020).
   const repo = await getRunRepository(run);
   if (project.plmProvider !== "jira" && project.plmProvider !== "azure-devops") {
@@ -2390,7 +2430,7 @@ router.post("/runs/:id/security/override", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(201).json(result);
+    res.status(201).json({ ...result, override: (await namedOverrides([result.override]))[0] });
   } catch (err) {
     if (err instanceof RunError) {
       res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
@@ -2406,6 +2446,20 @@ router.post("/runs/:id/security/override", async (req, res): Promise<void> => {
  * cannot offer a button the API will refuse. Readable by any team member;
  * `policy.canOverride` is what gates the action.
  */
+/**
+ * An override as a page shows it (TA-8): who cleared the gate and who started
+ * the run, by display name. The user ids are not sent; `sameActor` already
+ * says whether they were one person.
+ */
+async function namedOverrides<T extends { overriddenBy: string; triggeredBy: string | null }>(rows: T[]) {
+  const names = await namesFor(rows.flatMap((o) => [o.overriddenBy, o.triggeredBy].filter((x): x is string => x != null)));
+  return rows.map(({ overriddenBy, triggeredBy, ...o }) => ({
+    ...o,
+    overriddenByName: names.get(overriddenBy) ?? "Another member",
+    triggeredByName: triggeredBy ? (names.get(triggeredBy) ?? "Another member") : null,
+  }));
+}
+
 router.get("/runs/:id/security/overrides", async (req, res): Promise<void> => {
   const params = IdParam.safeParse(req.params);
   if (!params.success) {
@@ -2422,7 +2476,7 @@ router.get("/runs/:id/security/overrides", async (req, res): Promise<void> => {
       { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
       { readChecked: true },
     );
-    res.json({ overrides: await listOverridesForRun(params.data.id), policy });
+    res.json({ overrides: await namedOverrides(await listOverridesForRun(params.data.id)), policy });
   } catch (err) {
     if (err instanceof RunError) {
       res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });

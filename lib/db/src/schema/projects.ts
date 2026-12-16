@@ -62,6 +62,9 @@ export const projectsTable = pgTable(
     // unreachable. The CHECK keeps the id safe to put in a Jira request.
     jiraAcFieldId: text("jira_ac_field_id"),
     jiraAcFieldName: text("jira_ac_field_name"),
+    // Set while an admin deletes the project (0068), cleared if the delete
+    // fails. No run starts on a project being deleted.
+    deletingAt: timestamp("deleting_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

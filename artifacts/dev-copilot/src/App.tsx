@@ -18,13 +18,10 @@ import { Logo } from "@/components/Logo";
 import { RepoProvider } from "@/context/RepoContext";
 import { ConfigProvider, useConfig } from "@/context/ConfigContext";
 import { TeamProvider } from "@/context/TeamContext";
-import WorkspacePage from "@/pages/WorkspacePage";
 import Dashboard from "@/pages/dashboard";
 import Repositories from "@/pages/repositories";
 import RepositoryDetail from "@/pages/repository-detail";
-import Tasks from "@/pages/tasks";
-import TaskDetail from "@/pages/task-detail";
-import NewTask from "@/pages/new-task";
+import LegacyTask from "@/pages/legacy-task";
 import NotFound from "@/pages/not-found";
 import { marketingUrl } from "@/lib/marketing";
 import HistoryPage from "@/pages/HistoryPage";
@@ -380,13 +377,15 @@ function ProtectedApp() {
           <Route path="/p/:projectId/repositories/:id" component={RepositoryDetail} />
           <Route path="/runs/:runId/report" component={RunReportPage} />
           <Route path="/runs/:runId" component={RunDetailPage} />
-          <Route path="/workspace/:taskId" component={WorkspacePage} />
+          {/* The old single-task flow is closed (TA-8): its screens redirect,
+              and a task stays readable on its own read-only page. */}
+          <Route path="/workspace/:taskId">{() => <Redirect to="/dashboard" replace />}</Route>
           <Route path="/dashboard" component={Dashboard} />
           <Route path="/repositories" component={Repositories} />
           <Route path="/repositories/:id" component={RepositoryDetail} />
-          <Route path="/tasks" component={Tasks} />
-          <Route path="/tasks/new" component={NewTask} />
-          <Route path="/tasks/:id" component={TaskDetail} />
+          <Route path="/tasks">{() => <Redirect to="/dashboard" replace />}</Route>
+          <Route path="/tasks/new">{() => <Redirect to="/dashboard" replace />}</Route>
+          <Route path="/tasks/:id" component={LegacyTask} />
           <Route path="/history" component={HistoryPage} />
           <Route path="/reports" component={ReportsPage} />
           <Route path="/reports/:tab" component={ReportsPage} />

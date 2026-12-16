@@ -527,12 +527,12 @@ export default function SettingsPage() {
           <button style={tabBtn("workspace", "Workspace")} onClick={() => setTab("workspace")}>Workspace</button>
         )}
         <button style={tabBtn("account", "My account")} onClick={() => setTab("account")}>My account</button>
-        {team && isAdmin && (
+        {team && (
           <button style={tabBtn("audit", "Audit log")} onClick={() => setTab("audit")}>Audit log</button>
         )}
       </div>
 
-      {tab === "audit" && team && isAdmin ? (
+      {tab === "audit" && team ? (
         <AuditTab />
       ) : tab === "workspace" && team ? (
         <>

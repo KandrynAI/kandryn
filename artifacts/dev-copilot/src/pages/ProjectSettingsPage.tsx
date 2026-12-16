@@ -8,6 +8,7 @@ import {
   updateProject,
   deleteProject,
   fetchRepositories,
+  moveProjectToWorkspace,
   ApiError,
   type Project,
   type Repository,
@@ -18,6 +19,8 @@ import { useToast } from "@/hooks/use-toast";
 import { ACTIVE_PROJECT_KEY } from "@/lib/activeProject";
 import { projectCaps } from "@/lib/capabilities";
 import { failureOrMessage } from "@/lib/runFailures";
+import { useTeam } from "@/context/TeamContext";
+import { missingConnectionNames, moveOffer, PERSONAL_LABEL } from "@/lib/workspaceView";
 import { deleteNameMatches, DELETE_IN_FLIGHT_NOTE, DELETE_KEEPS, DELETE_REMOVES } from "@/lib/projectDelete";
 import {
   Dialog,
@@ -58,6 +61,9 @@ export default function ProjectSettingsPage() {
   const [savingModels, setSavingModels] = useState(false);
   const [savingSoD, setSavingSoD] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { team, isAdmin } = useTeam();
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState<{ line: string; missing: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [typedName, setTypedName] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -140,6 +146,27 @@ export default function ProjectSettingsPage() {
       toast({ title: "Could not update model pinning", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
     } finally {
       setSavingModels(false);
+    }
+  };
+
+  // Move a personal project into the active workspace (TA-8). The server
+  // decides; a refusal shows its sentence and, when connections are missing,
+  // which ones, in words.
+  const doMove = async (teamId: number) => {
+    setMoving(true);
+    setMoveError(null);
+    try {
+      await moveProjectToWorkspace(projectId, teamId);
+      setProject(await fetchProject(projectId));
+      toast({ title: "Project moved into the workspace" });
+    } catch (err) {
+      const body = err instanceof ApiError ? err.body : null;
+      setMoveError({
+        line: failureOrMessage(body, "The project was not moved. Try again."),
+        missing: missingConnectionNames((body as { missing?: unknown } | null)?.missing),
+      });
+    } finally {
+      setMoving(false);
     }
   };
 
@@ -384,6 +411,60 @@ export default function ProjectSettingsPage() {
           </Link>
         </div>
       </section>
+
+      {/* Personal project: move it into the workspace (TA-8) */}
+      {(() => {
+        const offer = moveOffer(project, team, isAdmin);
+        if (offer.kind === "none") return null;
+        return (
+          <section className="mb-8" data-testid="move-to-workspace">
+            <div className={groupLabel}>Workspace</div>
+            <div className="flex flex-col gap-3 rounded-md border bg-card p-4">
+              <div className="text-sm">
+                <span className="font-medium">{PERSONAL_LABEL} project.</span>{" "}
+                <span className="text-muted-foreground">
+                  Only you can open it, and its runs use your own connections.
+                </span>
+              </div>
+              {offer.kind === "no_workspace" && (
+                <div className="text-sm text-muted-foreground">Join or create a workspace to share this project.</div>
+              )}
+              {offer.kind === "not_admin" && (
+                <div className="text-sm text-muted-foreground">
+                  Only an admin of {offer.workspace} can move a project into it.
+                </div>
+              )}
+              {offer.kind === "offer" && (
+                <>
+                  <div className="text-sm text-muted-foreground">
+                    Move it into {offer.workspace} and every member can open it. From then on it follows the
+                    workspace&apos;s rules and its runs use the workspace&apos;s connections, never yours. The
+                    workspace must already have agent model keys, the tracker this project uses and access to its
+                    repository.
+                  </div>
+                  {moveError && (
+                    <div className="text-sm" style={{ color: "var(--c-amber)" }} role="alert">
+                      {moveError.line}
+                      {moveError.missing.length > 0 && (
+                        <ul className="mt-1 list-disc pl-5">
+                          {moveError.missing.map((m) => (
+                            <li key={m}>{m}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                  <div>
+                    <Button size="sm" className="h-9" disabled={moving} onClick={() => void doMove(offer.teamId)}>
+                      {moving ? "Moving…" : `Move into ${offer.workspace}`}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Danger zone */}
       <section>

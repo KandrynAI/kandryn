@@ -22,6 +22,8 @@
  * no project yet, the link falls back to the new-project wizard.
  */
 
+import { NOBODY_RULES, ROLE_RULES, roleAnswerWords } from '../../../../shared/types/teamRoles.ts';
+
 /** Where a section's screen lives. `href` may contain the {projectId} token. */
 export interface HelpLink {
   label: string;
@@ -57,6 +59,34 @@ export interface HelpSection {
   watchFor?: string;
   /** True when the whole section is only visible to a team admin. */
   admin?: boolean;
+  /**
+   * The roles table (TA-8): rendered from shared/types/teamRoles.ts, which a
+   * server test holds to the capability rules, so the page cannot drift from
+   * the code. See `roleTableText`.
+   */
+  roleTable?: boolean;
+}
+
+/** One row of the roles table as the guide prints it. */
+export interface RoleTableRow {
+  action: string;
+  member: string;
+  admin: string;
+}
+
+/** The roles table, generated from the capability rules' table. */
+export function roleTableRows(): RoleTableRow[] {
+  return ROLE_RULES.map((r) => ({ action: r.action, member: roleAnswerWords(r.member), admin: roleAnswerWords(r.admin) }));
+}
+
+/** What nobody can do, admins included, from the same table. */
+export function nobodyCanRows(): string[] {
+  return NOBODY_RULES.map((r) => r.action);
+}
+
+/** Every string the roles table shows, for the filter and the copy checks. */
+export function roleTableText(): string[] {
+  return [...roleTableRows().flatMap((r) => [r.action, r.member, r.admin]), ...nobodyCanRows()];
 }
 
 export const HELP_INTRO =
@@ -258,14 +288,13 @@ export const HELP_SECTIONS: HelpSection[] = [
     id: "audit",
     title: "The audit trail",
     where: { label: "Settings, Audit log", href: "/settings?tab=audit" },
-    admin: true,
-    intro: "Every action that changed something, in one filterable list.",
+    intro: "Every action that changed something, in one filterable list. An admin sees the workspace and its shared projects. Everyone sees the entries about their own personal projects, and nobody else sees those.",
     steps: [
       "The \"Activity\" view lists actions with who did them and when: credentials saved, boards synced, plans edited, scans run, members invited, overrides recorded.",
-      "Filter by \"All actions\" or \"All members\" to narrow it.",
-      "\"Load 50 more\" pages back through history.",
-      "The \"Decisions\" view lists run-order overrides on their own, with the reason each person gave, and exports to CSV.",
-      "The log is hash-chained, so a row cannot be altered after the fact without it showing.",
+      "Filter by \"All actions\" to narrow it. An admin can also filter by \"All members\".",
+      "\"Load 50 more\" pages back through history. \"Export CSV\" downloads the same entries you can see.",
+      "An admin also has the \"Decisions\" view, which lists run-order overrides on their own, with the reason each person gave, and exports to CSV.",
+      "The log is hash-chained, so a row cannot be altered after the fact without it showing. An admin sees the result of the check above the list.",
     ],
   },
   {
@@ -288,16 +317,24 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: "Two roles: member and admin.",
     steps: [
       "A member can do all the delivery work: sync a board, run agents, review, commit, scan, generate runbooks, and read the main Reports screen.",
-      "An admin can additionally manage members, set the shared tracker and documentation credentials, read the audit log, and open the admin and executive reports.",
+      "An admin can additionally manage members, set the shared tracker and documentation credentials, read the workspace's audit log, and open the admin and executive reports. The full list is in Roles and permissions below.",
       "\"Team members\" lists everyone with their role. An admin can change a role or remove a member.",
       "\"Invite members\" sends an invite by email. Each invite in the list shows as Pending, Accepted or Expired, and an invite lasts seven days.",
       "If the email could not be sent, the invite is still saved and the app says so. Use \"Copy invite link\" on a pending invite and send the link yourself, or \"Resend invite email\" to try again. Resending an expired invite gives it a new link and seven more days. A pending invite can also be canceled.",
       "Opening the invite link shows the workspace name with two choices, \"Create your account\" and \"I already have an account\". Either way the person comes back to the invite and chooses Join. Someone already signed in goes straight to the invite.",
       "The invite only works for the email address it was sent to, once that address is verified on the account. An invite is used once.",
-      "Once someone joins, the workspace they joined is the one they see.",
+      "Once someone joins, the workspace they joined is the one they see. Someone in more than one workspace can switch from the top of the project panel. The choice is kept across sign-ins, and nothing from one workspace appears in the other.",
       "Shared credentials live on this tab because they belong to the organization: repository access, agent credentials, the tracker connection and the documentation targets for runbooks.",
       "An admin also sets how security findings are filed into the tracker, and how long the audit log is kept.",
     ],
+  },
+  {
+    id: "roles",
+    title: "Roles and permissions",
+    where: { label: "Settings, Workspace", href: "/settings?tab=workspace" },
+    intro:
+      "What a member and an admin of a workspace can do on its projects, and what nobody can do. A personal project, one created before workspaces, belongs to the person who created it and nobody else; its creator can move it into a workspace they administer from its project settings.",
+    roleTable: true,
   },
   {
     id: "troubleshooting",

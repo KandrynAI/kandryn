@@ -72,15 +72,29 @@ export async function requireRepositoryAdmin(
  */
 export async function isWorkspaceAdmin(userId: string, teamId: number | null): Promise<boolean> {
   if (teamId == null) return true;
+  return (await workspaceRole(userId, teamId)) === "admin";
+}
+
+async function workspaceRole(userId: string, teamId: number): Promise<string | null> {
   const [row] = await db
     .select({ role: teamMembersTable.role })
     .from(teamMembersTable)
     .where(and(eq(teamMembersTable.teamId, teamId), eq(teamMembersTable.userId, userId)));
-  return row?.role === "admin";
+  return row?.role ?? null;
 }
 
+/**
+ * A member who is not an admin is told so (403); someone who is not in the
+ * workspace at all is told it does not exist (404, TA-8), as for a project.
+ */
 export async function requireWorkspaceAdmin(userId: string, res: Response, teamId: number | null): Promise<boolean> {
-  if (await isWorkspaceAdmin(userId, teamId)) return true;
+  if (teamId == null) return true;
+  const role = await workspaceRole(userId, teamId);
+  if (role === "admin") return true;
+  if (role == null) {
+    res.status(404).json({ error: "Workspace not found." });
+    return false;
+  }
   sendAdminOnly(res);
   return false;
 }

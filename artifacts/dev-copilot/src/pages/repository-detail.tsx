@@ -321,11 +321,6 @@ export default function RepositoryDetail() {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold tracking-tight">Linked Tasks</h2>
-          {caps.edit && (
-            <Button variant="outline" size="sm" asChild className="font-mono text-xs">
-              <Link href={`/tasks/new?repositoryId=${repo.id}`}>Create Task</Link>
-            </Button>
-          )}
         </div>
 
         <div className="border rounded-md bg-card overflow-hidden">
@@ -340,7 +335,7 @@ export default function RepositoryDetail() {
           ) : (
             <div className="divide-y">
               {tasks.map(task => (
-                <Link key={task.id} href={`/tasks/${task.id}`}>
+                <Link key={task.id} href={projectId != null ? `/p/${projectId}/board` : "/dashboard"}>
                   <div className="p-4 hover:bg-muted/50 transition-colors flex items-center justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">

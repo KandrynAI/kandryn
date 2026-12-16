@@ -20,6 +20,7 @@ import * as audit from "../services/auditService.js";
 import { repositoryAccess } from "../services/access.js";
 import type { PlmProvider } from "../services/plmWrite.js";
 import type { AegisFinding, SecuritySeverity, OwaspCategory } from "../../../../shared/types/aegisResult.js";
+import { withPersonNames } from "../services/reportPeople.js";
 
 /**
  * Baseline security scan routes.
@@ -171,7 +172,7 @@ router.post("/repositories/:repoId/baseline", async (req, res): Promise<void> =>
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(202).json({ scan });
+    res.status(202).json(await withPersonNames({ scan }));
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
   }
@@ -197,7 +198,7 @@ router.get("/repositories/:repoId/baseline", async (req, res): Promise<void> => 
     }
     const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
     res.json({
-      scans: await listScansForRepository(params.data.repoId),
+      scans: await withPersonNames(await listScansForRepository(params.data.repoId)),
       canScan: gate.allowed,
       reason: gate.reason,
       // Why a scan asked for at connect did not happen (0048). It belongs
@@ -228,7 +229,7 @@ router.get("/baseline-scans/:id", async (req, res): Promise<void> => {
       return;
     }
     const { gate } = await loadScanTarget(found.scan.repositoryId, actorOf(req));
-    res.json({ ...found, canScan: gate.allowed, reason: gate.reason });
+    res.json(await withPersonNames({ ...found, canScan: gate.allowed, reason: gate.reason }));
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
   }
@@ -278,7 +279,7 @@ router.post("/baseline-findings/:id/acknowledge", async (req, res): Promise<void
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.json({ finding });
+    res.json(await withPersonNames({ finding }));
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
   }

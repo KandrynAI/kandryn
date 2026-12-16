@@ -81,6 +81,9 @@ export const teamMembersTable = pgTable(
     userId: text("user_id").notNull(),
     role: text("role").$type<TeamRole>().notNull().default("member"),
     joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+    // When this person last chose this workspace in the switcher (0068). The
+    // active workspace is the latest COALESCE(selected_at, joined_at).
+    selectedAt: timestamp("selected_at", { withTimezone: true }),
   },
   (t) => [
     index("team_members_team_idx").on(t.teamId),

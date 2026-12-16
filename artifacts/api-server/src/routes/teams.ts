@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import {
   getTeamForUser,
+  listWorkspacesForUser,
+  selectWorkspace,
   getTeamMembers,
   getUserRole,
   createTeam,
@@ -140,6 +142,12 @@ function toTeamErr(res: import("express").Response, err: unknown): boolean {
   return false;
 }
 
+/** A workspace as it leaves the server (TA-8): the owner's user id is not needed on a page and is not sent. */
+function publicTeam<T extends { ownerUserId: string }>(team: T): Omit<T, "ownerUserId"> {
+  const { ownerUserId: _owner, ...rest } = team;
+  return rest;
+}
+
 // GET /teams/me — current user's team + role + member count (null if none).
 router.get("/teams/me", async (req, res): Promise<void> => {
   const membership = await getTeamForUser(req.userId);
@@ -149,11 +157,33 @@ router.get("/teams/me", async (req, res): Promise<void> => {
   }
   const members = await getTeamMembers(membership.team.id);
   res.json({
-    team: membership.team,
+    team: publicTeam(membership.team),
     role: membership.role,
     memberCount: members.length,
     effectiveAuditRetentionDays: effectiveRetentionDays(membership.team),
+    // For the switcher: names and roles of the caller's own workspaces only.
+    workspaces: await listWorkspacesForUser(req.userId),
   });
+});
+
+// POST /teams/switch — choose the active workspace (TA-8). The caller's own
+// membership only; any other workspace is "not a member", the same answer
+// whether it exists or not. Stored on the membership row, so it survives
+// sign-out. Nothing moves between workspaces: lists, counts and reports
+// follow the active one from the next request on.
+const SwitchBody = z.object({ teamId: z.number().int().positive() });
+router.post("/teams/switch", async (req, res): Promise<void> => {
+  const parsed = SwitchBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Choose a workspace." });
+    return;
+  }
+  if (!(await selectWorkspace(req.userId, parsed.data.teamId))) {
+    const failure = describeFailure("workspace_not_member");
+    res.status(404).json({ error: failure.sentence, failure });
+    return;
+  }
+  res.json({ ok: true, teamId: parsed.data.teamId });
 });
 
 // PATCH /teams/:teamId/settings — team-level governance settings (admin only).
@@ -170,7 +200,7 @@ router.patch("/teams/:teamId/settings", requireAdmin, async (req, res): Promise<
   // requireAdmin confirms the caller is an admin of THEIR team; make sure the
   // path targets that same team, never another.
   if (req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "You can only change your own team's settings." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   const parsed = TeamSettingsBody.safeParse(req.body);
@@ -203,7 +233,7 @@ router.patch("/teams/:teamId/settings", requireAdmin, async (req, res): Promise<
     });
   }
 
-  res.json({ team, effectiveAuditRetentionDays: effectiveRetentionDays(team) });
+  res.json({ team: publicTeam(team), effectiveAuditRetentionDays: effectiveRetentionDays(team) });
 });
 
 // POST /teams — create a team (one per user for now).
@@ -229,7 +259,7 @@ router.post("/teams", async (req, res): Promise<void> => {
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
-  res.status(201).json({ team });
+  res.status(201).json({ team: publicTeam(team) });
 });
 
 // POST /teams/bootstrap — auto-provision the user's first team (onboarding).
@@ -251,7 +281,7 @@ router.post("/teams/bootstrap", async (req, res): Promise<void> => {
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
-  res.status(201).json({ team });
+  res.status(201).json({ team: publicTeam(team) });
 });
 
 // POST /invites/lookup — what the accept page may show for a token: the
@@ -381,7 +411,7 @@ router.post("/teams/:teamId/invites", requireAdmin, async (req, res): Promise<vo
     return;
   }
   if (req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   try {
@@ -413,7 +443,7 @@ router.post("/teams/:teamId/invites", requireAdmin, async (req, res): Promise<vo
 router.get("/teams/:teamId/invites", requireAdmin, async (req, res): Promise<void> => {
   const params = TeamIdParam.safeParse(req.params);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   // Status is computed here so the screen and the server agree on "expired".
@@ -428,7 +458,7 @@ router.get("/teams/:teamId/invites", requireAdmin, async (req, res): Promise<voi
 router.post("/teams/:teamId/invites/:inviteId/link", requireAdmin, async (req, res): Promise<void> => {
   const params = InviteParams.safeParse(req.params);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   const invite = await getTeamInvite(params.data.teamId, params.data.inviteId);
@@ -462,7 +492,7 @@ router.post("/teams/:teamId/invites/:inviteId/link", requireAdmin, async (req, r
 router.post("/teams/:teamId/invites/:inviteId/resend", requireAdmin, async (req, res): Promise<void> => {
   const params = InviteParams.safeParse(req.params);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   const current = await getTeamInvite(params.data.teamId, params.data.inviteId);
@@ -502,7 +532,7 @@ router.delete("/teams/:teamId/invites/:inviteId", requireAdmin, async (req, res)
     .object({ teamId: z.coerce.number().int().positive(), inviteId: z.coerce.number().int().positive() })
     .safeParse(req.params);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   const ok = await deleteInvite(params.data.teamId, params.data.inviteId);
@@ -611,7 +641,7 @@ router.patch("/teams/:teamId/members/:userId", async (req, res): Promise<void> =
 router.get("/teams/:teamId/settings", async (req, res): Promise<void> => {
   const params = TeamIdParam.safeParse(req.params);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   const settings = await getWorkspaceSettings(params.data.teamId);
@@ -632,7 +662,7 @@ router.put("/teams/:teamId/settings", requireAdmin, async (req, res): Promise<vo
   const params = TeamIdParam.safeParse(req.params);
   const body = WorkspaceSettingsBody.safeParse(req.body);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   if (!body.success) {
@@ -680,7 +710,7 @@ router.put("/teams/:teamId/settings", requireAdmin, async (req, res): Promise<vo
 router.get("/teams/:teamId/integrations", async (req, res): Promise<void> => {
   const params = TeamIdParam.safeParse(req.params);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   const rows = await listTeamIntegrations(params.data.teamId);
@@ -690,7 +720,6 @@ router.get("/teams/:teamId/integrations", async (req, res): Promise<void> => {
   res.json(
     rows.map((r) => ({
       key: r.key,
-      setBy: r.setBy,
       setAt: r.setAt,
       masked: "••••••••",
       value: PREF_KEYS.has(r.key) ? r.value : undefined,
@@ -703,7 +732,7 @@ router.post("/teams/:teamId/integrations", requireAdmin, async (req, res): Promi
   const params = TeamIdParam.safeParse(req.params);
   const body = IntegrationBody.safeParse(req.body);
   if (!params.success || req.teamId !== params.data.teamId) {
-    res.status(403).json({ error: "Not a member of this team." });
+    res.status(404).json({ error: "Workspace not found." });
     return;
   }
   if (!body.success) {

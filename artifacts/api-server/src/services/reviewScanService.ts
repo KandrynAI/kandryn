@@ -18,6 +18,7 @@ import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { actualCostUsd } from "./baselineScanCore.js";
 import {
   discoverFiles,
+  loadReadableTarget,
   loadTarget,
   mapWithConcurrency,
   submitWithRetentionFallback,
@@ -33,6 +34,7 @@ import {
   MAX_FILES,
   type ReviewEstimate,
 } from "./reviewScanCore.js";
+import { governingTeamId } from "./accessCore.js";
 
 /**
  * The whole-repository code review (0051).
@@ -71,7 +73,7 @@ export function canRunReview(
   target: ScanTarget,
 ): { allowed: boolean; reason: string | null } {
   const owner = target.project?.userId ?? target.repo.userId;
-  const teamId = target.project?.teamId ?? null;
+  const teamId = target.project ? governingTeamId(target.project) : null;
   if (!canAdminister(actor, { ownerUserId: owner, teamId })) {
     return {
       allowed: false,
@@ -94,11 +96,11 @@ export function canRunReview(
  * an admin of another workspace is nothing here.
  */
 async function scopedActor(actor: ReviewActor, target: ScanTarget): Promise<ReviewActor> {
-  return projectActor(actor.userId, target.project?.teamId ?? null);
+  return projectActor(actor.userId, target.project ? governingTeamId(target.project) : null);
 }
 
 export async function loadReviewTarget(repositoryId: number, actor: ReviewActor) {
-  const target = await loadTarget(repositoryId);
+  const target = await loadReadableTarget(repositoryId, actor.userId);
   return { target, gate: canRunReview(await scopedActor(actor, target), target) };
 }
 
@@ -150,7 +152,7 @@ export async function startReview(
   actor: ReviewActor,
   pathPrefix: string | null = null,
 ): Promise<ReviewScan> {
-  const target = await loadTarget(repositoryId);
+  const target = await loadReadableTarget(repositoryId, actor.userId);
   const gate = canRunReview(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 

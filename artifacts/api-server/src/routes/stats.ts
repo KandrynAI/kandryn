@@ -99,7 +99,10 @@ router.get("/stats/recent-activity", async (req, res): Promise<void> => {
     .orderBy(sql`${tasksTable.updatedAt} desc`)
     .limit(10);
 
-  res.json(GetRecentActivityResponse.parse(tasks));
+  // The project each item belongs to (TA-8), so a row opens that project's
+  // board; the old single-task page is closed.
+  const parsed = GetRecentActivityResponse.parse(tasks);
+  res.json(parsed.map((t, i) => ({ ...t, projectId: tasks[i]?.projectId ?? null })));
 });
 
 export default router;

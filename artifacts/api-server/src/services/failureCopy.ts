@@ -123,6 +123,15 @@ export type FailureCode =
   | "project_documents_not_removed"
   | "last_admin"
   | "member_not_found"
+  // TA-8: deleting, personal projects, legacy flow, workspace switcher.
+  | "project_deleting"
+  | "project_delete_in_progress"
+  | "project_move_not_allowed"
+  | "project_move_already_shared"
+  | "project_move_missing_connection"
+  | "project_move_duplicate"
+  | "legacy_task_flow_retired"
+  | "workspace_not_member"
   // The global error handler's answer to anything unexpected.
   | "server_error"
   | "request_failed"
@@ -478,6 +487,38 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "Kandryn could not remove this project's uploaded documents from storage, so the project was not deleted.",
     action: "Try again. Documents already removed stay removed, and the rest are kept until the delete completes.",
   },
+  project_deleting: {
+    sentence: "This project is being deleted, so no run can start on it.",
+    action: "If the delete does not finish, the project can be used again in a few minutes.",
+  },
+  project_delete_in_progress: {
+    sentence: "This project is already being deleted.",
+    action: "Wait a few minutes, then refresh the page.",
+  },
+  project_move_not_allowed: {
+    sentence: "Only the person who created this personal project can move it, and only into a workspace where they are an admin.",
+    action: "Ask the person who created it to move it.",
+  },
+  project_move_already_shared: {
+    sentence: "This project already belongs to a workspace.",
+    action: "Nothing to move.",
+  },
+  project_move_missing_connection: {
+    sentence: "This workspace is missing a connection the project needs, so the project was not moved.",
+    action: "Connect it in Settings, Workspace, then move the project again.",
+  },
+  project_move_duplicate: {
+    sentence: "This workspace already has a project for the same tracker project, so this one was not moved.",
+    action: "Open the workspace's project instead, or delete this personal one.",
+  },
+  legacy_task_flow_retired: {
+    sentence: "The old single-task flow is closed. Your tasks are still there to read, but they can no longer be changed or committed from here.",
+    action: "Create a project and run the work from its board.",
+  },
+  workspace_not_member: {
+    sentence: "You are not a member of that workspace.",
+    action: "Choose one of the workspaces listed.",
+  },
   last_admin: {
     sentence: "This person is the workspace's last admin, so they cannot be removed or made a member.",
     action: "Make another member an admin first.",
@@ -803,11 +844,14 @@ export function publicAgentFailures(value: unknown, keySource?: string | null): 
  */
 export function publicRun<T extends { error?: string | null; agentFailures?: unknown; agentKeySource?: string | null }>(
   run: T,
-): Omit<T, "error" | "agentFailures"> & {
+): Omit<T, "error" | "agentFailures" | "approvedByUserId"> & {
   error: string | null;
   failure: FailureCopy | null;
   agentFailures: PublicAgentFailure[] | null;
 } {
+  // Who approved a parked plan is shown by name (TA-8, GET /runs/:id adds
+  // `approvedByName`); the user id is not a handle any page needs.
+  const { approvedByUserId: _approver, ...withoutApprover } = run as T & { approvedByUserId?: unknown };
   const failure = run.error ? describeFailure(forKeySource(classifyRunError(run.error), run.agentKeySource)) : null;
   const stored = (run as { securityScan?: unknown }).securityScan;
   const securityScan =
@@ -818,7 +862,7 @@ export function publicRun<T extends { error?: string | null; agentFailures?: unk
         })()
       : {};
   return {
-    ...run,
+    ...(withoutApprover as unknown as Omit<T, "error" | "agentFailures" | "approvedByUserId">),
     ...securityScan,
     error: failure ? failure.sentence : null,
     failure,

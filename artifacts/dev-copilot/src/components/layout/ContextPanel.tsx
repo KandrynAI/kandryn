@@ -11,8 +11,14 @@ import {
   fetchProjectWorkItems,
   fetchRuns,
   fetchRepositories,
+  switchWorkspace,
+  ApiError,
   type Repository,
 } from "@/services/api";
+import { ACTIVE_PROJECT_KEY } from "@/lib/activeProject";
+import { projectListLabel, showWorkspaceSwitcher, PERSONAL_LABEL } from "@/lib/workspaceView";
+import { failureOrMessage } from "@/lib/runFailures";
+import { useToast } from "@/hooks/use-toast";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -70,7 +76,31 @@ export function ContextPanel() {
   const { signOut } = useClerk();
   const { setActiveRepository } = useRepo();
   const { isAzureConnected, isJiraConnected } = useConfig();
-  const { team, role, isAdmin, loading: teamLoading } = useTeam();
+  const { team, role, isAdmin, loading: teamLoading, workspaces } = useTeam();
+  const { toast } = useToast();
+  const [switching, setSwitching] = useState<number | null>(null);
+  // Switching reloads the app at its root, so nothing from the workspace being
+  // left (a project, a run, a page) is carried into the next one; the stored
+  // active project is forgotten for the same reason (TA-8).
+  const chooseWorkspace = async (teamId: number) => {
+    setSwitching(teamId);
+    try {
+      await switchWorkspace(teamId);
+      try {
+        localStorage.removeItem(ACTIVE_PROJECT_KEY);
+      } catch {
+        /* storage unavailable: the reload still starts from the root */
+      }
+      window.location.assign(import.meta.env.BASE_URL);
+    } catch (err) {
+      setSwitching(null);
+      toast({
+        title: "Could not switch workspace",
+        description: failureOrMessage(err instanceof ApiError ? err.body : null, "The workspace was not changed. Try again."),
+        variant: "destructive",
+      });
+    }
+  };
   const { open: openRightPanel } = useRightPanel();
 
   // Active project + project list come from the single shared source of truth.
@@ -259,6 +289,31 @@ export function ContextPanel() {
                 </span>
               )}
             </div>
+            {showWorkspaceSwitcher(workspaces) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button className="cp-switch" data-testid="workspace-switcher" disabled={switching != null}>
+                    {switching != null ? "switching…" : "switch workspace ▾"}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-56">
+                  {workspaces.map((w) => (
+                    <DropdownMenuItem
+                      key={w.id}
+                      disabled={w.active || switching != null}
+                      onSelect={() => {
+                        if (!w.active) void chooseWorkspace(w.id);
+                      }}
+                    >
+                      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.name}</span>
+                      <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", marginLeft: 8 }}>
+                        {w.active ? "current" : w.role}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         )}
         {!team && !teamLoading && (
@@ -282,7 +337,10 @@ export function ContextPanel() {
                 data-testid="panel-project"
               >
                 <div className="cp-proj-name" title={activeProject.name}>{activeProject.name}</div>
-                <div className="cp-proj-meta">{providerLabel}</div>
+                <div className="cp-proj-meta">
+                  {providerLabel}
+                  {activeProject.personal ? ` · ${PERSONAL_LABEL}` : ""}
+                </div>
               </div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -291,7 +349,7 @@ export function ContextPanel() {
                 <DropdownMenuContent align="start" className="w-48">
                   {projects.map((p) => (
                     <DropdownMenuItem key={p.id} onSelect={() => navigate(`/p/${p.id}/board`)}>
-                      {p.name}
+                      {projectListLabel(p)}
                     </DropdownMenuItem>
                   ))}
                   <DropdownMenuSeparator />

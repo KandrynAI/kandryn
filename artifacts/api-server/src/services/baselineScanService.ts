@@ -15,12 +15,13 @@ import { credentialProjectForRepository, credentialProjectOf, resolveProjectCred
 import { AEGIS_MODEL, baselineFilePrompt, isRetentionError, parseFileScan } from "./aegisService.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import { canAdminister } from "./resourceAdmin.js";
-import { projectActor } from "./access.js";
+import { projectActor, repositoryAccess } from "./access.js";
 import { RunError } from "./runService.js";
 import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { actualCostUsd, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILE_CHARS, MAX_FILES, type BaselineEstimate } from "./baselineScanCore.js";
+import { governingTeamId } from "./accessCore.js";
 
 // Re-exported so existing callers keep importing from the service; the pure
 // core lives in its own module only so it can be tested without a database.
@@ -142,7 +143,7 @@ export async function canRunBaselineScan(
   target: ScanTarget,
 ): Promise<{ allowed: boolean; reason: string | null }> {
   const owner = target.project?.userId ?? target.repo.userId;
-  const teamId = target.project?.teamId ?? null;
+  const teamId = target.project ? governingTeamId(target.project) : null;
   if (!canAdminister(actor, { ownerUserId: owner, teamId })) {
     return {
       allowed: false,
@@ -164,11 +165,21 @@ export async function canRunBaselineScan(
  * role in whichever workspace they happen to be active in.
  */
 async function scopedActor(actor: BaselineActor, target: ScanTarget): Promise<BaselineActor> {
-  return projectActor(actor.userId, target.project?.teamId ?? null);
+  return projectActor(actor.userId, target.project ? governingTeamId(target.project) : null);
+}
+
+/**
+ * The scan target, but only for someone who may read the repository: anyone
+ * else is told it does not exist (TA-8), never that they are not an admin,
+ * which would confirm it does.
+ */
+export async function loadReadableTarget(repositoryId: number, userId: string): Promise<ScanTarget> {
+  if (!(await repositoryAccess(userId, repositoryId))) throw new RunError("Repository not found.", 404);
+  return loadTarget(repositoryId);
 }
 
 export async function loadScanTarget(repositoryId: number, actor: BaselineActor) {
-  const target = await loadTarget(repositoryId);
+  const target = await loadReadableTarget(repositoryId, actor.userId);
   return { target, gate: await canRunBaselineScan(await scopedActor(actor, target), target) };
 }
 
@@ -230,7 +241,7 @@ export async function startBaselineScan(
   /** Limit to this folder (0049). Null is the whole repository. */
   pathPrefix: string | null = null,
 ): Promise<BaselineScan> {
-  const target = await loadTarget(repositoryId);
+  const target = await loadReadableTarget(repositoryId, actor.userId);
   const gate = await canRunBaselineScan(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 

@@ -502,7 +502,7 @@ function FindingRow({
           <div className="mt-1 flex items-start gap-1.5 text-[11px]" style={{ color: "var(--c-ink-4)" }}>
             <Check className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
-              Acknowledged by <span className="font-mono">{finding.acknowledgedBy}</span>
+              Acknowledged by {finding.acknowledgedByName ?? "another member"}
               {finding.acknowledgedAt ? ` on ${new Date(finding.acknowledgedAt).toLocaleDateString()}` : ""} —{" "}
               {finding.acknowledgeReason}
             </span>

@@ -19,6 +19,7 @@ import {
 } from "@/pages/reports/managerPanels";
 import { useTeam } from "@/context/TeamContext";
 import { fetchReportSummary, fetchProjects, type ReportData, type Project } from "@/services/api";
+import { projectListLabel } from "@/lib/workspaceView";
 
 const RANGES = [
   { days: 7, label: "7 days" },
@@ -118,7 +119,7 @@ export default function ReportsPage() {
           >
             <option value="">All projects</option>
             {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
+              <option key={p.id} value={p.id}>{projectListLabel(p)}</option>
             ))}
           </select>
           <button className="rp-export" onClick={() => window.print()} title="Export as PDF">

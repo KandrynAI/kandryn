@@ -17,6 +17,7 @@ import { listScansAwaitingCollection, collectBaselineScan } from "../services/ba
 import { runRetentionCleanup, verifyAllChains } from "../services/auditService.js";
 import { backfillEncryption } from "../services/configService.js";
 import { logger } from "../lib/logger.js";
+import { NOT_BEING_DELETED_SQL } from "../services/projectDelete.js";
 
 const router: IRouter = Router();
 
@@ -150,13 +151,19 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
 
   // 2. Atomically claim due scheduled runs.
   const claimed = await db.execute(
+    // A project being deleted (TA-8) is skipped, and its row is share-locked
+    // while the claim is made: a delete marking it either waits for this claim
+    // and then sees the run in flight, or has marked it and the run is skipped.
     sql`UPDATE runs SET status = 'queued'
         WHERE id IN (
-          SELECT id FROM runs
-          WHERE status = 'scheduled' AND scheduled_at <= now()
-          ORDER BY scheduled_at
+          SELECT r.id FROM runs r
+          JOIN projects p ON p.id = r.project_id
+          WHERE r.status = 'scheduled' AND r.scheduled_at <= now()
+            AND ${NOT_BEING_DELETED_SQL}
+          ORDER BY r.scheduled_at
           LIMIT ${sql.raw(String(DISPATCH_BATCH))}
-          FOR UPDATE SKIP LOCKED
+          FOR UPDATE OF r SKIP LOCKED
+          FOR SHARE OF p SKIP LOCKED
         )
         RETURNING id`,
   );

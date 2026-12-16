@@ -95,8 +95,12 @@ export function platformAvailable(): boolean {
  * Everyone is entitled today. It exists so that when a plan check arrives it
  * lands in one file that two call sites already consult, rather than being
  * scattered across the routes at that point. No tier is invented here.
+ *
+ * It takes the WORKSPACE whose money would be spent (TA-8), never a person:
+ * a plan belongs to a workspace, and a project must keep working when its
+ * creator leaves. Null is a person with no workspace.
  */
-export async function canUseKandrynAgents(_userId: string): Promise<boolean> {
+export async function canUseKandrynAgents(_teamId: number | null): Promise<boolean> {
   return true;
 }
 
@@ -158,7 +162,7 @@ export async function resolveModelKeys(
   const [settings, preference, entitled, personalA, personalO] = await Promise.all([
     getWorkspaceSettings(teamId),
     getPersonalPreference(ownerUserId),
-    canUseKandrynAgents(ownerUserId),
+    canUseKandrynAgents(teamId),
     getConfig(ownerUserId, USER_KEY.anthropic),
     getConfig(ownerUserId, USER_KEY.openai),
   ]);
@@ -203,11 +207,10 @@ export async function resolveModelKeys(
  */
 export async function resolveWorkspaceModelKeys(
   teamId: number,
-  projectOwnerUserId: string,
 ): Promise<{ anthropic: string | undefined; openai: string | undefined; source: RunKeySource }> {
   const [settings, entitled] = await Promise.all([
     getWorkspaceSettings(teamId),
-    canUseKandrynAgents(projectOwnerUserId),
+    canUseKandrynAgents(teamId),
   ]);
   if (settings.agentKeySource === "kandryn" && platformAvailable() && entitled) {
     return { anthropic: platformKey("anthropic"), openai: platformKey("openai"), source: "kandryn" };

@@ -35,7 +35,7 @@ import {
 } from "../../../../shared/types/repoSetup.js";
 import { resetProfile } from "../services/uiStyleService.js";
 import * as audit from "../services/auditService.js";
-import { projectAccess, readableProjectIds, repositoryAccess } from "../services/access.js";
+import { activeViewProjectIds, projectAccess, repositoryAccess } from "../services/access.js";
 import { repositoryCapabilities } from "../services/accessCore.js";
 
 const router: IRouter = Router();
@@ -192,7 +192,8 @@ router.get("/repositories", async (req, res): Promise<void> => {
     }
     where = eq(repositoriesTable.projectId, projectId.data);
   } else {
-    const readable = await readableProjectIds(req.userId);
+    // The active workspace's view (TA-8), within what the caller may read.
+    const readable = await activeViewProjectIds(req.userId, req.teamId ?? null);
     where = readable.length
       ? or(
           and(isNull(repositoriesTable.projectId), eq(repositoriesTable.userId, req.userId)),

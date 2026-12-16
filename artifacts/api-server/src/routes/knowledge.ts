@@ -223,7 +223,9 @@ router.post("/projects/:id/knowledge/uploads", async (req, res): Promise<void> =
 
   // The signed URL comes FIRST and the row second, so a storage failure
   // leaves nothing behind to clean up or to block the next attempt.
-  const storagePath = buildStoragePath(project.userId, project.id, fileName);
+  // Keyed by project, never by a person: the path travels to the browser
+  // inside the signed URL (TA-8). Older documents keep the paths they have.
+  const storagePath = buildStoragePath("project", project.id, fileName);
   let uploadUrl: string;
   try {
     uploadUrl = await createSignedUploadUrl(storagePath);

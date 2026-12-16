@@ -228,6 +228,12 @@ export default function RunsPage() {
                     <span className="font-mono">#{run.id}</span>
                     <span>·</span>
                     <span>{run.trigger === "scheduled" ? "Scheduled" : "Manual"}</span>
+                    {run.startedByName && (
+                      <>
+                        <span>·</span>
+                        <span>{run.startedByName}</span>
+                      </>
+                    )}
                     {run.scheduledAt && run.status === "scheduled" && (
                       <>
                         <span>·</span>

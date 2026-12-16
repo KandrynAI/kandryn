@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS = [
   'project.created',
   'project.updated',
   'project.deleted',
+  'project.moved_to_workspace',
   'project.synced',
   'repository.connected',
   'repository.deleted',

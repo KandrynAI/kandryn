@@ -5,6 +5,7 @@ import { domainExtractionsTable } from "@workspace/db";
 import { requireProjectAdmin } from "../services/settingsAccess.js";
 import * as audit from "../services/auditService.js";
 import { DomainExtractError, requestExtraction } from "../services/domainExtractService.js";
+import { withPersonNames } from "../services/reportPeople.js";
 
 /**
  * Domain extraction (0052, PR 2b).
@@ -54,7 +55,9 @@ router.post("/projects/:id/domain/extract", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(202).json({ extraction });
+    // The owner's id is not a handle any page needs; the starter is named (TA-8).
+    const { userId: _owner, ...publicExtraction } = extraction;
+    res.status(202).json(await withPersonNames({ extraction: publicExtraction }));
   } catch (err) {
     if (err instanceof DomainExtractError) {
       res.status(err.status).json({ error: err.message });

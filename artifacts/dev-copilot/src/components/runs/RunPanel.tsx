@@ -24,6 +24,8 @@ import {
   type SequenceCheck,
 } from "@/services/api";
 import { SequenceDialog, type SequenceConfirmation } from "@/components/sequence/SequenceDialog";
+import { useActiveProject } from "@/context/ActiveProjectContext";
+import { failureOrMessage } from "@/lib/runFailures";
 
 /**
  * Convert a `datetime-local` value (local wall-clock, no zone) to an ISO UTC
@@ -69,6 +71,7 @@ export function RunPanel({
 }) {
   const { toast } = useToast();
   const [, navigate] = useLocation();
+  const { activeProject } = useActiveProject();
   const [refinePrompt, setRefinePrompt] = useState("");
   const [autoCommit, setAutoCommit] = useState(false);
   const [scheduleOn, setScheduleOn] = useState(false);
@@ -161,7 +164,9 @@ export function RunPanel({
       }
       toast({
         title: mode === "run" ? "Run failed to start" : "Could not schedule run",
-        description: err instanceof ApiError ? err.message : "Something went wrong.",
+        // The server's sentence and action when it sent one (a project being
+        // deleted, a run already active), never its raw text.
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : "Something went wrong.",
         variant: "destructive",
       });
     }
@@ -309,9 +314,10 @@ export function RunPanel({
             setPending(null);
           }
         }}
-        onOpenItem={(itemId) => {
+        onOpenItem={() => {
+          // The blocking item is on this project's board (TA-8: the old task page is closed).
           close();
-          navigate(`/tasks/${itemId}`);
+          if (activeProject) navigate(`/p/${activeProject.id}/board`);
         }}
         onConfirm={(confirmation) => {
           if (!pending) return;

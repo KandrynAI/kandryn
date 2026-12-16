@@ -165,7 +165,7 @@ export async function resolveProjectCredential(
     case "model": {
       const keys =
         scope.type === "workspace"
-          ? await resolveWorkspaceModelKeys(scope.teamId, project.userId)
+          ? await resolveWorkspaceModelKeys(scope.teamId)
           : await resolveModelKeys(scope.userId);
       const missing = request.need === "anthropic" ? !keys.anthropic : !keys.anthropic && !keys.openai;
       return { ...keys, scope, actorIsAdmin: isAdmin, refusal: refuse(missing) };
@@ -290,7 +290,7 @@ export async function workspaceConnections(teamId: number, adminUserId: string):
     getTeamConfigs(teamId, allKeys),
     getConfigs(adminUserId, allKeys),
     getWorkspaceSettings(teamId),
-    canUseKandrynAgents(adminUserId),
+    canUseKandrynAgents(teamId),
   ]);
   const kandryn = settings.agentKeySource === "kandryn" && platformAvailable() && entitled;
   const needed: Record<ConnectionName, number | null> = {

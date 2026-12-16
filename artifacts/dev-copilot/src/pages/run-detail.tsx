@@ -1000,7 +1000,7 @@ export default function RunDetailPage() {
                 .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0] ?? null
             }
             confidenceScore={plan?.confidenceScore ?? null}
-            approvedBy={run.approvedByUserId}
+            approvedBy={run.approvedByName ?? null}
             approvedAt={run.approvedAt}
           />
         </div>
@@ -1781,7 +1781,7 @@ function OverrideRecord({ o }: { o: AegisOverrideRow }) {
   return (
     <div style={{ marginTop: 10, borderTop: "1px solid var(--c-amber)", paddingTop: 8 }}>
       <div style={{ fontSize: 13, fontWeight: 600, color: "var(--c-amber)" }}>
-        Security gate overridden by <span style={{ fontFamily: "var(--mono)" }}>{o.overriddenBy}</span> on{" "}
+        Security gate overridden by {o.overriddenByName} on{" "}
         {new Date(o.createdAt).toLocaleString()}
       </div>
       <div style={{ fontSize: 13, color: "var(--c-amber)", marginTop: 3, lineHeight: 1.5 }}>“{o.reason}”</div>
@@ -2083,7 +2083,7 @@ function ExplanationSection({
       {approvedBy && (
         <div style={{ marginTop: 8, fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", lineHeight: 1.45 }}>
           <span style={{ color: "var(--c-ink)", fontWeight: 600 }}>Human approval: </span>
-          this plan was gated for review and approved by <span style={{ fontFamily: "var(--mono)" }}>{approvedBy}</span>
+          this plan was gated for review and approved by {approvedBy}
           {approvedAt ? ` on ${new Date(approvedAt).toLocaleString()}` : ""}.
         </div>
       )}

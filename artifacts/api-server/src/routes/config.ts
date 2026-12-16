@@ -217,7 +217,7 @@ router.post("/config/test/:integration", async (req, res): Promise<void> => {
     }
     const role = await getUserRole(uid, parsed);
     if (!role) {
-      res.status(403).json({ ok: false, message: "Not a member of this team" });
+      res.status(404).json({ ok: false, message: "Workspace not found" });
       return;
     }
     teamId = parsed;

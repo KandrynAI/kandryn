@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { fetchMyTeam, type TeamMe } from "@/services/api";
+import { fetchMyTeam, type TeamMe, type WorkspaceChoice } from "@/services/api";
 
 interface TeamContextValue {
   team: TeamMe["team"];
@@ -7,6 +7,8 @@ interface TeamContextValue {
   memberCount: number;
   isAdmin: boolean;
   effectiveAuditRetentionDays: number | null;
+  /** Every workspace the person belongs to (TA-8); one entry means no switcher. */
+  workspaces: WorkspaceChoice[];
   loading: boolean;
   refetch: () => void;
 }
@@ -17,6 +19,7 @@ const TeamContext = createContext<TeamContextValue>({
   memberCount: 0,
   isAdmin: false,
   effectiveAuditRetentionDays: null,
+  workspaces: [],
   loading: true,
   refetch: () => {},
 });
@@ -45,6 +48,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
         memberCount: data?.memberCount ?? 0,
         isAdmin: data?.role === "admin",
         effectiveAuditRetentionDays: data?.effectiveAuditRetentionDays ?? null,
+        workspaces: data?.workspaces ?? [],
         loading,
         refetch: load,
       }}

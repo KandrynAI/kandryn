@@ -60,6 +60,9 @@ export async function projectActorFor(
   if (access.shared && (access.role === "admin" || access.role === "member")) {
     return { userId, teamId: access.project.teamId, teamRole: access.role };
   }
+  // Read from the workspace id the row carries, shared or not: for a project
+  // that is not shared this only ever makes a gate stricter for its creator,
+  // since nobody else can reach it (TA-8 keeps every gate as strict).
   return projectActor(userId, access.project.teamId);
 }
 
@@ -104,6 +107,38 @@ export async function hasUnsharedProject(userId: string): Promise<boolean> {
 /** The ids of every project the caller may read. */
 export async function readableProjectIds(userId: string): Promise<number[]> {
   const rows = await db.select({ id: projectsTable.id }).from(projectsTable).where(readableProjectCondition(userId));
+  return rows.map((r) => r.id);
+}
+
+/**
+ * What a LIST shows (TA-8), applied on top of the read rule (never instead of
+ * it): of the projects the caller may read, the shared
+ * projects of their ACTIVE workspace and their own personal projects. A
+ * person in two workspaces sees one at a time and switches between them; the
+ * other workspace's projects are not listed, counted or reported, though each
+ * still opens by its address under the read rule. The same view as
+ * `inDefaultReportView` (reports, TA-6).
+ */
+export function activeViewCondition(userId: string, activeTeamId: number | null): SQL {
+  return or(
+      and(
+        eq(projectsTable.visibility, "team"),
+        isNotNull(projectsTable.teamId),
+        activeTeamId == null ? sql`false` : eq(projectsTable.teamId, activeTeamId),
+      ),
+      and(
+        sql`not (${projectsTable.visibility} = 'team' and ${projectsTable.teamId} is not null)`,
+        eq(projectsTable.userId, userId),
+      ),
+  ) as SQL;
+}
+
+/** The readable projects in the active view: `readableProjectCondition` AND `activeViewCondition`. */
+export async function activeViewProjectIds(userId: string, activeTeamId: number | null): Promise<number[]> {
+  const rows = await db
+    .select({ id: projectsTable.id })
+    .from(projectsTable)
+    .where(and(readableProjectCondition(userId), activeViewCondition(userId, activeTeamId)));
   return rows.map((r) => r.id);
 }
 

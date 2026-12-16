@@ -7,7 +7,7 @@
  * cannot be tested at all.
  */
 
-import type { HelpSection } from "./content.ts";
+import { roleTableText, type HelpSection } from "./content.ts";
 
 /** The project id token a project-scoped href carries until render time. */
 export const PROJECT_TOKEN = "{projectId}";
@@ -31,6 +31,7 @@ export function sectionText(section: HelpSection): string {
   if (section.terms) {
     for (const t of section.terms) parts.push(t.term, t.definition);
   }
+  if (section.roleTable) parts.push(...roleTableText());
   return parts.join(" ").toLowerCase();
 }
 

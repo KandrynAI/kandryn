@@ -4,7 +4,6 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 
 function Icon({ kind }: { kind: TabKind }) {
@@ -37,7 +36,6 @@ function CloseIcon() {
 }
 
 const NEW_VIEWS: { path: string; label: string; kind: TabKind }[] = [
-  { path: "/tasks", label: "Tasks", kind: "tasks" },
   { path: "/repositories", label: "Repositories", kind: "repositories" },
   { path: "/dashboard", label: "Dashboard", kind: "dashboard" },
   { path: "/history", label: "History", kind: "history" },
@@ -133,11 +131,6 @@ export function TabBar() {
                 {v.label}
               </DropdownMenuItem>
             ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => openTab("/tasks/new")}>
-              <span style={{ display: "inline-flex", marginRight: 8, color: "var(--accent-blue)" }}><PlusIcon /></span>
-              New task
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

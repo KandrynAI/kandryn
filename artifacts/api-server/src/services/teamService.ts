@@ -42,7 +42,8 @@ export class TeamError extends Error {
  * statement of intent there is: nobody can create a workspace once they belong
  * to one (create and bootstrap both refuse), so every later membership came
  * from an invite they chose to accept. `id` breaks a tie in `joined_at`, so the
- * answer is stable. No schema change.
+ * answer is stable. Since TA-8 a choice made in the workspace switcher counts
+ * too (team_members.selected_at, 0068).
  */
 export async function getTeamForUser(
   userId: string,
@@ -52,9 +53,45 @@ export async function getTeamForUser(
     .from(teamMembersTable)
     .innerJoin(teamsTable, eq(teamMembersTable.teamId, teamsTable.id))
     .where(eq(teamMembersTable.userId, userId))
-    .orderBy(desc(teamMembersTable.joinedAt), desc(teamMembersTable.id))
+    .orderBy(desc(ACTIVE_ORDER), desc(teamMembersTable.id))
     .limit(1);
   return row ? { team: row.team, role: row.role } : null;
+}
+
+/**
+ * The order that picks the active workspace (TA-8): the latest of when the
+ * person last chose it in the switcher and when they joined it. Joining still
+ * lands a person in the new workspace, and a later choice wins over an earlier
+ * join. Stored on the membership row, so it survives sign-out.
+ */
+const ACTIVE_ORDER = sql`COALESCE(${teamMembersTable.selectedAt}, ${teamMembersTable.joinedAt})`;
+
+/** Every workspace a person belongs to, active first, for the switcher (TA-8). Names and roles only. */
+export async function listWorkspacesForUser(
+  userId: string,
+): Promise<Array<{ id: number; name: string; role: TeamRole; active: boolean }>> {
+  const rows = await db
+    .select({ id: teamsTable.id, name: teamsTable.name, role: teamMembersTable.role })
+    .from(teamMembersTable)
+    .innerJoin(teamsTable, eq(teamMembersTable.teamId, teamsTable.id))
+    .where(eq(teamMembersTable.userId, userId))
+    .orderBy(desc(ACTIVE_ORDER), desc(teamMembersTable.id));
+  return rows.map((r, i) => ({ id: r.id, name: r.name, role: r.role, active: i === 0 }));
+}
+
+/**
+ * Make a workspace the person's active one (TA-8). Only their own membership
+ * row is touched; false when they are not a member, and nothing changes.
+ * Switching carries nothing across: what a request reads follows the active
+ * workspace, and every project, run and credential stays in its own.
+ */
+export async function selectWorkspace(userId: string, teamId: number): Promise<boolean> {
+  const updated = await db
+    .update(teamMembersTable)
+    .set({ selectedAt: new Date() })
+    .where(and(eq(teamMembersTable.userId, userId), eq(teamMembersTable.teamId, teamId)))
+    .returning({ id: teamMembersTable.id });
+  return updated.length > 0;
 }
 
 export async function getUserRole(userId: string, teamId: number): Promise<TeamRole | null> {
@@ -103,7 +140,7 @@ export async function ensureUserHasTeam(userId: string, displayName?: string): P
       .from(teamMembersTable)
       .innerJoin(teamsTable, eq(teamMembersTable.teamId, teamsTable.id))
       .where(eq(teamMembersTable.userId, userId))
-      .orderBy(desc(teamMembersTable.joinedAt), desc(teamMembersTable.id))
+      .orderBy(desc(ACTIVE_ORDER), desc(teamMembersTable.id))
       .limit(1);
     if (row) return row.team;
 

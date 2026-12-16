@@ -214,8 +214,9 @@ export default function AuditTab() {
 
   useEffect(() => {
     fetchAuditActions().then((r) => setActions(r.actions)).catch(() => {});
-    if (teamId != null) runVerify();
-  }, [teamId]);
+    // The chain check covers the whole workspace, so it is an admin's (TA-8).
+    if (teamId != null && isAdmin) runVerify();
+  }, [teamId, isAdmin]);
 
   const load = async (reset = false) => {
     setLoading(true);
@@ -226,6 +227,7 @@ export default function AuditTab() {
         person: memberId || undefined,
         before: reset ? undefined : before,
         limit: 50,
+        mine: !isAdmin,
       });
       setItems((prev) => (reset ? res.items : [...prev, ...res.items]));
       setPeople(res.people ?? []);
@@ -242,14 +244,22 @@ export default function AuditTab() {
   useEffect(() => {
     load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [days, action, memberId]);
+  }, [days, action, memberId, isAdmin]);
 
-  if (!team || !isAdmin) return null;
+  // Members see the entries about their own personal projects; admins see the
+  // workspace and its shared projects as well (TA-8). The server decides.
+  if (!team) return null;
 
   const ranges = team.plan === "enterprise" ? [7, 30, 90, 365] : [7, 30, 90];
 
   return (
     <div>
+      {!isAdmin && (
+        <p className="mb-3 text-[13px] text-muted-foreground">
+          Activity on your personal projects. An admin of {team.name} sees the workspace&apos;s activity.
+        </p>
+      )}
+      {isAdmin && (
       <nav style={{ display: "flex", gap: 6, marginBottom: 12 }}>
         <button
           type="button"
@@ -266,7 +276,8 @@ export default function AuditTab() {
           Decisions
         </button>
       </nav>
-      {view === "decisions" ? <SequenceDecisions /> : null}
+      )}
+      {isAdmin && view === "decisions" ? <SequenceDecisions /> : null}
       <div style={{ display: view === "log" ? undefined : "none" }}>
       <style>{`
         .al-pill { font-size: var(--fs-sm); font-weight: 500; padding: 4px 11px; border-radius: 6px;
@@ -296,7 +307,8 @@ export default function AuditTab() {
         </div>
       )}
 
-      {/* Tamper-evidence (governance item 7) */}
+      {/* Tamper-evidence (governance item 7): the whole chain, admins only */}
+      {isAdmin && (
       <div
         className="mb-4 flex items-center gap-3 rounded"
         style={{
@@ -327,6 +339,7 @@ export default function AuditTab() {
           {verifying ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />} Re-check
         </button>
       </div>
+      )}
 
       {/* Filter bar */}
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
@@ -343,13 +356,15 @@ export default function AuditTab() {
             <option key={a} value={a}>{actionLabel(a)}</option>
           ))}
         </select>
+        {isAdmin && (
         <select className="al-select" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
           <option value="">All members</option>
           {people.map((m) => (
             <option key={m.key} value={m.key}>{m.name}</option>
           ))}
         </select>
-        <button className="al-export" style={{ marginLeft: "auto" }} onClick={() => window.open(auditLogCsvUrl(days), "_blank")}>
+        )}
+        <button className="al-export" style={{ marginLeft: "auto" }} onClick={() => window.open(auditLogCsvUrl(days, !isAdmin), "_blank")}>
           <Download size={13} /> Export CSV
         </button>
       </div>

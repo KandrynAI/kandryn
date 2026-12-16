@@ -70,6 +70,8 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /integrations/jira/links": "own",
   "DELETE /integrations/jira/links/:id": "own",
   "GET /teams/me": "own",
+  // The caller's own memberships (TA-8).
+  "POST /teams/switch": "own",
   "POST /teams": "own",
   "POST /teams/bootstrap": "own",
   "POST /invites/lookup": "own",
@@ -172,6 +174,9 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "POST /review-findings/:id/acknowledge": "project-write",
 
   // --- workspace admin ---
+  // The rows about the caller's own personal projects (TA-8, auditVisibleCondition).
+  "GET /audit/mine": "own",
+  "GET /audit/mine/export.csv": "own",
   "GET /audit": "admin",
   "GET /audit/export.csv": "admin",
   // A fixed list of action names for the filter, no tenant data.
@@ -201,6 +206,8 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /repositories/:repoId/stack": "admin",
   "PATCH /projects/:id": "admin",
   "DELETE /projects/:id": "admin",
+  // A personal project's creator, an admin of the target workspace (TA-8).
+  "POST /projects/:id/move-to-workspace": "admin",
   "POST /projects/:id/knowledge/uploads": "admin",
   "POST /projects/:id/knowledge/uploads/:sourceId/complete": "admin",
   "PATCH /projects/:id/knowledge/:sourceId": "admin",
