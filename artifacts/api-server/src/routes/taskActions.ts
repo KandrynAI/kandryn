@@ -267,12 +267,17 @@ router.post("/tasks/:taskId/commit", async (req, res): Promise<void> => {
     return;
   }
 
-  await gitService.createBranch(String(task.id));
+  // One read of the default branch head, and the branch and the commit built
+  // on exactly that commit, as the project flow does (commitAtHead). This path
+  // writes the whole file the browser sent, so there is no edit to re-match.
+  const head = await gitService.defaultBranchHead();
+  await gitService.createBranch(String(task.id), head);
 
   const commitHash = await gitService.commitChanges({
     branchName,
     message: body.data.commitMessage,
     files: [{ path: body.data.filePath, content: body.data.code }],
+    baseSha: head,
   });
 
   const prUrl = await gitService.createPullRequest({

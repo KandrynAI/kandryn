@@ -103,6 +103,8 @@ export const RUN_FAILURE_REASONS = [
   "repo_unconfigured",
   "work_item_missing",
   "git_auth",
+  "commit_create_exists",
+  "commit_head_moved",
   "unknown",
 ] as const;
 export type RunFailureReason = (typeof RUN_FAILURE_REASONS)[number];

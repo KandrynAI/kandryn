@@ -23,7 +23,7 @@ import { ensureUserHasTeam } from "../services/teamService.js";
 import { projectAccess, readableProjectCondition } from "../services/access.js";
 import { decideProjectAccess, projectCapabilities } from "../services/accessCore.js";
 import { displayName } from "../services/runClaims.js";
-import { boardOverlaps, type OverlapView } from "../services/overlapService.js";
+import { boardOverlaps, type BoardItemOverlaps } from "../services/overlapService.js";
 
 const router: IRouter = Router();
 
@@ -724,14 +724,19 @@ router.get("/projects/:id/work-items", async (req, res): Promise<void> => {
   }
   // Files this item's runs share with other runs on the same repository.
   // Information only, from what Kandryn stores; a failure leaves the board as it was.
-  let overlaps = new Map<number, OverlapView[]>();
+  let overlaps = new Map<number, BoardItemOverlaps>();
   try {
     overlaps = await boardOverlaps(req.userId, access.project.id);
   } catch (err) {
     req.log.warn({ err, projectId: access.project.id }, "Board file overlap check failed");
   }
   res.json(
-    items.map((t) => ({ ...t, activeRun: activeByItem.get(t.id) ?? null, overlaps: overlaps.get(t.id) ?? [] })),
+    items.map((t) => ({
+      ...t,
+      activeRun: activeByItem.get(t.id) ?? null,
+      overlaps: overlaps.get(t.id)?.shown ?? [],
+      moreOverlaps: overlaps.get(t.id)?.more ?? 0,
+    })),
   );
 });
 

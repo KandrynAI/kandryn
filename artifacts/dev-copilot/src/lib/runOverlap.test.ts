@@ -10,6 +10,7 @@ import {
   overlapItemLabel,
   overlapMeta,
   overlapTooltip,
+  overlapMoreRuns,
   regenerateFiles,
 } from "./runOverlap.ts";
 import type { RunOverlap, RunPlan } from "../services/api.ts";
@@ -89,4 +90,15 @@ test("Regenerate re-submits the current plan unchanged", () => {
   assert.equal(regenerateFiles(null), null);
   assert.equal(regenerateFiles({ ...plan, status: "failed" } as RunPlan), null);
   assert.equal(regenerateFiles({ ...plan, files: [] } as RunPlan), null);
+});
+
+test("the board's capped list counts the rest in words, and the tooltip says it too", () => {
+  assert.equal(overlapMoreRuns(0), null);
+  assert.equal(overlapMoreRuns(undefined), null);
+  assert.equal(overlapMoreRuns(-3), null);
+  assert.equal(overlapMoreRuns(1), "and 1 more run. Open a run to see them all.");
+  assert.equal(overlapMoreRuns(15), "and 15 more runs. Open a run to see them all.");
+  const t = overlapTooltip([overlap()], 15);
+  assert.match(t, /and 15 more runs/);
+  assert.doesNotMatch(overlapTooltip([overlap()]), /more run/);
 });

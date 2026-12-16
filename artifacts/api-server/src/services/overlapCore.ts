@@ -100,7 +100,7 @@ export interface Overlap<E extends OverlapEntry> {
   sharedFiles: string[];
 }
 
-const STATE_ORDER: Record<OverlapState, number> = { running: 0, parked: 1, awaiting_commit: 2, pull_request: 3 };
+export const STATE_ORDER: Record<OverlapState, number> = { running: 0, parked: 1, awaiting_commit: 2, pull_request: 3 };
 
 /**
  * The other runs on the same repository that share at least one file with

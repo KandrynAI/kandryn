@@ -165,7 +165,7 @@ function PanelInner({ item, onClose, onRun, onSchedule, canAct }: WorkItemPanelP
           </div>
 
           {/* Other runs on the repository that change the same files (never a gate). */}
-          <OverlapNote overlaps={item.overlaps} compact />
+          <OverlapNote overlaps={item.overlaps} more={item.moreOverlaps} compact />
 
           {hr}
 

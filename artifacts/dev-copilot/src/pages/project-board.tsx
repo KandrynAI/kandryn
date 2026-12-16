@@ -521,8 +521,8 @@ function WorkItemCard({
             changes. Amber, information only; the detail is in the panel. */}
         {hasOverlaps(item.overlaps) && (
           <span
-            title={overlapTooltip(item.overlaps)}
-            aria-label={overlapTooltip(item.overlaps)}
+            title={overlapTooltip(item.overlaps, item.moreOverlaps)}
+            aria-label={overlapTooltip(item.overlaps, item.moreOverlaps)}
             style={{
               marginLeft: waitsOn.length > 0 ? 0 : "auto",
               display: "inline-flex",

@@ -265,6 +265,8 @@ async function main() {
   const projectsRouter = (await import("../../src/routes/projects.js")).default;
   const workItemsRouter = (await import("../../src/routes/workItems.js")).default;
   const runsRouter = (await import("../../src/routes/runs.js")).default;
+  const reviewRouter = (await import("../../src/routes/review.js")).default;
+  const baselineRouter = (await import("../../src/routes/baseline.js")).default;
   await cleanup();
 
   const [teamA] = await db.insert(teamsTable).values({ name: `${P}A`, ownerUserId: U.adminA, allowPersonalCredentials: true }).returning();
@@ -307,7 +309,7 @@ async function main() {
       next();
     }, next);
   });
-  for (const r of [projectsRouter, workItemsRouter, runsRouter]) app.use(r);
+  for (const r of [projectsRouter, workItemsRouter, runsRouter, reviewRouter, baselineRouter]) app.use(r);
   app.use((err: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(typeof err.status === "number" ? err.status : 500).json({ error: err.name });
   });
@@ -505,6 +507,94 @@ async function main() {
     // A viewer who cannot read the project gets nothing at all.
     const outsider = await call(U.adminB, "GET", `/projects/${PA.project.id}/work-items`);
     check("k. a viewer who cannot read the project gets not found", outsider.status === 404, `${outsider.status}`);
+
+    // ---- l. the board carries at most 5 overlapping runs and 5 files each (RUN SAFETY 2 b) ---------------
+    await db.delete(runsTable).where(inArray(runsTable.projectId, [PA.project.id, PB.project.id, PP.project.id]));
+    const many = ["a", "b", "c", "d", "e", "f", "g"].map((x) => ({ op: "edit" as const, filePath: `src/many/${x}.ts`, hunks: [] }));
+    const extra = await db
+      .insert(tasksTable)
+      .values(
+        Array.from({ length: 20 }, (_, n) => ({
+          userId: U.adminA,
+          projectId: PA.project.id,
+          repositoryId: PA.repo.id,
+          externalId: `PA-X${n + 1}`,
+          source: "manual",
+          type: "task",
+          itemType: "task" as const,
+          title: `PA extra ${n + 1}`,
+          status: "open",
+          priority: "medium",
+        })),
+      )
+      .returning();
+    const PAX: Seeded = { ...PA, items: [...PA.items, ...extra] };
+    const lTarget = await seedRun(PAX, 0, U.starter, many);
+    const lReadable: number[] = [];
+    for (let n = 0; n < 20; n++) lReadable.push((await seedRun(PAX, 8 + n, U.starter, many)).run.id);
+    // Runs the viewer cannot read, on the same repository: B's shared project and the unshared one.
+    const lHidden: number[] = [];
+    for (let n = 1; n < 5; n++) lHidden.push((await seedRun(PB, n, U.adminB, many)).run.id);
+    for (let n = 1; n < 4; n++) lHidden.push((await seedRun(PP, n, U.starter, many)).run.id);
+    clearOverlapSnapshots();
+    type CappedItem = { id: number; overlaps: Array<{ runId: number; sharedFiles: string[]; moreFiles: number }>; moreOverlaps: number };
+    const lBoard = await call(U.other, "GET", `/projects/${PA.project.id}/work-items`);
+    const lItem = (lBoard.body as unknown as CappedItem[]).find((i) => i.id === PA.items[0].id);
+    check(
+      "l. a board item with 20 overlapping runs carries 5 and counts the other 15",
+      lItem?.overlaps.length === 5 && lItem.moreOverlaps === 15,
+      `${lItem?.overlaps.length} carried, ${lItem?.moreOverlaps} more`,
+    );
+    check(
+      "l. each carried run lists 5 files and counts the rest",
+      !!lItem && lItem.overlaps.every((o) => o.sharedFiles.length === 5 && o.moreFiles === 2),
+      JSON.stringify(lItem?.overlaps.map((o) => [o.sharedFiles.length, o.moreFiles])),
+    );
+    check(
+      "l. the carried runs and the count never include a run the viewer cannot read",
+      !!lItem && lItem.overlaps.every((o) => lReadable.includes(o.runId)) && !lBoard.text.includes("PB item") && !lBoard.text.includes("Bea Admin"),
+      `${lHidden.length} hidden runs seeded`,
+    );
+    check(
+      "l. the carried five are the newest",
+      !!lItem && JSON.stringify(lItem.overlaps.map((o) => o.runId)) === JSON.stringify([...lReadable].sort((a, b) => b - a).slice(0, 5)),
+    );
+    const lRun = await call(U.other, "GET", `/runs/${lTarget.run.id}`);
+    const lFull = (lRun.body.overlaps ?? []) as Array<{ runId: number; sharedFiles: string[] }>;
+    check(
+      "l. the run page keeps the full list: all 20, every file",
+      lFull.length === 20 && lFull.every((o) => o.sharedFiles.length === 7),
+      `${lFull.length} runs`,
+    );
+
+    // ---- m. code review and baseline scans read the role in the PROJECT's workspace (RUN SAFETY 2 c) -----
+    // dual: admin of A, member of B, active in B. other: member of A. adminB: admin of B only.
+    const dualReview = await call(U.dual, "GET", `/repositories/${PA.repo.id}/review`);
+    const dualBaseline = await call(U.dual, "GET", `/repositories/${PA.repo.id}/baseline`);
+    check(
+      "m. an admin of the project's workspace, active in another, may run both scans",
+      dualReview.body.canReview === true && dualBaseline.body.canScan === true,
+      `review ${dualReview.status} ${dualReview.body.canReview}, baseline ${dualBaseline.status} ${dualBaseline.body.canScan}`,
+    );
+    const memberReview = await call(U.other, "GET", `/repositories/${PA.repo.id}/review`);
+    const memberBaseline = await call(U.other, "GET", `/repositories/${PA.repo.id}/baseline`);
+    check(
+      "m. a member of the project's workspace may not",
+      memberReview.body.canReview === false && memberBaseline.body.canScan === false,
+    );
+    const memberStartReview = await call(U.other, "POST", `/repositories/${PA.repo.id}/review`, { acknowledgedFileCount: 1 });
+    const memberStartScan = await call(U.other, "POST", `/repositories/${PA.repo.id}/baseline`, { acknowledgedFileCount: 1 });
+    check(
+      "m. the server refuses a member's start, whatever the screen shows",
+      memberStartReview.status === 403 && memberStartScan.status === 403,
+      `${memberStartReview.status}/${memberStartScan.status}`,
+    );
+    // An admin of B, where the dual member is active, is nothing on A's repository.
+    const bAdminReview = await call(U.adminB, "GET", `/repositories/${PA.repo.id}/review`);
+    check("m. an admin of another workspace cannot even read it", bAdminReview.status === 404, `${bAdminReview.status}`);
+    // And dual on B's repository, where they are only a member: refused.
+    const dualOnB = await call(U.dual, "GET", `/repositories/${PB.repo.id}/review`);
+    check("m. the same person on their active workspace's repository, as a member: refused", dualOnB.body.canReview === false, `${dualOnB.status}`);
   } finally {
     server.close();
     await cleanup();

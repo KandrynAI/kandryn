@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DATA_ALLOWLIST,
+  failureReason,
   prepareEvent,
   runbookSectionCode,
   sanitizeData,
@@ -316,4 +317,18 @@ test("timelineAgent maps the suggestion agents and never guesses", () => {
   assert.equal(timelineAgent("copilot"), "fovea");
   assert.equal(timelineAgent("aegis"), "aegis");
   assert.equal(timelineAgent("something-new"), "system");
+});
+
+test("the two commit refusals reach the timeline with their own wording, not as unknown", async () => {
+  const { FAILURE_COPY } = await import("./failureCopy.js");
+  const created = new Error(FAILURE_COPY.commit_create_exists.sentence);
+  const moved = new Error(FAILURE_COPY.commit_head_moved.sentence);
+  assert.equal(failureReason(created), "commit_create_exists");
+  assert.equal(failureReason(moved), "commit_head_moved");
+  const createdEvent = prepareEvent({ agent: "system", type: "run.failed", data: { reason: failureReason(created), stage: "commit" } });
+  const movedEvent = prepareEvent({ agent: "system", type: "run.failed", data: { reason: failureReason(moved), stage: "commit" } });
+  assert.ok(createdEvent && movedEvent);
+  assert.match(createdEvent.summary, /a file this change creates now exists in the repository, so nothing was committed/);
+  assert.match(movedEvent.summary, /the default branch changed while the commit was being prepared, so nothing was written/);
+  for (const e of [createdEvent, movedEvent]) assert.doesNotMatch(e.summary, /see the run error/);
 });

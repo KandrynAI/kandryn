@@ -24,7 +24,7 @@ import {
 } from "@workspace/db";
 import { readableProjectCondition } from "./access.js";
 import { displayName } from "./runClaims.js";
-import { findOverlaps, overlapState, repoKey, type OverlapEntry, type OverlapState } from "./overlapCore.js";
+import { findOverlaps, overlapState, repoKey, STATE_ORDER, type OverlapEntry, type OverlapState } from "./overlapCore.js";
 
 /** What the page is told about one other run. Display names only. */
 export interface OverlapView {
@@ -40,6 +40,14 @@ export interface OverlapView {
 
 /** At most this many shared paths are listed per run; the rest are counted. */
 export const OVERLAP_FILES_SHOWN = 10;
+/**
+ * The board carries less per item than the run page: at most this many other
+ * runs, newest first within the most pressing state, and this many files
+ * each. The rest are counted (`moreOverlaps`, `moreFiles`); the run page keeps
+ * the full list.
+ */
+export const BOARD_OVERLAPS_SHOWN = 5;
+export const BOARD_FILES_SHOWN = 5;
 /** The newest runs considered on a repository. Older ones are long settled. */
 const RUN_LIMIT = 300;
 /** The most runs one board snapshot reads, across every project on the repository. */
@@ -203,15 +211,19 @@ async function loadEntries(
   }));
 }
 
-async function toView(o: { entry: LoadedEntry; sharedFiles: string[] }, viewerId: string): Promise<OverlapView> {
+async function toView(
+  o: { entry: LoadedEntry; sharedFiles: string[] },
+  viewerId: string,
+  filesShown = OVERLAP_FILES_SHOWN,
+): Promise<OverlapView> {
   return {
     runId: o.entry.runId,
     workItem: o.entry.item,
     startedBy: await displayName(o.entry.starter),
     startedByMe: o.entry.starter === viewerId,
     state: o.entry.state!,
-    sharedFiles: o.sharedFiles.slice(0, OVERLAP_FILES_SHOWN),
-    moreFiles: Math.max(0, o.sharedFiles.length - OVERLAP_FILES_SHOWN),
+    sharedFiles: o.sharedFiles.slice(0, filesShown),
+    moreFiles: Math.max(0, o.sharedFiles.length - filesShown),
   };
 }
 
@@ -308,7 +320,13 @@ function repositorySnapshot(seed: { id: number; url: string | null }, now: Date)
  * snapshot; which of those runs this viewer may see is decided here, on every
  * request, by the same readable-project rule the run page uses.
  */
-export async function boardOverlaps(viewerId: string, projectId: number, now = new Date()): Promise<Map<number, OverlapView[]>> {
+/** One board item's overlaps: the runs carried, and how many more readable runs there are. */
+export interface BoardItemOverlaps {
+  shown: OverlapView[];
+  more: number;
+}
+
+export async function boardOverlaps(viewerId: string, projectId: number, now = new Date()): Promise<Map<number, BoardItemOverlaps>> {
   const readable = await readableProjectIds(viewerId);
   if (!readable.has(projectId)) return new Map();
   const own = await db
@@ -331,14 +349,19 @@ export async function boardOverlaps(viewerId: string, projectId: number, now = n
       }
     }
   }
-  const out = new Map<number, OverlapView[]>();
+  // Capped before any name is looked up. Every run counted here already passed
+  // the readable filter above, so `more` never counts a run the viewer cannot read.
+  const out = new Map<number, BoardItemOverlaps>();
   for (const [itemId, others] of byItem) {
-    out.set(
-      itemId,
-      await Promise.all(
-        [...others.values()].map((o) => toView({ entry: o.entry, sharedFiles: [...o.sharedFiles].sort() }, viewerId)),
-      ),
+    const ordered = [...others.values()].sort(
+      (a, b) => STATE_ORDER[a.entry.state!] - STATE_ORDER[b.entry.state!] || b.entry.runId - a.entry.runId,
     );
+    const shown = await Promise.all(
+      ordered
+        .slice(0, BOARD_OVERLAPS_SHOWN)
+        .map((o) => toView({ entry: o.entry, sharedFiles: [...o.sharedFiles].sort() }, viewerId, BOARD_FILES_SHOWN)),
+    );
+    out.set(itemId, { shown, more: Math.max(0, ordered.length - BOARD_OVERLAPS_SHOWN) });
   }
   return out;
 }

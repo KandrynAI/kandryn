@@ -703,6 +703,64 @@ router.get("/runs/:id/events", async (req, res): Promise<void> => {
 });
 
 // ---------------------------------------------------------------------------
+// Starting a queued run inside the request that asks for it.
+//
+// The claim is a conditional UPDATE: of any number of requests asking to start
+// the same queued run (a double-click, two tabs, an approval and an older
+// browser's follow-up), one moves it to `running` and does the work; the rest
+// find it no longer queued and do nothing. Shared by /execute, by approving a
+// parked plan and by /plan/regenerate and editing a plan, so a run is started
+// by exactly one of them.
+// ---------------------------------------------------------------------------
+
+/** Claim a queued run and execute it here. False when it was not queued (someone else started it). */
+async function startQueuedRun(runId: number): Promise<boolean> {
+  const claimed = await db
+    .update(runsTable)
+    .set({ status: "running", startedAt: new Date() })
+    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "queued")))
+    .returning({ approvedByUserId: runsTable.approvedByUserId });
+  if (claimed.length === 0) return false;
+  // An approved run resumes its parked plan: generate against exactly what the
+  // human approved, without re-planning and without re-entering the gate it just
+  // came out of. `approvedByUserId` is set only by a plan decision, and nothing
+  // returns a run to `queued` afterwards, so it cannot mis-fire on a fresh run.
+  await executeRun(runId, { reusePlan: claimed[0].approvedByUserId != null });
+  return true;
+}
+
+/**
+ * Claim a queued regeneration (a revised plan) and run it here, then release
+ * the regeneration claim the edit took (TA-5). `started` is false when it was
+ * not queued: whoever started it releases the claim.
+ */
+async function startQueuedRegeneration(runId: number): Promise<{ started: boolean; error?: RunError }> {
+  const claimed = await db
+    .update(runsTable)
+    .set({ status: "running", startedAt: new Date() })
+    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "queued")))
+    .returning({ id: runsTable.id });
+  if (claimed.length === 0) return { started: false };
+  try {
+    await regenerateCurrentPlan(runId);
+    return { started: true };
+  } catch (err) {
+    if (err instanceof RunError) {
+      // The claim already moved the row to `running`; end it so the run does
+      // not sit there until the stuck sweep reaps it.
+      await db
+        .update(runsTable)
+        .set({ status: "failed", finishedAt: new Date(), error: err.message })
+        .where(eq(runsTable.id, runId));
+      return { started: true, error: err };
+    }
+    throw err;
+  } finally {
+    await releaseRunActionAny(runId, "regenerate");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // POST /runs/:id/execute — execute a queued run
 //
 // A manual run used to be awaited inside POST /work-items/:id/runs, which held
@@ -729,23 +787,12 @@ router.post("/runs/:id/execute", async (req, res): Promise<void> => {
   if (!found) return;
   const { run } = found;
 
-  const claimed = await db
-    .update(runsTable)
-    .set({ status: "running", startedAt: new Date() })
-    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "queued")))
-    .returning({ id: runsTable.id });
-  if (claimed.length === 0) {
+  if (!(await startQueuedRun(runId))) {
     // Already running, already finished, scheduled, parked or canceled. Not an
     // error: the caller wanted it executed and it is being, or has been.
     res.status(202).json({ status: run.status });
     return;
   }
-
-  // An approved run resumes its parked plan: generate against exactly what the
-  // human approved, without re-planning and without re-entering the gate it just
-  // came out of. `approvedByUserId` is set only by approvePlan, and nothing
-  // returns a run to `queued` afterwards, so it cannot mis-fire on a fresh run.
-  await executeRun(runId, { reusePlan: run.approvedByUserId != null });
 
   const [finished] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
   const suggestions = await db
@@ -852,7 +899,21 @@ router.post("/runs/:id/plan/revise", async (req, res): Promise<void> => {
         userAgent: req.headers["user-agent"],
       });
     }
-    res.status(202).json({ planId: result.planId, revision: result.revision });
+    // The edit starts the regeneration itself, inside this request (run
+    // safety 2, item a): a browser closed after saving no longer leaves the
+    // run queued for a second request that never comes. An older browser's
+    // follow-up /plan/regenerate finds it running and does nothing.
+    const regen = await startQueuedRegeneration(params.data.id);
+    if (regen.error) {
+      res.status(regen.error.status).json({ error: regen.error.message, planId: result.planId, revision: result.revision });
+      return;
+    }
+    if (!regen.started) {
+      res.status(202).json({ planId: result.planId, revision: result.revision });
+      return;
+    }
+    const [after] = await db.select({ status: runsTable.status }).from(runsTable).where(eq(runsTable.id, params.data.id));
+    res.status(200).json({ planId: result.planId, revision: result.revision, status: after?.status });
   } catch (err) {
     if (err instanceof RunError) {
       res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
@@ -865,10 +926,10 @@ router.post("/runs/:id/plan/revise", async (req, res): Promise<void> => {
 // ---------------------------------------------------------------------------
 // POST /runs/:id/plan/regenerate — run the regeneration /plan/revise queued
 //
-// Split out of /plan/revise for the same reason /execute is split out of run
-// creation: generation started after a response has been sent does not survive
-// on serverless. The client fires this without awaiting it, and the claim is
-// conditional, so a double-click regenerates once.
+// /plan/revise now starts the regeneration itself (run safety 2), so the
+// current app no longer calls this. It stays for a browser still running the
+// older app, which follows a revise with this call: the claim is conditional,
+// so it finds the run already started and does nothing.
 // ---------------------------------------------------------------------------
 router.post("/runs/:id/plan/regenerate", async (req, res): Promise<void> => {
   const params = IdParam.safeParse(req.params);
@@ -883,33 +944,14 @@ router.post("/runs/:id/plan/regenerate", async (req, res): Promise<void> => {
   if (!found) return;
   const { run } = found;
 
-  const claimed = await db
-    .update(runsTable)
-    .set({ status: "running", startedAt: new Date() })
-    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "queued")))
-    .returning({ id: runsTable.id });
-  if (claimed.length === 0) {
+  const regen = await startQueuedRegeneration(runId);
+  if (!regen.started) {
     res.status(202).json({ status: run.status });
     return;
   }
-
-  try {
-    await regenerateCurrentPlan(runId);
-  } catch (err) {
-    if (err instanceof RunError) {
-      // The claim already moved the row to `running`; put it back so the run
-      // does not sit there until the stuck sweep reaps it.
-      await db
-        .update(runsTable)
-        .set({ status: "failed", finishedAt: new Date(), error: err.message })
-        .where(eq(runsTable.id, runId));
-      res.status(err.status).json({ error: err.message });
-      return;
-    }
-    throw err;
-  } finally {
-    // The regeneration claim /plan/revise took (TA-5) ends with the work.
-    await releaseRunActionAny(runId, "regenerate");
+  if (regen.error) {
+    res.status(regen.error.status).json({ error: regen.error.message });
+    return;
   }
 
   const [finished] = await db.select({ status: runsTable.status }).from(runsTable).where(eq(runsTable.id, runId));
@@ -954,7 +996,6 @@ router.post("/runs/:id/plan/approve", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(202).json({ status: "generating" });
   } catch (err) {
     if (err instanceof RunError) {
       res.status(err.status).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
@@ -962,6 +1003,20 @@ router.post("/runs/:id/plan/approve", async (req, res): Promise<void> => {
     }
     throw err;
   }
+  // Approval is the instruction to proceed, so the server starts the run here,
+  // in the request that recorded it (run safety 2, item a). The browser used
+  // to send a second request for the start, and a tab closed in between left
+  // the run queued until the dispatcher released it ten minutes later. The
+  // claim is conditional, so a second approval (refused above) or an older
+  // browser's follow-up /execute cannot start it again. If this invocation
+  // dies between the decision and the claim, the dispatcher's release of
+  // decided runs nobody started is still the backstop.
+  if (!(await startQueuedRun(params.data.id))) {
+    res.status(202).json({ status: "generating" });
+    return;
+  }
+  const [after] = await db.select({ status: runsTable.status }).from(runsTable).where(eq(runsTable.id, params.data.id));
+  res.status(200).json({ status: after?.status });
 });
 
 router.post("/runs/:id/plan/reject", async (req, res): Promise<void> => {

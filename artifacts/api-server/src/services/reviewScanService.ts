@@ -12,6 +12,7 @@ import { RunError } from "./runService.js";
 import { credentialProjectForRepository, credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
 import { GitService } from "./gitService.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { projectActor } from "./access.js";
 import * as audit from "./auditService.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { actualCostUsd } from "./baselineScanCore.js";
@@ -86,9 +87,19 @@ export function canRunReview(
   return { allowed: true, reason: null };
 }
 
+/**
+ * The actor as the PROJECT's workspace sees them: their role there, never the
+ * role in whichever workspace they happen to be active in. A person who is an
+ * admin of this project's workspace but active in another is still its admin;
+ * an admin of another workspace is nothing here.
+ */
+async function scopedActor(actor: ReviewActor, target: ScanTarget): Promise<ReviewActor> {
+  return projectActor(actor.userId, target.project?.teamId ?? null);
+}
+
 export async function loadReviewTarget(repositoryId: number, actor: ReviewActor) {
   const target = await loadTarget(repositoryId);
-  return { target, gate: canRunReview(actor, target) };
+  return { target, gate: canRunReview(await scopedActor(actor, target), target) };
 }
 
 /** A one-line stack description for the prompt; the profile shape is loose by design. */
@@ -140,7 +151,7 @@ export async function startReview(
   pathPrefix: string | null = null,
 ): Promise<ReviewScan> {
   const target = await loadTarget(repositoryId);
-  const gate = canRunReview(actor, target);
+  const gate = canRunReview(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 
   const [active] = await db

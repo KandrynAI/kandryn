@@ -1,3 +1,4 @@
+import { waitForDecision, type DecisionOutcome } from '@/lib/decisionWait';
 import type { StackProfile } from '@/components/dc';
 import type { RunEventDTO } from '../../../../shared/types/runEvent';
 import type { RepoSetupChoice } from '../../../../shared/types/repoSetup';
@@ -302,6 +303,8 @@ export interface WorkItem {
   activeRun?: ActiveRun | null;
   /** Other runs on the same repository that change the same files as this item's runs. Board list only. */
   overlaps?: RunOverlap[];
+  /** Further overlapping runs the board counted but did not carry (at most five are carried). Board list only. */
+  moreOverlaps?: number;
 }
 
 /**
@@ -942,41 +945,36 @@ export function fetchRunTree(runId: number): Promise<{ paths: string[] }> {
   return request<{ paths: string[] }>(`/api/runs/${runId}/tree`);
 }
 
-/** Start the regeneration that `reviseRunPlan` queued. */
-function regeneratePlanNow(runId: number): Promise<unknown> {
-  return request<unknown>(`/api/runs/${runId}/plan/regenerate`, { method: 'POST' });
-}
-
 /**
- * Apply plan edits → new revision → start the regeneration (Phase 2 PR3).
+ * Apply plan edits → new revision → regeneration (Phase 2 PR3).
  *
- * The start is a second call for the same reason `startRunNow` makes one: the
- * server cannot keep generating after it has answered. Paired here so no caller
- * can revise a plan and leave it queued, and fired without awaiting — the run
- * row is the source of truth, so a response nobody reads loses nothing.
+ * The server starts the regeneration itself, inside this request (run safety
+ * 2), so the request answers only when it is done and the browser sends no
+ * follow-up. This waits for the answer or for the run to show it has started,
+ * whichever comes first; a refusal is thrown. `revision` is null when the run
+ * started before the answer arrived.
  */
-export async function reviseRunPlan(runId: number, files: RevisionFileInput[]): Promise<{ planId: number; revision: number }> {
-  const res = await request<{ planId: number; revision: number }>(`/api/runs/${runId}/plan/revise`, {
+export async function reviseRunPlan(runId: number, files: RevisionFileInput[]): Promise<{ revision: number | null; outcome: DecisionOutcome<unknown>['kind'] }> {
+  const sent = request<{ planId: number; revision: number }>(`/api/runs/${runId}/plan/revise`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ files }),
   });
-  void regeneratePlanNow(runId).catch(() => {});
-  return res;
+  const out = await waitForDecision(sent, async () => ['queued', 'running'].includes((await fetchRun(runId)).run.status));
+  return { revision: out.kind === 'answered' ? out.value.revision : null, outcome: out.kind };
 }
 
 /**
  * Approve a parked (awaiting_review) plan → generate as-is (Phase 4).
  *
- * Approval and the start it triggers are paired here for the same reason
- * `reviseRunPlan` pairs its own. The run is left `queued` by the approve call,
- * which the run page already renders as in progress, so the parked banner
- * clears on the refetch whether or not the start has been claimed yet.
+ * The server starts the run in the approving request (run safety 2), so there
+ * is no second request for a closed tab to lose. This waits for the answer or
+ * for the run to leave review, whichever comes first; a refusal is thrown.
  */
-export async function approveRunPlan(runId: number): Promise<{ status: string }> {
-  const res = await request<{ status: string }>(`/api/runs/${runId}/plan/approve`, { method: 'POST' });
-  void executeRunNow(runId).catch(() => {});
-  return res;
+export async function approveRunPlan(runId: number): Promise<DecisionOutcome<unknown>['kind']> {
+  const sent = request<{ status: string }>(`/api/runs/${runId}/plan/approve`, { method: 'POST' });
+  const out = await waitForDecision(sent, async () => (await fetchRun(runId)).run.status !== 'awaiting_review');
+  return out.kind;
 }
 
 /**

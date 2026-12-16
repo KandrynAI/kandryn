@@ -98,7 +98,10 @@ export function EditPlanDialog({
     setSaving(true);
     try {
       const res = await reviseRunPlan(runId, rows);
-      toast({ title: `Plan revision ${res.revision} — regenerating`, description: "The agents are re-running against the edited plan." });
+      toast({
+        title: res.revision != null ? `Plan revision ${res.revision} — regenerating` : res.outcome === "pending" ? "Plan saved." : "Plan saved. Regenerating.",
+        description: "The agents are re-running against the edited plan.",
+      });
       onOpenChange(false);
       onSaved();
     } catch (err) {

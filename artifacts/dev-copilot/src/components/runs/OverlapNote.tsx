@@ -9,6 +9,7 @@ import {
   overlapIntro,
   overlapItemLabel,
   overlapMeta,
+  overlapMoreRuns,
 } from "@/lib/runOverlap";
 
 /**
@@ -16,8 +17,18 @@ import {
  * files. Amber, never red, and never a gate: nothing on this note disables
  * anything. Renders nothing when the list is empty.
  */
-export function OverlapNote({ overlaps, compact = false }: { overlaps: RunOverlap[] | null | undefined; compact?: boolean }) {
+export function OverlapNote({
+  overlaps,
+  compact = false,
+  more = 0,
+}: {
+  overlaps: RunOverlap[] | null | undefined;
+  compact?: boolean;
+  /** Further runs the board counted but did not carry. The run page passes none. */
+  more?: number;
+}) {
   if (!hasOverlaps(overlaps)) return null;
+  const rest = overlapMoreRuns(more);
   return (
     <section
       aria-label={OVERLAP_TITLE}
@@ -33,7 +44,7 @@ export function OverlapNote({ overlaps, compact = false }: { overlaps: RunOverla
         <AlertTriangle size={14} aria-hidden style={{ color: "var(--c-amber)", flexShrink: 0 }} />
         <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>{OVERLAP_TITLE}</span>
       </div>
-      <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", margin: "4px 0 0", lineHeight: 1.5 }}>{overlapIntro(overlaps.length)}</p>
+      <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", margin: "4px 0 0", lineHeight: 1.5 }}>{overlapIntro(overlaps.length + (rest ? more : 0))}</p>
       <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0", display: "flex", flexDirection: "column", gap: 8 }}>
         {overlaps.map((o) => {
           const files = overlapFiles(o);
@@ -51,6 +62,7 @@ export function OverlapNote({ overlaps, compact = false }: { overlaps: RunOverla
           );
         })}
       </ul>
+      {rest && <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", margin: "8px 0 0", lineHeight: 1.5 }}>{rest}</p>}
       <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", margin: "8px 0 0", lineHeight: 1.5 }}>{OVERLAP_LIMITS}</p>
     </section>
   );

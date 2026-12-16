@@ -431,8 +431,10 @@ export default function RunDetailPage() {
   const onApprovePlan = async () => {
     setApproving(true);
     try {
-      await approveRunPlan(runId);
-      toast({ title: "Plan approved — generating." });
+      // The server starts the run in the approving request; this returns once
+      // the run shows the decision, or the request answers.
+      const outcome = await approveRunPlan(runId);
+      toast({ title: outcome === "pending" ? "Approval sent." : "Plan approved — generating." });
       await load(true); // run flips to running → polling resumes
     } catch (err) {
       toast({

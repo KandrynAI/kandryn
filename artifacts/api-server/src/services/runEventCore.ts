@@ -40,6 +40,7 @@ import {
   type RunStage,
   type RunbookSectionCode,
 } from "../../../../shared/types/runEvent.js";
+import { FAILURE_COPY } from "./failureCopy.js";
 
 // ---------------------------------------------------------------------------
 // Field kinds
@@ -217,6 +218,8 @@ const FAILURE_LABEL: Record<string, string> = {
   repo_unconfigured: "the repository needs reconfiguration",
   work_item_missing: "the work item was not found",
   git_auth: "the git credential was rejected",
+  commit_create_exists: "a file this change creates now exists in the repository, so nothing was committed",
+  commit_head_moved: "the default branch changed while the commit was being prepared, so nothing was written",
   unknown: "see the run error for detail",
 };
 
@@ -291,6 +294,9 @@ export function failureReason(err: unknown): RunFailureReason {
   if (msg.startsWith("No suggestion could be applied")) return "no_applicable_suggestion";
   if (msg.startsWith("The branch changed while this run was in progress")) return "stale_branch";
   if (/bad credentials|401 unauthorized|authentication failed/i.test(msg)) return "git_auth";
+  // An auto commit refused by commitAtHead throws its failureCopy sentence.
+  if (msg.startsWith(FAILURE_COPY.commit_create_exists.sentence)) return "commit_create_exists";
+  if (msg.startsWith(FAILURE_COPY.commit_head_moved.sentence)) return "commit_head_moved";
   return "unknown";
 }
 

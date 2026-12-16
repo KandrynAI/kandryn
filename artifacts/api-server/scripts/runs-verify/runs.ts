@@ -36,11 +36,13 @@ import express from "express";
 import pino from "pino";
 import {
   auditLogTable,
+  changePlansTable,
   db,
   integrationConfigsTable,
   projectsTable,
   repositoriesTable,
   runActionClaimsTable,
+  runEventsTable,
   runsTable,
   sequenceChecksTable,
   sequenceOverridesTable,
@@ -481,13 +483,62 @@ async function main() {
     // ---- 4. plan decisions: the second-approver rule -----------------------------------
     const parked = await seedRun(PA, 3, U.starter, { status: "awaiting_review" });
     // Off: any member decides.
-    const memberApproves = await call(U.other, "POST", `/runs/${parked.run.id}/plan/approve`);
+    const approval = await during(() => call(U.other, "POST", `/runs/${parked.run.id}/plan/approve`));
+    const memberApproves = approval.result!;
     check(
       "approval, rule off: another member approves, recorded as them",
-      memberApproves.status === 202 && (await reload(parked.run.id)).approvedByUserId === U.other,
+      memberApproves.status === 200 && (await reload(parked.run.id)).approvedByUserId === U.other,
       `${memberApproves.status}`,
     );
+    // RUN SAFETY 2 (a): the approval itself starts the run. No follow-up request from a browser.
+    await new Promise((r) => setTimeout(r, 600));
+    const startedOnce = async (runId: number) =>
+      (await db.select().from(runEventsTable).where(and(eq(runEventsTable.runId, runId), eq(runEventsTable.type, "run.started")))).length;
+    const afterApprove = await reload(parked.run.id);
+    check(
+      "approval with no follow-up request: the run started once, on the server",
+      afterApprove.startedAt != null && afterApprove.status !== "queued" && (await startedOnce(parked.run.id)) === 1,
+      `${afterApprove.status}, ${await startedOnce(parked.run.id)} starts`,
+    );
+    check(
+      "the run stays the starter's: their name on it, the approver recorded beside it",
+      afterApprove.userId === U.starter && afterApprove.runByUserId === U.starter && afterApprove.approvedByUserId === U.other,
+    );
+    check(
+      "the started run used workspace A's connections only",
+      approval.calls.length > 0 && only(approval.holders, "wsA"),
+      show(approval.holders),
+    );
+    const lateExecute = await call(U.starter, "POST", `/runs/${parked.run.id}/execute`);
+    const lateRegenerate = await call(U.starter, "POST", `/runs/${parked.run.id}/plan/regenerate`);
+    await new Promise((r) => setTimeout(r, 300));
+    check(
+      "a late start request from an older browser does nothing: still one start",
+      lateExecute.status === 202 && lateRegenerate.status === 202 && (await startedOnce(parked.run.id)) === 1,
+      `${lateExecute.status}/${lateRegenerate.status}, ${await startedOnce(parked.run.id)} starts`,
+    );
     check("approval audited under the approver", (await auditBy(U.other, "run.plan_approved", parked.run.id)).length === 1);
+    // An edited plan starts on the server too, once, and a late browser request does nothing.
+    const edited = await seedRun(PA, 2, U.starter, { status: "awaiting_review" });
+    await db.insert(changePlansTable).values({ runId: edited.run.id, revision: 1, status: "ready" });
+    const [e1, e2] = await Promise.all([
+      call(U.other, "POST", `/runs/${edited.run.id}/plan/revise`, { files: [{ op: "edit", path: "src/a.ts", rationale: "x" }] }),
+      call(U.adminA, "POST", `/runs/${edited.run.id}/plan/revise`, { files: [{ op: "edit", path: "src/b.ts", rationale: "y" }] }),
+    ]);
+    await new Promise((r) => setTimeout(r, 600));
+    const lateRegen = await call(U.other, "POST", `/runs/${edited.run.id}/plan/regenerate`);
+    await new Promise((r) => setTimeout(r, 300));
+    const afterEdit = await reload(edited.run.id);
+    check(
+      "an edited plan starts on the server: two edits at once, one regeneration, a late request does nothing",
+      [e1.status, e2.status].filter((x) => x === 200).length === 1 &&
+        afterEdit.startedAt != null &&
+        afterEdit.status !== "queued" &&
+        lateRegen.status === 202 &&
+        (await startedOnce(edited.run.id)) === 1,
+      `${e1.status}/${e2.status}, late ${lateRegen.status}, ${afterEdit.status}, ${await startedOnce(edited.run.id)} starts`,
+    );
+    check("the edited run stays the starter's", afterEdit.userId === U.starter && afterEdit.runByUserId === U.starter);
     // On: the starter may not approve their own, a member may not approve at all, an admin may.
     await db.update(projectsTable).set({ requireSecondApprover: true }).where(eq(projectsTable.id, PA.project.id));
     const parked2 = await seedRun(PA, 3, U.starter, { status: "awaiting_review" });
@@ -501,14 +552,28 @@ async function main() {
       selfEdit.status === 403 && (await reload(parked2.run.id)).status === "awaiting_review",
       `${selfEdit.status}`,
     );
-    const [a1, a2] = await Promise.all([
+    check(
+      "second approver on: a refused approval starts nothing",
+      (await reload(parked2.run.id)).startedAt == null && (await startedOnce(parked2.run.id)) === 0,
+    );
+    const [a1, a2, a3] = await Promise.all([
       call(U.adminA, "POST", `/runs/${parked2.run.id}/plan/approve`),
       call(U.adminA, "POST", `/runs/${parked2.run.id}/plan/approve`),
+      call(U.adminA, "POST", `/runs/${parked2.run.id}/execute`),
     ]);
+    await new Promise((r) => setTimeout(r, 600));
+    // One approval records the decision; it starts the run unless the browser's
+    // start claimed it first, in which case it answers 202 and starts nothing.
+    const decided = [a1, a2].filter((a) => a.status === 200 || a.status === 202);
     check(
       "two approvals of one plan: one decision recorded, the other told it was taken",
-      [a1.status, a2.status].sort().join(",") === "202,409" && (await reload(parked2.run.id)).approvedByUserId === U.adminA,
+      decided.length === 1 && [a1, a2].some((a) => a.status === 409) && (await reload(parked2.run.id)).approvedByUserId === U.adminA,
       `${a1.status}/${a2.status}`,
+    );
+    check(
+      "two approvals plus a browser start at once: started once, and only after the allowed person's approval",
+      (await startedOnce(parked2.run.id)) === 1 && [200, 202, 409].includes(a3.status) && [decided[0]?.status, a3.status].filter((x) => x === 200).length === 1,
+      `${await startedOnce(parked2.run.id)} starts, approve ${decided[0]?.status}, execute ${a3.status}`,
     );
     await db.update(projectsTable).set({ requireSecondApprover: false }).where(eq(projectsTable.id, PA.project.id));
 

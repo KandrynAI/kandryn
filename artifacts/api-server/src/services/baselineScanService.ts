@@ -15,6 +15,7 @@ import { credentialProjectForRepository, credentialProjectOf, resolveProjectCred
 import { AEGIS_MODEL, baselineFilePrompt, isRetentionError, parseFileScan } from "./aegisService.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { projectActor } from "./access.js";
 import { RunError } from "./runService.js";
 import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
@@ -158,9 +159,17 @@ export async function canRunBaselineScan(
 }
 
 /** Resolve the target, who may view it, and who may act on it. */
+/**
+ * The actor as the PROJECT's workspace sees them: their role there, never the
+ * role in whichever workspace they happen to be active in.
+ */
+async function scopedActor(actor: BaselineActor, target: ScanTarget): Promise<BaselineActor> {
+  return projectActor(actor.userId, target.project?.teamId ?? null);
+}
+
 export async function loadScanTarget(repositoryId: number, actor: BaselineActor) {
   const target = await loadTarget(repositoryId);
-  return { target, gate: await canRunBaselineScan(actor, target) };
+  return { target, gate: await canRunBaselineScan(await scopedActor(actor, target), target) };
 }
 
 // ---------------------------------------------------------------------------
@@ -222,7 +231,7 @@ export async function startBaselineScan(
   pathPrefix: string | null = null,
 ): Promise<BaselineScan> {
   const target = await loadTarget(repositoryId);
-  const gate = await canRunBaselineScan(actor, target);
+  const gate = await canRunBaselineScan(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 
   const [active] = await db

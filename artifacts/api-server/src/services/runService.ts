@@ -1144,9 +1144,9 @@ export async function approvePlan(runId: number, actor: ReviewActor): Promise<Ap
   const refusal = secondApproverRefusal(ctx, actor, "approve");
   if (refusal) throw refusal;
 
-  // Record the approver and leave the run `queued` for POST /runs/:id/execute,
-  // which the client fires without awaiting it. `queued` is already the
-  // dispatcher's "claimed, not yet started" status and the run page counts it
+  // Record the approver and leave the run `queued`; the approve route then
+  // claims and starts it in the same request (run safety 2). `queued` is
+  // already the "claimed, not yet started" status and the run page counts it
   // as in progress, so the parked banner clears on the next refetch.
   //
   // Generation is deliberately NOT started here. This was a fire-and-forget
@@ -1495,7 +1495,8 @@ export async function regenerateCurrentPlan(runId: number): Promise<void> {
 /**
  * Apply a user's plan edits (§3.2): write a new plan revision, supersede the
  * prior revision's suggestions (retained, not deleted), and queue the
- * regeneration. Returns immediately with the new revision. Owner-only; refuses
+ * regeneration, which the revise route then starts in the same request.
+ * Returns with the new revision. Owner-only; refuses
  * a run that has already been committed.
  */
 export async function reviseAndRegenerate(
@@ -1523,7 +1524,8 @@ export async function reviseAndRegenerate(
   // The regeneration claim (TA-5), taken under the run row's lock together
   // with the move to `queued`: never while the run is still working, never
   // beside a commit in progress, and never on a committed run. The claim is
-  // released when /plan/regenerate finishes, or goes stale after 20 minutes.
+  // released when the regeneration the revise route starts finishes, or goes
+  // stale after 20 minutes.
   const parkedAtCheck = found.status === "awaiting_review";
   const claim = await claimRunAction(runId, "regenerate", userId, {
     precondition: (run) => {

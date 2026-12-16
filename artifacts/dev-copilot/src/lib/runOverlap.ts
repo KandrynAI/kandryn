@@ -61,14 +61,26 @@ export function overlapFiles(o: RunOverlap): { paths: string[]; more: string | n
   };
 }
 
-/** The board marker's hover text: one line per other run. */
-export function overlapTooltip(list: RunOverlap[]): string {
+/**
+ * The runs the board did not carry. The board lists at most five per item and
+ * counts the rest; the run page has the full list. Null when nothing was left out.
+ */
+export function overlapMoreRuns(more: number | null | undefined): string | null {
+  const n = typeof more === "number" && more > 0 ? Math.floor(more) : 0;
+  if (n === 0) return null;
+  return `and ${n} more ${n === 1 ? "run" : "runs"}. Open a run to see them all.`;
+}
+
+/** The board marker's hover text: one line per other run, then the count of the rest. */
+export function overlapTooltip(list: RunOverlap[], more = 0): string {
+  const rest = overlapMoreRuns(more);
   return [
     "Shares files with other runs:",
     ...list.map((o) => {
       const n = o.sharedFiles.length + o.moreFiles;
       return `${overlapItemLabel(o)} (${overlapMeta(o)}; ${n} shared ${n === 1 ? "file" : "files"})`;
     }),
+    ...(rest ? [rest] : []),
   ].join("\n");
 }
 
