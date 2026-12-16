@@ -2560,3 +2560,106 @@ export function completeJiraLink(code: string): Promise<{ ok: true; siteUrl: str
 export function revokeJiraLink(id: number): Promise<void> {
   return request<void>(`/api/integrations/jira/links/${id}`, { method: 'DELETE' });
 }
+
+// ---------------------------------------------------------------------------
+// Dependencies (SD-1b inventory, SD-1c matching). Advisory text is untrusted:
+// draw it as plain text only. `link` is built by the server from the advisory
+// id against a fixed host list.
+
+export type DependencyMatchState = 'affected' | 'possibly_affected' | 'not_comparable';
+
+export interface DependencyInventorySummary {
+  repositoryId: number;
+  status: 'none' | 'reading' | 'ready' | 'partial' | 'failed';
+  requested: boolean;
+  snapshotId: number | null;
+  commit: string | null;
+  readAt: string | null;
+  failure: FailureCopy | null;
+  counts: Array<{ ecosystem: string; total: number; exact: number; direct: number }>;
+  manifests: Array<{ path: string; kind: string; ecosystem: string | null; parsed: string; entries: number; reason: string | null }>;
+  matches?: { affected: number; possiblyAffected: number; exploited: number; malicious: number } | null;
+  canReadAgain?: boolean;
+}
+
+export interface DependencyFinding {
+  package: string;
+  ecosystem: string;
+  version: string;
+  versionExact: boolean;
+  state: DependencyMatchState;
+  advisoryId: string;
+  link: string | null;
+  summary: string | null;
+  severity: string | null;
+  fixedVersion: string | null;
+  exploited: boolean;
+  epss: number | null;
+  malicious: boolean;
+  direct: boolean | null;
+  file: string;
+}
+
+export interface DependencyLifecycleResult {
+  kind: 'runtime' | 'framework';
+  name: string;
+  version: string;
+  source: string;
+  product: string | null;
+  cycle: string | null;
+  eolDate: string | null;
+  state: 'past' | 'soon' | 'supported' | 'not_compared' | 'not_checked';
+}
+
+export interface DependencyDataAge {
+  source: string;
+  label: string;
+  lastSuccessAt: string | null;
+  ageDays: number | null;
+}
+
+export interface DependencyFindingsResult {
+  inventory: DependencyInventorySummary;
+  matched: {
+    snapshotId: number;
+    readAt: string;
+    commit: string | null;
+    status: 'ready' | 'partial';
+    unreadFiles: number;
+    matchedAt: string | null;
+    state: 'not_matched' | 'matched' | 'failed';
+    failure: (FailureCopy & { reference: string }) | null;
+  } | null;
+  matching: boolean;
+  totals: {
+    packages: number;
+    affected: number;
+    possiblyAffected: number;
+    notComparable: number;
+    exploited: number;
+    malicious: number;
+    pastEndOfLife: number;
+    endingSoon: number;
+    notCheckedPackages: number;
+    notCheckedFiles: number;
+  };
+  findings: DependencyFinding[];
+  findingsNotShown: number;
+  ecosystems: Array<{ ecosystem: string; label: string; packages: number; checked: boolean }>;
+  notCheckedFiles: Array<{ path: string; kind: string }>;
+  lifecycle: DependencyLifecycleResult[];
+  data: { refreshedAt: string | null; stale: DependencyDataAge[]; neverLoaded: DependencyDataAge[] };
+  canReadAgain: boolean;
+}
+
+export function fetchDependencySummary(repoId: number): Promise<DependencyInventorySummary> {
+  return request(`/api/repositories/${repoId}/dependencies`);
+}
+
+export function fetchDependencyFindings(repoId: number): Promise<DependencyFindingsResult> {
+  return request(`/api/repositories/${repoId}/dependencies/findings`);
+}
+
+export function requestDependencyRead(repoId: number): Promise<{ status: 'queued' }> {
+  return request(`/api/repositories/${repoId}/dependencies/read`, { method: 'POST' });
+}

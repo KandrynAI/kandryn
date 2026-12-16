@@ -141,6 +141,8 @@ export type FailureCode =
   | "dependency_tree_truncated"
   | "dependency_read_interrupted"
   | "dependency_repository_no_url"
+  // Matching an inventory against the vulnerability data (SD-1c).
+  | "dependency_match_failed"
   | "unknown";
 
 export interface FailureCopy {
@@ -540,6 +542,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   request_failed: {
     sentence: "This request could not be completed.",
     action: "Check what was entered and try again. If it keeps happening, contact support with the reference shown.",
+  },
+  dependency_match_failed: {
+    sentence: "Kandryn could not compare this repository's packages with the vulnerability data.",
+    action: "It is tried again automatically within the hour. If it keeps failing, contact support and quote the reference.",
   },
   dependency_read_failed: {
     sentence: "The dependency files could not be read.",

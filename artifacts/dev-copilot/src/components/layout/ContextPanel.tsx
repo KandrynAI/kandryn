@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { fetchDependencySummary } from "@/services/api";
+import { chipText } from "@/lib/dependencyView";
 import { useLocation } from "wouter";
 import { Loader2, AlertTriangle } from "lucide-react";
 import { useUser, useClerk } from "@clerk/react";
@@ -132,6 +135,16 @@ export function ContextPanel() {
       cancelled = true;
     };
   }, [activeProject, setActiveRepository]);
+
+  // SD-1c: the dependency count chip under the repository. Best effort: a
+  // failed or empty read shows no chip, never a number it does not have.
+  const { data: depSummary } = useQuery({
+    queryKey: ["repo", projectRepo?.id ?? 0, "dependencies", "summary"],
+    queryFn: () => fetchDependencySummary(projectRepo!.id),
+    enabled: projectRepo != null,
+    staleTime: 60_000,
+  });
+  const depChip = projectRepo ? chipText(depSummary) : null;
 
   // Keep repository navigation scoped to the current project so the active
   // project isn't lost when viewing a repo (PART 3).
@@ -475,6 +488,19 @@ export function ContextPanel() {
           >
             {projectRepo?.name ?? (activeProject ? (canConnectRepo ? "Connect repository…" : "No repository connected") : "—")}
           </div>
+          {projectRepo != null && depChip && (
+            <div
+              className="cp-row clickable"
+              onClick={() => navigate(repoHref(`/repositories/${projectRepo.id}`))}
+              role="button"
+              title="Known vulnerabilities in this repository's dependencies"
+            >
+              <span className="cp-row-label">Dependencies</span>
+              <span className="cp-row-count" style={depChip.warn ? { color: "var(--c-amber)" } : undefined}>
+                {depChip.text}
+              </span>
+            </div>
+          )}
           <button className="cp-manage" onClick={() => navigate(repoHref("/repositories"))}>Manage</button>
         </div>
 

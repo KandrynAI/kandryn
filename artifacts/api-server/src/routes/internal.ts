@@ -19,6 +19,7 @@ import { runRetentionCleanup, verifyAllChains } from "../services/auditService.j
 import { backfillEncryption } from "../services/configService.js";
 import { logger } from "../lib/logger.js";
 import { NOT_BEING_DELETED_SQL } from "../services/projectDelete.js";
+import { dispatchDependencyMatches } from "../services/dependencyMatchService.js";
 
 const router: IRouter = Router();
 
@@ -52,6 +53,8 @@ const MODEL_CHECK_DEADLINE_MS = 240_000;
  * chunks are at most 30 s, so the last one ends inside the 300 s limit.
  */
 const SECURITY_DATA_DEADLINE_MS = 240_000;
+/** Step 12 starts no dependency match after this point in the tick. */
+const DEPENDENCY_MATCH_DEADLINE_MS = 270_000;
 /** Step 8b starts no dependency read after this point in the tick. */
 const DEPENDENCY_DEADLINE_MS = 120_000;
 
@@ -389,8 +392,8 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
   // Keeps Kandryn's own copy of public vulnerability data current. Each source
   // is claimed on its own and is due at most once a day; work is chunked and
   // stops starting at the deadline, so whatever a busy tick cannot reach
-  // resumes on the next one from its cursor. It touches no run, scan or gate,
-  // and nothing reads the data yet.
+  // resumes on the next one from its cursor. It touches no run, scan or gate;
+  // step 12 reads it to match dependency inventories.
   let securityData: Awaited<ReturnType<typeof runSecurityDataStep>> | null = null;
   if (Date.now() - tickStarted < SECURITY_DATA_DEADLINE_MS) {
     try {
@@ -400,6 +403,25 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
       }
     } catch (err) {
       logger.warn({ err }, "Security data tick failed");
+    }
+  }
+
+  // 12. Match dependency inventories against the vulnerability data (SD-1c).
+  //
+  // After step 8b (a new inventory has no match yet) and step 11 (a refresh
+  // moves the change log past a snapshot's cursor, and then only the packages
+  // named by the changed advisories are matched again), so both reach it in
+  // the same tick when time allows. Local SQL and code only. One claim per
+  // repository; nothing started after DEPENDENCY_MATCH_DEADLINE_MS, and what a
+  // busy tick cannot reach is still due on the next.
+  let dependencyMatches = 0;
+  if (Date.now() - tickStarted < DEPENDENCY_MATCH_DEADLINE_MS) {
+    try {
+      const matched = await dispatchDependencyMatches(tickStarted + DEPENDENCY_MATCH_DEADLINE_MS);
+      dependencyMatches = matched.length;
+      if (matched.length > 0) logger.info({ matched }, "dependency match tick");
+    } catch (err) {
+      logger.warn({ err }, "Dependency match tick failed");
     }
   }
 
@@ -419,6 +441,7 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     indexesStarted: indexesStarted.length,
     setupsActed: setupsActed.length,
     dependencyReads: dependencyReads.length,
+    dependencyMatches,
     modelsChanged: modelCheck?.changes ?? 0,
     securityDataLoaded: securityData?.loaded.length ?? 0,
     securityDataFailed: securityData?.failed.length ?? 0,

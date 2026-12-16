@@ -96,6 +96,8 @@ export const repositoriesTable = pgTable(
     // dependency_snapshots (0060).
     dependenciesRequestedAt: timestamp("dependencies_requested_at", { withTimezone: true }),
     dependenciesClaimedAt: timestamp("dependencies_claimed_at", { withTimezone: true }),
+    /** SD-1c (0069): the per-repository claim on matching its inventory. */
+    dependenciesMatchClaimedAt: timestamp("dependencies_match_claimed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

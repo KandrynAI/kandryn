@@ -31,6 +31,7 @@
     "pino": "^9",
     "pino-http": "^10",
     "postcss": "^8.5.30",
+    "semver": "7.7.2",
     "unpdf": "^1.9.0",
     "yaml": "^2.8.2",
     "zod": "catalog:"
@@ -42,6 +43,7 @@
     "@types/express": "^5.0.6",
     "@types/express-serve-static-core": "^5.1.1",
     "@types/node": "catalog:",
+    "@types/semver": "7.7.0",
     "@types/serve-static": "^2.2.0",
     "esbuild": "^0.27.3",
     "esbuild-plugin-pino": "^2.3.3",

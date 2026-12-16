@@ -5,6 +5,7 @@ import { repositoryAccess } from "../services/access.js";
 import { administersProject } from "../services/accessCore.js";
 import { requireRepositoryAdmin } from "../services/settingsAccess.js";
 import { describeFailure } from "../services/failureCopy.js";
+import { dependencyFindings, findingCounts } from "../services/dependencyMatchService.js";
 
 /**
  * The dependency inventory (SD-1b). Access follows the repository's project
@@ -56,7 +57,34 @@ router.get("/repositories/:repoId/dependencies", async (req, res): Promise<void>
   if (admin && summary.failure?.code === "workspace_repository_missing") {
     summary.failure = describeFailure("workspace_repository_missing_admin");
   }
-  res.json(summary);
+  // SD-1c: the counts behind the project's chip (null until a match ran),
+  // and whether this caller may ask for a fresh read (the POST's own rule).
+  res.json({ ...summary, matches: await findingCounts(found.repo), canReadAgain: admin });
+});
+
+/**
+ * What matching the latest inventory against the vulnerability data found
+ * (SD-1c), for anyone who may read the repository's project. Advisory text
+ * in it is untrusted and is drawn as plain text; links are built from the
+ * advisory id against a fixed host list. No user id, no email.
+ */
+router.get("/repositories/:repoId/dependencies/findings", async (req, res): Promise<void> => {
+  const params = RepoParam.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: "Invalid repository id" });
+    return;
+  }
+  const found = await repositoryAccess(req.userId, params.data.repoId);
+  const result = found ? await dependencyFindings(found.repo) : null;
+  if (!found || !result) {
+    res.status(404).json({ error: "Repository not found" });
+    return;
+  }
+  const admin = found.access == null || administersProject(found.access);
+  if (admin && result.inventory.failure?.code === "workspace_repository_missing") {
+    result.inventory.failure = describeFailure("workspace_repository_missing_admin");
+  }
+  res.json({ ...result, canReadAgain: admin });
 });
 
 export default router;

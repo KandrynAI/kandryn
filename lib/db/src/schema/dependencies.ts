@@ -58,6 +58,10 @@ export const dependencySnapshotsTable = pgTable(
     manifests: jsonb("manifests").$type<DependencyManifestResult[]>().notNull().default(sql`'[]'::jsonb`),
     errorCode: text("error_code"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** SD-1c (0069): when the latest match finished, the change-log id it applied through, and a failure code. */
+    matchedAt: timestamp("matched_at", { withTimezone: true }),
+    matchCursor: integer("match_cursor"),
+    matchErrorCode: text("match_error_code"),
   },
   (t) => [
     foreignKey({
@@ -141,5 +145,52 @@ export const dependencyAlertsTable = pgTable(
       t.name,
       t.version,
     ),
+  ],
+);
+
+/**
+ * What matching an inventory against the vulnerability data found (0069,
+ * SD-1c). One row per inventory row and advisory, only where they meet.
+ * Severity, the exploited flag, the likelihood score and the malicious flag
+ * are read from the security data at display time, never copied here.
+ */
+export const dependencyFindingsTable = pgTable(
+  "dependency_findings",
+  {
+    id: serial("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    repositoryId: integer("repository_id").notNull(),
+    snapshotId: integer("snapshot_id").notNull(),
+    dependencyId: integer("dependency_id").notNull(),
+    advisoryId: integer("advisory_id").notNull(),
+    state: text("state").$type<"affected" | "possibly_affected" | "not_comparable">().notNull(),
+    fixedVersion: text("fixed_version"),
+    matchedAt: timestamp("matched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "dependency_findings_repository_id_fkey",
+      columns: [t.repositoryId],
+      foreignColumns: [repositoriesTable.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "dependency_findings_snapshot_id_fkey",
+      columns: [t.snapshotId],
+      foreignColumns: [dependencySnapshotsTable.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "dependency_findings_dependency_id_fkey",
+      columns: [t.dependencyId],
+      foreignColumns: [repositoryDependenciesTable.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "dependency_findings_advisory_id_fkey",
+      columns: [t.advisoryId],
+      foreignColumns: [securityAdvisoriesTable.id],
+    }).onDelete("cascade"),
+    check("dependency_findings_state_check", sql`${t.state} IN ('affected','possibly_affected','not_comparable')`),
+    unique("dependency_findings_dependency_id_advisory_id_key").on(t.dependencyId, t.advisoryId),
+    index("dependency_findings_snapshot").on(t.snapshotId, t.state),
+    index("dependency_findings_advisory").on(t.advisoryId),
   ],
 );

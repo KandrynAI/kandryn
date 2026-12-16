@@ -81,6 +81,11 @@ export const securityAdvisoryPackagesTable = pgTable(
     }).onDelete("cascade"),
     unique("security_advisory_packages_advisory_id_ecosystem_name_seq_key").on(t.advisoryId, t.ecosystem, t.name, t.seq),
     index("security_advisory_packages_lookup").on(t.ecosystem, t.name),
+    // 0069 (SD-1c): name lookups by NuGet's and PyPI's own name rules.
+    index("security_advisory_packages_nuget_name").on(sql`lower(${t.name})`).where(sql`${t.ecosystem} = 'NuGet'`),
+    index("security_advisory_packages_pypi_name")
+      .on(sql`lower(regexp_replace(${t.name}, '[-_.]+', '-', 'g'))`)
+      .where(sql`${t.ecosystem} = 'PyPI'`),
     check("security_advisory_packages_ecosystem_check", sql`${t.ecosystem} IN ('npm','NuGet','Maven','PyPI','Go')`),
   ],
 );
