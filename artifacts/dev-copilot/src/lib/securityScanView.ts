@@ -51,3 +51,14 @@ export function canScanAgain(run: {
   if (run.securityScanStatus !== 'done' || !run.securityScan) return false;
   return scanAgainRefusal(run) === null;
 }
+
+/**
+ * The rule a finding was checked against and its OWASP 2025 category (SD-2),
+ * as one muted line: "CORE-01 · A05:2025 - Injection". Null when the finding
+ * has neither, which is every finding from before SD-2, so those read exactly
+ * as they always did.
+ */
+export function ruleTagLine(f: { ruleId?: string | null; owasp2025?: string | null }): string | null {
+  const parts = [f.ruleId, f.owasp2025].filter((p): p is string => typeof p === 'string' && p.trim() !== '');
+  return parts.length ? parts.join(' · ') : null;
+}

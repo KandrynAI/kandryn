@@ -137,12 +137,16 @@ export type FailureCode =
   | "request_failed"
   // The dependency inventory (SD-1b): why a snapshot is failed or partial as a whole.
   | "dependency_read_failed"
+  // The same, for someone who cannot ask for a fresh read (SD-2).
+  | "dependency_read_failed_member"
   | "dependency_tree_unreadable"
   | "dependency_tree_truncated"
   | "dependency_read_interrupted"
   | "dependency_repository_no_url"
   // Matching an inventory against the vulnerability data (SD-1c).
   | "dependency_match_failed"
+  // The pattern check for secrets in added lines (SD-2).
+  | "secret_check_failed"
   | "unknown";
 
 export interface FailureCopy {
@@ -550,6 +554,14 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   dependency_read_failed: {
     sentence: "The dependency files could not be read.",
     action: "Kandryn tries again on its next refresh, or read them again now.",
+  },
+  dependency_read_failed_member: {
+    sentence: "The dependency files could not be read.",
+    action: "Kandryn tries again on its next refresh. For a fresh read sooner, ask a workspace admin.",
+  },
+  secret_check_failed: {
+    sentence: "The check for secrets in the added lines could not run.",
+    action: "The security scan is not affected. Reload the page to try again. If it keeps happening, contact support with the reference shown.",
   },
   dependency_tree_unreadable: {
     sentence: "The repository's file list could not be read, so its dependencies are unknown.",

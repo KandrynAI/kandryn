@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { ShieldAlert, Loader2, Upload, Check, AlertTriangle } from "lucide-react";
+import { ruleTagLine } from "@/lib/securityScanView";
 import { formatDistanceToNow } from "date-fns";
 import {
   fetchBaselineScans,
@@ -494,6 +495,7 @@ function FindingRow({
         <div className="font-mono text-[11px]" style={{ color: "var(--c-ink-4)" }}>
           {finding.filePath}
           {finding.lineRef ? `:${finding.lineRef}` : ""} · {finding.owasp}
+          {ruleTagLine(finding) ? ` · ${ruleTagLine(finding)}` : ""}
         </div>
         <div className="mt-1 text-xs leading-relaxed" style={{ color: "var(--c-ink-2)" }}>
           {finding.detail}

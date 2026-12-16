@@ -52,6 +52,7 @@ import knowledgeRouter from "../../src/routes/knowledge.js";
 import uiStyleRouter from "../../src/routes/uiStyle.js";
 import domainRouter from "../../src/routes/domain.js";
 import dependenciesRouter from "../../src/routes/dependencies.js";
+import runSecretsRouter from "../../src/routes/runSecrets.js";
 import workItemsRouter from "../../src/routes/workItems.js";
 import testsRouter from "../../src/routes/tests.js";
 import reportsRouter from "../../src/routes/reports.js";
@@ -328,6 +329,7 @@ async function main() {
     uiStyleRouter,
     domainRouter,
     dependenciesRouter,
+    runSecretsRouter,
     workItemsRouter,
     testsRouter,
     reportsRouter,

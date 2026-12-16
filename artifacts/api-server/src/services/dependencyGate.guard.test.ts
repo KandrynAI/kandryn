@@ -28,13 +28,22 @@ function files(dir: string): string[] {
   });
 }
 
-/** Any way of reaching the findings: the service, the table (by either name) or the matcher. */
-const REACH = /dependencyMatchService|dependencyFindingsTable|dependency_findings|dependencies\/matchCore|findingCounts\s*\(|dependencyFindings\s*\(/;
+/**
+ * Any way of reaching the findings: the service, the table (by either name)
+ * or the matcher. SD-2: the secrets check's results sit beside them under the
+ * same rule, so its modules and functions are named here too.
+ */
+const REACH =
+  /dependencyMatchService|dependencyFindingsTable|dependency_findings|dependencies\/matchCore|findingCounts\s*\(|dependencyFindings\s*\(|secretsCheck(?:Service)?\b|secretsForRun|checkAddedLines/;
 
 const ALLOWED = new Set([
   "services/dependencyMatchService.ts",
   "routes/dependencies.ts",
   "routes/internal.ts",
+  // SD-2: the secrets check, its database half and its own route.
+  "services/secretsCheck.ts",
+  "services/secretsCheckService.ts",
+  "routes/runSecrets.ts",
 ]);
 
 /** The gate, its status, its override, the scan and the commit path. */

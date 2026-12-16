@@ -1718,6 +1718,8 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
         acceptanceCriteria,
         files: scanFiles,
         stackDesc: run.stackDesc ?? undefined,
+        // Picks the language rule packs (SD-2); the file's own extension does too.
+        stackLanguage: (repo?.stackProfile as { language?: string } | null | undefined)?.language ?? null,
       },
       { anthropicApiKey: agentKey.anthropic! },
     );

@@ -3,7 +3,16 @@ import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
 import { AEGIS_MODEL, AEGIS_ZDR_MODEL } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
-import { scannerChecklist } from "./securityRules.js";
+import {
+  activeRuleSet,
+  citedRuleId,
+  owasp2025For,
+  ruleIdsFor,
+  scannerChecklist,
+  selectRules,
+  type RuleSelection,
+  type RuleSet,
+} from "./rulePacks/rulePack.js";
 import { labelFinding, parseLineRef, prepareScanFile, type PreparedScanFile } from "./aegisRegions.js";
 import { gateSummary } from "../../../../shared/types/aegisCounts.js";
 import type { DiffHunk } from "../../../../shared/types/codeSuggestion.js";
@@ -39,6 +48,8 @@ export interface AegisInput {
   /** The committed change set — every file is scanned in its own request. */
   files: AegisScanFile[];
   stackDesc?: string;
+  /** The project's detected stack language (SD-2): picks the language rule packs. */
+  stackLanguage?: string | null;
 }
 
 // A stop gate must give every changed file independent attention: a per-file
@@ -146,6 +157,9 @@ const FindingSchema = z.object({
   lineRef: LineRefSchema,
   remediation: z.string().default(""),
   cveRef: z.string().optional(),
+  // Read leniently (SD-2): a missing, malformed or unknown id must never make
+  // the finding fail to parse, so it is checked after, by citedRuleId.
+  ruleId: z.unknown().optional(),
 });
 const ObservationSchema = z.object({
   title: z.string().min(1),
@@ -174,12 +188,40 @@ function extractJson(raw: string): unknown {
   return JSON.parse(cleaned);
 }
 
+/** What a scan prompt is told about the work, and what picks its rule packs. */
+export interface ScanItem {
+  itemTitle: string;
+  stackDesc?: string;
+  stackLanguage?: string | null;
+}
+
+/** The rule packs for one file: the project's stack language and the file's own extension (SD-2). */
+export function scanSelection(item: Pick<ScanItem, "stackLanguage">, file: { filePath: string }): RuleSelection {
+  return { stackLanguage: item.stackLanguage ?? null, paths: [file.filePath] };
+}
+
+/** The id shown in the output example: the first core rule's, so it always exists. */
+function exampleRuleId(rules: RuleSet): string {
+  return selectRules(rules)[0]?.id ?? "";
+}
+
+/**
+ * Asks for the rule id (SD-2). A reply that leaves it out, or names one that
+ * was not in the checklist, keeps its finding; only the id is dropped.
+ */
+const RULE_ID_INSTRUCTION =
+  "- ruleId is the id in square brackets of the checklist rule the finding falls under; omit it if no rule fits.";
+
 /**
  * The whole-file prompt every scan used before SEC-1, kept byte for byte for
  * the baseline scan (securityRules.test.ts pins it), whose findings must stay
  * comparable with older baseline scans. The runtime scan uses PER_FILE_PROMPT.
  */
-const WHOLE_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: AegisScanFile): string => `
+const WHOLE_FILE_PROMPT = (
+  item: ScanItem,
+  file: AegisScanFile,
+  rules: RuleSet = activeRuleSet(),
+): string => `
 You are Aegis, a senior application security engineer.
 Your role is to scan ONE committed file for security vulnerabilities.
 
@@ -193,7 +235,7 @@ ${file.code.slice(0, 8000)}
 \`\`\`
 
 Perform a thorough security review of THIS FILE ONLY. Check for:
-${scannerChecklist()}
+${scannerChecklist(rules, scanSelection(item, file))}
 
 Be specific — reference actual variable names, function names, and
 line-level observations from the code above.
@@ -212,6 +254,7 @@ Return ONLY a JSON object. No preamble. No markdown.
   "findings": [
     {
       "severity": "critical|high|medium|low|info",
+      "ruleId": "${exampleRuleId(rules)}",
       "owasp": "A03:Injection",
       "title": "Max 8 words describing the issue",
       "detail": "2-3 sentences. Reference specific code.",
@@ -225,6 +268,7 @@ Return ONLY a JSON object. No preamble. No markdown.
 Rules:
 - If no vulnerabilities: return an empty findings array.
 - lineRef is a line number within THIS file (e.g. "L42"); omit if unknown.
+${RULE_ID_INSTRUCTION}
 - cveRef: omit the field entirely if not applicable (do not guess CVEs).
 - Return valid JSON only. No trailing commas.
 `;
@@ -256,7 +300,11 @@ function codeHeading(file: PreparedAegisFile): string {
  * one (SEC-2), unchanged. INFO is no longer offered; notes that are not
  * vulnerabilities have their own list, which is never counted.
  */
-export const PER_FILE_PROMPT = (item: { itemTitle: string; stackDesc?: string }, file: PreparedAegisFile): string => `
+export const PER_FILE_PROMPT = (
+  item: ScanItem,
+  file: PreparedAegisFile,
+  rules: RuleSet = activeRuleSet(),
+): string => `
 You are Aegis, a senior application security engineer.
 Your role is to scan ONE committed file for security vulnerabilities.
 
@@ -270,7 +318,7 @@ ${file.prepared.text}
 \`\`\`
 
 Perform a thorough security review of THIS FILE ONLY. Check for:
-${scannerChecklist()}
+${scannerChecklist(rules, scanSelection(item, file))}
 
 Be specific — reference actual variable names, function names, and
 line-level observations from the code above.
@@ -288,6 +336,7 @@ Return ONLY a JSON object. No preamble. No markdown.
   "findings": [
     {
       "severity": "critical|high|medium|low",
+      "ruleId": "${exampleRuleId(rules)}",
       "owasp": "A03:Injection",
       "title": "Max 8 words describing the issue",
       "detail": "2-3 sentences. Reference specific code.",
@@ -304,6 +353,7 @@ Return ONLY a JSON object. No preamble. No markdown.
 Rules:
 - If no vulnerabilities: return an empty findings array.
 - lineRef is required on every finding: the number at the start of the line the issue is on.
+${RULE_ID_INSTRUCTION}
 - Something worth noting that is not a vulnerability goes in observations, never in findings. Omit observations if there are none.
 - cveRef: omit the field entirely if not applicable (do not guess CVEs).
 - Return valid JSON only. No trailing commas.
@@ -319,8 +369,13 @@ Rules:
  * output contract are identical — only the framing differs — so findings from
  * the two paths remain directly comparable.
  */
-export function baselineFilePrompt(file: AegisScanFile, stackDesc?: string): string {
-  return WHOLE_FILE_PROMPT({ itemTitle: BASELINE_ITEM_TITLE, stackDesc }, file).replace(
+export function baselineFilePrompt(
+  file: AegisScanFile,
+  stackDesc?: string,
+  stackLanguage?: string | null,
+  rules: RuleSet = activeRuleSet(),
+): string {
+  return WHOLE_FILE_PROMPT({ itemTitle: BASELINE_ITEM_TITLE, stackDesc, stackLanguage }, file, rules).replace(
     "Your role is to scan ONE committed file for security vulnerabilities.",
     "Your role is to scan ONE file of an existing codebase for security vulnerabilities.",
   ).replace("Committed code:", "Source:");
@@ -369,7 +424,7 @@ export interface PerFileScan {
 /** Scan a single file. Throws (→ counted as unscanned) on error/timeout/parse-fail. */
 async function scanOneFile(
   client: Anthropic,
-  item: { itemTitle: string; stackDesc?: string },
+  item: ScanItem,
   file: PreparedAegisFile,
   model: string,
 ): Promise<PerFileScan> {
@@ -400,7 +455,7 @@ async function scanOneFile(
     .join("")
     .trim();
 
-  return parseFileScan(raw, file.filePath);
+  return parseFileScan(raw, file.filePath, ruleIdsFor(activeRuleSet(), scanSelection(item, file)));
 }
 
 /**
@@ -409,7 +464,13 @@ async function scanOneFile(
  * skipped file. Shared by both so a batched scan and a live scan can never
  * interpret the same JSON differently.
  */
-export function parseFileScan(raw: string, filePath: string): PerFileScan {
+export function parseFileScan(
+  raw: string,
+  filePath: string,
+  // The ids the scanner was shown for this file. A cited id outside this set
+  // is dropped; the finding stays, at its own severity.
+  ruleIds: ReadonlySet<string> = ruleIdsFor(activeRuleSet()),
+): PerFileScan {
   const parsed = ScanSchema.parse(extractJson(raw));
 
   // filePath is assigned from the scanned file — never model-tagged — so a
@@ -424,6 +485,9 @@ export function parseFileScan(raw: string, filePath: string): PerFileScan {
   const infoNotes: Array<Omit<AegisFinding, "id">> = [];
   for (const f of parsed.findings) {
     const lineRef = lineRefText(f.lineRef);
+    const ruleId = citedRuleId(f.ruleId, ruleIds);
+    const owasp2025 = owasp2025For(f.owasp);
+    const tags = { ...(ruleId ? { ruleId } : {}), ...(owasp2025 ? { owasp2025 } : {}) };
     if (f.severity === "info") {
       observations.push({ filePath, title: f.title, detail: f.detail, ...(lineRef ? { lineRef } : {}) });
       infoNotes.push({
@@ -435,6 +499,7 @@ export function parseFileScan(raw: string, filePath: string): PerFileScan {
         lineRef,
         remediation: f.remediation,
         cveRef: f.cveRef,
+        ...tags,
       });
       continue;
     }
@@ -449,6 +514,7 @@ export function parseFileScan(raw: string, filePath: string): PerFileScan {
       lineRef,
       remediation: f.remediation,
       cveRef: f.cveRef,
+      ...tags,
     });
   }
   for (const o of parsed.observations) {
@@ -481,7 +547,7 @@ export async function runAegisScan(
   deps?: { scanFile?: (file: PreparedAegisFile, model: string) => Promise<PerFileScan> },
 ): Promise<AegisScanResult> {
   const client = new Anthropic({ apiKey: creds.anthropicApiKey });
-  const item = { itemTitle: input.itemTitle, stackDesc: input.stackDesc };
+  const item: ScanItem = { itemTitle: input.itemTitle, stackDesc: input.stackDesc, stackLanguage: input.stackLanguage };
   const scanFile =
     deps?.scanFile ?? ((f: PreparedAegisFile, model: string) => scanOneFile(client, item, f, model));
   const filesTotal = input.files.length;

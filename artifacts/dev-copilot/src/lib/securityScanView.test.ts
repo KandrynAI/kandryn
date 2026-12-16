@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canScanAgain, findingsHeader, observationsTitle, orderFindings, partialLines } from './securityScanView.ts';
+import { canScanAgain, findingsHeader, observationsTitle, orderFindings, partialLines, ruleTagLine } from './securityScanView.ts';
 import type { AegisFinding } from '../services/api.ts';
 
 const f = (severity: AegisFinding['severity'], origin?: AegisFinding['origin']): AegisFinding => ({
@@ -48,4 +48,12 @@ test('Scan again is offered after an approved, a partly scanned or a coverage-bl
   assert.equal(canScanAgain({ securityScanStatus: 'running', securityGate: 'pending', securityScan: null }), false);
   assert.equal(canScanAgain({ securityScanStatus: 'failed', securityGate: null, securityScan: null }), false);
   assert.equal(canScanAgain({ securityScanStatus: null }), false);
+});
+
+test('a finding shows its rule id and 2025 category when it has them, and nothing new when it does not', () => {
+  assert.equal(ruleTagLine({ ruleId: 'CORE-01', owasp2025: 'A05:2025 - Injection' }), 'CORE-01 · A05:2025 - Injection');
+  assert.equal(ruleTagLine({ owasp2025: 'A04:2025 - Cryptographic Failures' }), 'A04:2025 - Cryptographic Failures');
+  assert.equal(ruleTagLine({ ruleId: 'CORE-03', owasp2025: null }), 'CORE-03');
+  assert.equal(ruleTagLine({}), null);
+  assert.equal(ruleTagLine({ ruleId: null, owasp2025: '' }), null);
 });

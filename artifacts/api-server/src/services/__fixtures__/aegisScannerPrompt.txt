@@ -14,16 +14,16 @@ Committed code (the whole file). Each line starts with its line number in the co
 ```
 
 Perform a thorough security review of THIS FILE ONLY. Check for:
-- Injection vulnerabilities (SQL, NoSQL, command, LDAP, XPath)
-- Authentication and authorisation flaws
-- Hardcoded secrets, API keys, or credentials
-- Insecure data exposure or logging of sensitive values
-- Cryptographic weaknesses (weak algorithms, improper key handling)
-- Input validation failures
-- Dependency on vulnerable patterns
-- SSRF, XXE, or deserialization issues
-- Missing rate limiting on sensitive endpoints
-- OWASP Top 10 (2021) categories
+- [CORE-01] Injection vulnerabilities (SQL, NoSQL, command, LDAP, XPath)
+- [CORE-02] Authentication and authorisation flaws
+- [CORE-03] Hardcoded secrets, API keys, or credentials
+- [CORE-04] Insecure data exposure or logging of sensitive values
+- [CORE-05] Cryptographic weaknesses (weak algorithms, improper key handling)
+- [CORE-06] Input validation failures
+- [CORE-07] Dependency on vulnerable patterns
+- [CORE-08] SSRF, XXE, or deserialization issues
+- [CORE-09] Missing rate limiting on sensitive endpoints
+- [CORE-10] OWASP Top 10 (2021) categories
 
 Be specific — reference actual variable names, function names, and
 line-level observations from the code above.
@@ -41,6 +41,7 @@ Return ONLY a JSON object. No preamble. No markdown.
   "findings": [
     {
       "severity": "critical|high|medium|low",
+      "ruleId": "CORE-01",
       "owasp": "A03:Injection",
       "title": "Max 8 words describing the issue",
       "detail": "2-3 sentences. Reference specific code.",
@@ -57,6 +58,7 @@ Return ONLY a JSON object. No preamble. No markdown.
 Rules:
 - If no vulnerabilities: return an empty findings array.
 - lineRef is required on every finding: the number at the start of the line the issue is on.
+- ruleId is the id in square brackets of the checklist rule the finding falls under; omit it if no rule fits.
 - Something worth noting that is not a vulnerability goes in observations, never in findings. Omit observations if there are none.
 - cveRef: omit the field entirely if not applicable (do not guess CVEs).
 - Return valid JSON only. No trailing commas.

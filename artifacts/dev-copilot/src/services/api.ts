@@ -561,6 +561,10 @@ export interface AegisFinding {
   origin?: 'introduced' | 'existing' | 'unknown';
   remediation: string;
   cveRef?: string;
+  /** The rule pack rule the scanner cited (SD-2). Absent on older scans. */
+  ruleId?: string;
+  /** The OWASP 2025 category (SD-2). Absent on older scans. */
+  owasp2025?: string;
   plmTicketUrl?: string;
   plmTicketKey?: string;
   pushedToBoard?: boolean;
@@ -1478,6 +1482,9 @@ export interface BaselineFinding {
   lineRef: string | null;
   remediation: string;
   fingerprint: string;
+  /** SD-2: the cited rule and the OWASP 2025 category; null on older scans. */
+  ruleId?: string | null;
+  owasp2025?: string | null;
   plmTicketKey: string | null;
   plmTicketUrl: string | null;
   status: 'open' | 'acknowledged' | 'pushed';
@@ -2662,4 +2669,36 @@ export function fetchDependencyFindings(repoId: number): Promise<DependencyFindi
 
 export function requestDependencyRead(repoId: number): Promise<{ status: 'queued' }> {
   return request(`/api/repositories/${repoId}/dependencies/read`, { method: 'POST' });
+}
+
+/* ------------------------------------------------------ the secrets check (SD-2) */
+
+export type SecretKind =
+  | 'private_key'
+  | 'cloud_access_key'
+  | 'source_host_token'
+  | 'payment_key'
+  | 'messaging_key'
+  | 'connection_string';
+
+/** File, line and kind only: the matched text is never sent. */
+export interface SecretResult {
+  kind: 'secret';
+  secretKind: SecretKind;
+  filePath: string;
+  line: number;
+}
+
+export type RunSecrets =
+  | { status: 'not_committed' }
+  | {
+      status: 'checked';
+      results: SecretResult[];
+      filesChecked: number;
+      notChecked: Array<{ filePath: string; reason: 'env_file' | 'no_diff' }>;
+    }
+  | { status: 'failed'; failure: { code: string; sentence: string; action: string }; reference: string };
+
+export function fetchRunSecrets(runId: number): Promise<RunSecrets> {
+  return request<RunSecrets>(`/api/runs/${runId}/secrets`);
 }

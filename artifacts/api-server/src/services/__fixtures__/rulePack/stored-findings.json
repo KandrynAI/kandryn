@@ -1,0 +1,37 @@
+[
+  {
+    "filePath": "src/routes/payments.ts",
+    "title": "SQL built from request body",
+    "owasp": "A03:Injection",
+    "severity": "high",
+    "fingerprint": "737ad30c711646746710cd54126efaad"
+  },
+  {
+    "filePath": "src/lib/crypto.ts",
+    "title": "  MD5 used for password hashing ",
+    "owasp": "A02:Cryptographic Failures",
+    "severity": "medium",
+    "fingerprint": "103d84ee3119060634904fe7b38536f6"
+  },
+  {
+    "filePath": "app/views.py",
+    "title": "Server-side request to user URL",
+    "owasp": "A10:SSRF",
+    "severity": "critical",
+    "fingerprint": "d00de3ba24df6ac818989b16c7e42462"
+  },
+  {
+    "filePath": "Program.cs",
+    "title": "Hardcoded connection string password",
+    "owasp": "A07:Authentication Failures",
+    "severity": "high",
+    "fingerprint": "699703b2da69fd755ccd0b5dde64087d"
+  },
+  {
+    "filePath": "main.go",
+    "title": "Unclassified concern",
+    "owasp": "Other",
+    "severity": "low",
+    "fingerprint": "06a582037455bdd9c64ceff93916f7d3"
+  }
+]

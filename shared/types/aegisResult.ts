@@ -32,6 +32,13 @@ export interface AegisFinding {
   origin?: FindingOrigin;
   remediation: string; // 1-2 sentences, actionable
   cveRef?: string; // e.g. "CVE-2024-XXXX" if applicable
+  /** The rule pack rule the scanner cited, when it cited one it was shown (SD-2).
+   *  Absent on older scans and when the citation was missing or unknown. */
+  ruleId?: string;
+  /** The OWASP 2025 category, read from `owasp` through the core pack's table
+   *  when the finding was parsed (SD-2). Absent on older scans. The 2021
+   *  category stays what is counted, charted and fingerprinted. */
+  owasp2025?: string;
   plmTicketUrl?: string; // populated after Jira/ADO ticket created
   plmTicketKey?: string; // e.g. "PAY-215"
   pushedToBoard?: boolean; // true after PLM ticket created + task synced

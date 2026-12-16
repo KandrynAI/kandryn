@@ -20,7 +20,8 @@ import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
 import { anyBehaviorPreparing } from "@/lib/behaviorTable";
 import { isJiraItem, veriaCoverageNote } from "@/lib/acceptanceCriteria";
-import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originLabel, partialLines } from "@/lib/securityScanView";
+import { SecretsCheck } from "@/components/runs/SecretsCheck";
+import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originLabel, partialLines, ruleTagLine } from "@/lib/securityScanView";
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
 import { OverlapNote } from "@/components/runs/OverlapNote";
@@ -1016,6 +1017,7 @@ export default function RunDetailPage() {
       {isCommitted && (
         <div style={{ padding: "0 20px 8px", maxWidth: 760 }}>
           <HeldNote text={heldBy("security")} />
+          <SecretsCheck runId={runId} committedSuggestionId={run.committedSuggestionId ?? null} />
           <AegisSection run={run} runId={runId} onScan={onAegis} scanning={aegisLoading} held={heldBy("security") != null} navigate={navigate} onChanged={() => load(true)} canAct={caps.act} />
         </div>
       )}
@@ -1329,6 +1331,9 @@ function AegisFindingRow({
             </span>
           )}
         </div>
+        {ruleTagLine(f) && (
+          <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--c-ink-4)", marginTop: 2 }}>{ruleTagLine(f)}</div>
+        )}
         <div style={{ fontSize: 12, color: "var(--c-ink-3)", lineHeight: 1.5, marginTop: 3 }}>{f.detail}</div>
         {(f.filePath || f.lineRef) && (
           <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--c-ink-4)", marginTop: 4 }} title={f.filePath}>

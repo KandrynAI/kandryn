@@ -112,6 +112,7 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /repositories/:repoId/review": "project-read",
   "GET /repositories/:repoId/dependencies": "project-read",
   "GET /repositories/:repoId/dependencies/findings": "project-read",
+  "GET /runs/:id/secrets": "project-read",
   "GET /review-scans/:id": "project-read",
   // Dashboard counts and delivery reports (TA-6): by project, through the
   // shared check, for every member (services/reportScope.ts).

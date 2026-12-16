@@ -1,0 +1,166 @@
+{
+  "pack": "core",
+  "version": "2026.12.1",
+  "language": "*",
+  "extensions": [],
+  "owasp2025Source": {
+    "url": "https://top10.owasp.org/2025",
+    "requestedUrl": "https://owasp.org/Top10/2025/",
+    "fetchedOn": "2026-12-16",
+    "note": "Names and numbers read from the official OWASP Top 10 2025 page on the date above. The 2021 to 2025 table follows the page's own account of where each 2021 category went (SSRF rolled into A01; A06:2021 expanded into A03:2025). A10:2025 is new and has no 2021 category."
+  },
+  "owasp2021To2025": {
+    "A01:Broken Access Control": "A01:2025 - Broken Access Control",
+    "A02:Cryptographic Failures": "A04:2025 - Cryptographic Failures",
+    "A03:Injection": "A05:2025 - Injection",
+    "A04:Insecure Design": "A06:2025 - Insecure Design",
+    "A05:Security Misconfiguration": "A02:2025 - Security Misconfiguration",
+    "A06:Vulnerable Components": "A03:2025 - Software Supply Chain Failures",
+    "A07:Authentication Failures": "A07:2025 - Authentication Failures",
+    "A08:Data Integrity Failures": "A08:2025 - Software or Data Integrity Failures",
+    "A09:Logging Failures": "A09:2025 - Security Logging and Alerting Failures",
+    "A10:SSRF": "A01:2025 - Broken Access Control"
+  },
+  "generatorBlock": {
+    "heading": "## Security rules",
+    "intro": "Write code that does not violate these rules; they are the rules this change will be checked against.",
+    "closing": [
+      "Do not weaken an existing check, validation, escaping or authorization step in the file you are editing unless the work item asks for exactly that.",
+      "Never put a secret, key, token or password in code."
+    ]
+  },
+  "rules": [
+    {
+      "id": "CORE-01",
+      "title": "Injection",
+      "cwe": ["CWE-89", "CWE-943", "CWE-78", "CWE-90", "CWE-643"],
+      "owasp2021": ["A03:Injection"],
+      "owasp2025": ["A05:2025 - Injection"],
+      "severity": "High or critical when input a caller controls reaches the query or command; lower when only trusted values can reach it.",
+      "languages": ["*"],
+      "generator": "Send input to SQL, NoSQL, shell, LDAP or XPath only as parameters.",
+      "scanner": "Injection vulnerabilities (SQL, NoSQL, command, LDAP, XPath)"
+    },
+    {
+      "id": "CORE-02",
+      "title": "Authentication and authorisation",
+      "cwe": ["CWE-287", "CWE-306", "CWE-862", "CWE-863"],
+      "owasp2021": ["A01:Broken Access Control", "A07:Authentication Failures"],
+      "owasp2025": ["A01:2025 - Broken Access Control", "A07:2025 - Authentication Failures"],
+      "severity": "High or critical when a protected action or someone else's data is reachable without the right check.",
+      "languages": ["*"],
+      "generator": "Enforce authentication and authorisation on protected paths.",
+      "scanner": "Authentication and authorisation flaws"
+    },
+    {
+      "id": "CORE-03",
+      "title": "Secrets in code",
+      "cwe": ["CWE-798", "CWE-259", "CWE-321"],
+      "owasp2021": ["A07:Authentication Failures"],
+      "owasp2025": ["A07:2025 - Authentication Failures"],
+      "severity": "High when a working credential is written into the code; low for an obvious placeholder.",
+      "languages": ["*"],
+      "generator": "Load secrets, keys and credentials from configuration.",
+      "scanner": "Hardcoded secrets, API keys, or credentials"
+    },
+    {
+      "id": "CORE-04",
+      "title": "Sensitive data exposure",
+      "cwe": ["CWE-200", "CWE-312", "CWE-532"],
+      "owasp2021": ["A02:Cryptographic Failures", "A09:Logging Failures"],
+      "owasp2025": ["A04:2025 - Cryptographic Failures", "A09:2025 - Security Logging and Alerting Failures"],
+      "severity": "Medium to high depending on what is exposed and to whom.",
+      "languages": ["*"],
+      "generator": "Do not expose or log sensitive values.",
+      "scanner": "Insecure data exposure or logging of sensitive values"
+    },
+    {
+      "id": "CORE-05",
+      "title": "Weak cryptography",
+      "cwe": ["CWE-326", "CWE-327", "CWE-330"],
+      "owasp2021": ["A02:Cryptographic Failures"],
+      "owasp2025": ["A04:2025 - Cryptographic Failures"],
+      "severity": "High when it protects passwords, tokens or personal data; medium otherwise.",
+      "languages": ["*"],
+      "generator": "Use strong, standard cryptography and protect keys.",
+      "scanner": "Cryptographic weaknesses (weak algorithms, improper key handling)"
+    },
+    {
+      "id": "CORE-06",
+      "title": "Input validation",
+      "cwe": ["CWE-20"],
+      "owasp2021": ["A03:Injection"],
+      "owasp2025": ["A05:2025 - Injection"],
+      "severity": "Medium unless the unchecked input leads somewhere dangerous, then as that finding.",
+      "languages": ["*"],
+      "generator": "Validate input type, length, format and range.",
+      "scanner": "Input validation failures"
+    },
+    {
+      "id": "CORE-07",
+      "title": "Unsafe patterns",
+      "cwe": ["CWE-95", "CWE-676"],
+      "owasp2021": ["A06:Vulnerable Components"],
+      "owasp2025": ["A03:2025 - Software Supply Chain Failures"],
+      "severity": "High when input a caller controls reaches the unsafe call; medium otherwise.",
+      "languages": ["*"],
+      "generator": "Avoid known-unsafe patterns such as eval.",
+      "scanner": "Dependency on vulnerable patterns"
+    },
+    {
+      "id": "CORE-08",
+      "title": "Server-side requests, XML entities and deserialization",
+      "cwe": ["CWE-918", "CWE-611", "CWE-502"],
+      "owasp2021": ["A10:SSRF", "A05:Security Misconfiguration", "A08:Data Integrity Failures"],
+      "owasp2025": ["A01:2025 - Broken Access Control", "A02:2025 - Security Misconfiguration", "A08:2025 - Software or Data Integrity Failures"],
+      "severity": "High or critical when the URL, document or object comes from a caller.",
+      "languages": ["*"],
+      "generator": "Do not fetch input URLs, allow XML external entities or deserialize untrusted data.",
+      "scanner": "SSRF, XXE, or deserialization issues"
+    },
+    {
+      "id": "CORE-09",
+      "title": "Rate limiting",
+      "cwe": ["CWE-307", "CWE-770"],
+      "owasp2021": ["A04:Insecure Design"],
+      "owasp2025": ["A06:2025 - Insecure Design"],
+      "severity": "Medium; high on sign-in, password reset or anything that sends messages or spends money.",
+      "languages": ["*"],
+      "generator": "Rate-limit sensitive endpoints such as login.",
+      "scanner": "Missing rate limiting on sensitive endpoints"
+    },
+    {
+      "id": "CORE-10",
+      "title": "Other OWASP Top 10 (2021) categories",
+      "cwe": [],
+      "owasp2021": [
+        "A01:Broken Access Control",
+        "A02:Cryptographic Failures",
+        "A03:Injection",
+        "A04:Insecure Design",
+        "A05:Security Misconfiguration",
+        "A06:Vulnerable Components",
+        "A07:Authentication Failures",
+        "A08:Data Integrity Failures",
+        "A09:Logging Failures",
+        "A10:SSRF"
+      ],
+      "owasp2025": [
+        "A01:2025 - Broken Access Control",
+        "A02:2025 - Security Misconfiguration",
+        "A03:2025 - Software Supply Chain Failures",
+        "A04:2025 - Cryptographic Failures",
+        "A05:2025 - Injection",
+        "A06:2025 - Insecure Design",
+        "A07:2025 - Authentication Failures",
+        "A08:2025 - Software or Data Integrity Failures",
+        "A09:2025 - Security Logging and Alerting Failures"
+      ],
+      "severity": "As the category it falls under.",
+      "languages": ["*"],
+      "umbrella": true,
+      "generator": "Avoid every OWASP Top 10 (2021) category.",
+      "scanner": "OWASP Top 10 (2021) categories"
+    }
+  ]
+}

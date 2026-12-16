@@ -3,12 +3,49 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
 globalThis.require = createRequire(import.meta.url);
 
 const artifactDir = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The security rule packs (SD-2) are data files read from disk under tsx. The
+ * function ships no source tree, so the bundle replaces the one module that
+ * reads them with one that embeds every pack file found at build time. A new
+ * pack file therefore reaches the bundle with no code change.
+ */
+const PACKS_DIR = path.resolve(artifactDir, "src/services/rulePacks/packs");
+function rulePacksPlugin() {
+  return {
+    name: "kandryn-rule-packs",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]services[\\/]rulePacks[\\/]packSource\.ts$/ }, () => {
+        const files = [];
+        const walk = (dir, prefix, depth) => {
+          for (const n of readdirSync(dir).sort()) {
+            const p = path.join(dir, n);
+            if (statSync(p).isDirectory()) {
+              if (depth < 1) walk(p, `${prefix}${n}/`, depth + 1);
+            } else if (n.endsWith(".json")) {
+              const text = readFileSync(p, "utf8");
+              JSON.parse(text); // a malformed pack fails the build here
+              files.push({ name: `${prefix}${n}`, text });
+            }
+          }
+        };
+        walk(PACKS_DIR, "", 0);
+        const contents =
+          `export const PACKS_DIR = "(embedded)";\n` +
+          `const FILES = ${JSON.stringify(files)};\n` +
+          `export function readPackFiles() { return FILES.map((f) => ({ ...f })); }\n`;
+        return { contents, loader: "js", watchFiles: files.map((f) => path.join(PACKS_DIR, f.name)) };
+      });
+    },
+  };
+}
 
 async function buildAll() {
   const distDir = path.resolve(artifactDir, "dist");
@@ -111,6 +148,7 @@ async function buildAll() {
     ],
     sourcemap: "linked",
     plugins: [
+      rulePacksPlugin(),
       // pino relies on workers to handle logging, instead of externalizing it we use a plugin to handle it
       esbuildPluginPino({ transports: ["pino-pretty"] })
     ],

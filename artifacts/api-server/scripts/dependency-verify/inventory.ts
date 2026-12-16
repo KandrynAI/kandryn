@@ -392,6 +392,21 @@ async function main() {
       const latest = (await snapshots(repo.id)).at(-1);
       check("a provider refusal lands as failureCopy, never provider text", latest?.error_code === "dependency_tree_unreadable");
 
+      // SD-2: a failed read tells an admin to read again and a member, who
+      // cannot, to ask an admin.
+      await db.execute(sql`UPDATE dependency_snapshots SET status = 'failed', error_code = 'dependency_read_failed' WHERE id = ${latest!.id}`);
+      const memberFailed = await call("GET", `/repositories/${repo.id}/dependencies`, T.creator);
+      const adminFailed = await call("GET", `/repositories/${repo.id}/dependencies`, T.admin);
+      check(
+        "a failed read: a member is told to ask a workspace admin, an admin to read again",
+        memberFailed.body.failure?.code === "dependency_read_failed_member" &&
+          /ask a workspace admin/.test(memberFailed.body.failure?.action ?? "") &&
+          !/or read them again now/.test(memberFailed.text) &&
+          adminFailed.body.failure?.code === "dependency_read_failed" &&
+          /read them again now/.test(adminFailed.body.failure?.action ?? ""),
+        `${memberFailed.body.failure?.code} / ${adminFailed.body.failure?.code}`,
+      );
+
       // Nothing drawn names a person.
       const all = bodies.join("\n");
       check("no response carries a user id", !Object.values(T).some((id) => all.includes(id)));

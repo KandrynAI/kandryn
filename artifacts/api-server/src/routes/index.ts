@@ -27,6 +27,7 @@ import { requireAuth } from "../middlewares/requireAuth.js";
 import { attachTeam } from "../middlewares/team.js";
 import domainRouter from "./domain.js";
 import dependenciesRouter from "./dependencies.js";
+import runSecretsRouter from "./runSecrets.js";
 
 const router: IRouter = Router();
 
@@ -66,6 +67,7 @@ router.use(knowledgeRouter);
 router.use(integrationsJiraRouter);
 router.use(uiStyleRouter);
 router.use(dependenciesRouter);
+router.use(runSecretsRouter);
 router.use(domainRouter);
 router.use(testsRouter);
 router.use(tasksRouter);

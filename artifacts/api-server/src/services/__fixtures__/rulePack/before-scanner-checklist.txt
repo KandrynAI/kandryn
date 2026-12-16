@@ -1,0 +1,10 @@
+- Injection vulnerabilities (SQL, NoSQL, command, LDAP, XPath)
+- Authentication and authorisation flaws
+- Hardcoded secrets, API keys, or credentials
+- Insecure data exposure or logging of sensitive values
+- Cryptographic weaknesses (weak algorithms, improper key handling)
+- Input validation failures
+- Dependency on vulnerable patterns
+- SSRF, XXE, or deserialization issues
+- Missing rate limiting on sensitive endpoints
+- OWASP Top 10 (2021) categories

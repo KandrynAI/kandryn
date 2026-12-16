@@ -12,7 +12,8 @@ import {
 } from "@workspace/db";
 import { GitService } from "./gitService.js";
 import { credentialProjectForRepository, credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
-import { AEGIS_MODEL, baselineFilePrompt, isRetentionError, parseFileScan } from "./aegisService.js";
+import { AEGIS_MODEL, baselineFilePrompt, isRetentionError, parseFileScan, scanSelection } from "./aegisService.js";
+import { activeRuleSet, ruleIdsFor } from "./rulePacks/rulePack.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import { canAdminister } from "./resourceAdmin.js";
 import { projectActor, repositoryAccess } from "./access.js";
@@ -229,6 +230,12 @@ function describeStackProfile(profile: unknown): string | undefined {
   return [p.language, p.framework].filter(Boolean).join(" / ") || undefined;
 }
 
+/** The detected stack language, which picks the language rule packs (SD-2). */
+function stackLanguageOf(profile: unknown): string | null {
+  const l = (profile as { language?: unknown } | null)?.language;
+  return typeof l === "string" && l ? l : null;
+}
+
 /**
  * Submit the scan as one Message Batch and record it as `scanning`.
  *
@@ -316,6 +323,7 @@ export async function startBaselineScan(
     // 1 MB getContent ceiling, or binary — are skipped up front rather than
     // submitted empty. A scan of nothing is not a clean file.
     const stackDesc = describeStackProfile(repo.stackProfile);
+    const stackLanguage = stackLanguageOf(repo.stackProfile);
 
     // Fetched concurrently because this loop is the one part of starting a scan
     // that is bounded by the function's 300s ceiling — everything after it is
@@ -349,7 +357,7 @@ export async function startBaselineScan(
           messages: [
             {
               role: "user",
-              content: baselineFilePrompt({ filePath, code: code.slice(0, MAX_FILE_CHARS) }, stackDesc),
+              content: baselineFilePrompt({ filePath, code: code.slice(0, MAX_FILE_CHARS) }, stackDesc, stackLanguage),
             },
           ],
         },
@@ -436,6 +444,16 @@ export async function collectBaselineScan(scan: BaselineScan): Promise<boolean> 
       return true;
     }
 
+    // The rule ids a reply may cite (SD-2). The language is read again here,
+    // so a profile that changed since submit can only drop a cited id, never
+    // a finding.
+    const [repoRow] = await db
+      .select({ stackProfile: repositoriesTable.stackProfile })
+      .from(repositoriesTable)
+      .where(eq(repositoriesTable.id, scan.repositoryId));
+    const stackLanguage = stackLanguageOf(repoRow?.stackProfile);
+    const rules = activeRuleSet();
+
     const rows: (typeof baselineFindingsTable.$inferInsert)[] = [];
     let scanned = 0;
     let errored = 0;
@@ -462,7 +480,7 @@ export async function collectBaselineScan(scan: BaselineScan): Promise<boolean> 
         .join("")
         .trim();
       try {
-        const parsed = parseFileScan(raw, filePath);
+        const parsed = parseFileScan(raw, filePath, ruleIdsFor(rules, scanSelection({ stackLanguage }, { filePath })));
         scanned++;
         // Informational notes are stored as they always were; they stop
         // counting where findings are counted (SEC-1), not here.
@@ -476,7 +494,11 @@ export async function collectBaselineScan(scan: BaselineScan): Promise<boolean> 
             detail: f.detail,
             lineRef: f.lineRef ?? null,
             remediation: f.remediation,
+            // The fingerprint is unchanged by SD-2: path, title and the 2021
+            // category only, so carry-forward and triage history hold.
             fingerprint: findingFingerprint(filePath, f.title, f.owasp),
+            ruleId: f.ruleId ?? null,
+            owasp2025: f.owasp2025 ?? null,
           });
         }
       } catch {

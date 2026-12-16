@@ -1,0 +1,14 @@
+## Security rules
+Write code that does not violate these rules; they are the rules this change will be checked against.
+- Send input to SQL, NoSQL, shell, LDAP or XPath only as parameters.
+- Enforce authentication and authorisation on protected paths.
+- Load secrets, keys and credentials from configuration.
+- Do not expose or log sensitive values.
+- Use strong, standard cryptography and protect keys.
+- Validate input type, length, format and range.
+- Avoid known-unsafe patterns such as eval.
+- Do not fetch input URLs, allow XML external entities or deserialize untrusted data.
+- Rate-limit sensitive endpoints such as login.
+- Avoid every OWASP Top 10 (2021) category.
+- Do not weaken an existing check, validation, escaping or authorization step in the file you are editing unless the work item asks for exactly that.
+- Never put a secret, key, token or password in code.

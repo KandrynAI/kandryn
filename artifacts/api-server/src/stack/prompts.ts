@@ -1,7 +1,7 @@
 import type { StackProfile } from "./detector.js";
 import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import { buildStackAwarePrompt } from "../services/stackPromptBuilder.js";
-import { buildSecurityRulesBlock } from "../services/securityRules.js";
+import { activeRuleSet, buildSecurityRulesBlock, type RuleSet } from "../services/rulePacks/rulePack.js";
 
 type Task = {
   title: string;
@@ -89,12 +89,14 @@ A correct edit (note the \`search\` includes the signature line for uniqueness, 
 
 Respond ONLY with the JSON object, no additional text.`;
 
-// The security rules (SEC-2), shared with the Aegis scanner through one list.
-// After the stack section, before the task, identical for both agents. Only
-// the two generation prompts carry it: the planner, ranking, review and test
-// prompts are built elsewhere and never call this.
-function securitySection(): string {
-  return `${buildSecurityRulesBlock()}\n\n`;
+// The security rules (SEC-2), shared with the Aegis scanner through the rule
+// packs (SD-2). After the stack section, before the task, identical for both
+// agents. Only the two generation prompts carry it: the planner, ranking,
+// review and test prompts are built elsewhere and never call this. The core
+// pack always applies; a language pack applies for the stack's language or a
+// planned file's extension.
+function securitySection(stack: StackProfile, paths: readonly string[], rules: RuleSet): string {
+  return `${buildSecurityRulesBlock(rules, { stackLanguage: stack?.language ?? null, paths })}\n\n`;
 }
 
 function taskSection(task: Task): string {
@@ -107,7 +109,12 @@ ${task.acceptanceCriteria ? `**Acceptance Criteria:**\n${task.acceptanceCriteria
 }
 
 /** Single-file generation prompt (Phase 1) — used when there is no change plan. */
-export function buildPrompt(task: Task, codeContext: string, stack: StackProfile): string {
+export function buildPrompt(
+  task: Task,
+  codeContext: string,
+  stack: StackProfile,
+  rules: RuleSet = activeRuleSet(),
+): string {
   // Stack-aware instruction block (language/framework/db/tests/package-manager
   // conventions + "don't introduce a new stack" guardrail). Comes FIRST so the
   // model anchors on the stack before reading the work item and code context.
@@ -115,7 +122,7 @@ export function buildPrompt(task: Task, codeContext: string, stack: StackProfile
 
   return `You are an expert software engineer specializing in ${stack.language}.
 
-${stackSection}${securitySection()}${taskSection(task)}
+${stackSection}${securitySection(stack, [], rules)}${taskSection(task)}
 
 ## Code Context
 \`\`\`
@@ -136,7 +143,13 @@ ${FILE_OP_OUTPUT_RULES}`;
  * touch; `planContext` carries the current content of the planned edit files and
  * a convention example per created file.
  */
-export function buildPlanPrompt(task: Task, plan: ChangePlan, planContext: string, stack: StackProfile): string {
+export function buildPlanPrompt(
+  task: Task,
+  plan: ChangePlan,
+  planContext: string,
+  stack: StackProfile,
+  rules: RuleSet = activeRuleSet(),
+): string {
   const stackSection = buildStackAwarePrompt(stack);
   const planList = plan.files
     .map((f, i) => {
@@ -147,7 +160,7 @@ export function buildPlanPrompt(task: Task, plan: ChangePlan, planContext: strin
 
   return `You are an expert software engineer specializing in ${stack.language}.
 
-${stackSection}${securitySection()}${taskSection(task)}
+${stackSection}${securitySection(stack, plan.files.map((f) => f.path), rules)}${taskSection(task)}
 
 ## Change plan — implement EVERY file below
 ${planList}

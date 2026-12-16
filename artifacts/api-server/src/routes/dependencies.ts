@@ -4,7 +4,7 @@ import { inventorySummary, requestRead } from "../services/dependencyInventorySe
 import { repositoryAccess } from "../services/access.js";
 import { administersProject } from "../services/accessCore.js";
 import { requireRepositoryAdmin } from "../services/settingsAccess.js";
-import { describeFailure } from "../services/failureCopy.js";
+import { describeFailure, type FailureCopy } from "../services/failureCopy.js";
 import { dependencyFindings, findingCounts } from "../services/dependencyMatchService.js";
 
 /**
@@ -54,9 +54,7 @@ router.get("/repositories/:repoId/dependencies", async (req, res): Promise<void>
   // A missing workspace connection is stored as the plain refusal; an admin
   // of the project's workspace is told where to connect it instead (TA-3).
   const admin = found.access == null || administersProject(found.access);
-  if (admin && summary.failure?.code === "workspace_repository_missing") {
-    summary.failure = describeFailure("workspace_repository_missing_admin");
-  }
+  summary.failure = forReader(summary.failure, admin);
   // SD-1c: the counts behind the project's chip (null until a match ran),
   // and whether this caller may ask for a fresh read (the POST's own rule).
   res.json({ ...summary, matches: await findingCounts(found.repo), canReadAgain: admin });
@@ -81,10 +79,22 @@ router.get("/repositories/:repoId/dependencies/findings", async (req, res): Prom
     return;
   }
   const admin = found.access == null || administersProject(found.access);
-  if (admin && result.inventory.failure?.code === "workspace_repository_missing") {
-    result.inventory.failure = describeFailure("workspace_repository_missing_admin");
-  }
+  result.inventory.failure = forReader(result.inventory.failure, admin);
   res.json({ ...result, canReadAgain: admin });
 });
+
+/**
+ * The stored failure in the words for whoever is reading. A missing workspace
+ * connection is stored as the plain refusal, and an admin of the project's
+ * workspace is told where to connect it instead (TA-3). A failed read tells
+ * an admin to read again, which a member cannot do, so a member is told to
+ * ask an admin (SD-2).
+ */
+function forReader(failure: FailureCopy | null, admin: boolean): FailureCopy | null {
+  if (!failure) return failure;
+  if (admin && failure.code === "workspace_repository_missing") return describeFailure("workspace_repository_missing_admin");
+  if (!admin && failure.code === "dependency_read_failed") return describeFailure("dependency_read_failed_member");
+  return failure;
+}
 
 export default router;

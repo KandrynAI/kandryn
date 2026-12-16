@@ -1,0 +1,19 @@
+{
+  "pack": "testlang",
+  "version": "2026.12.1",
+  "language": "testlang",
+  "extensions": [".tst"],
+  "rules": [
+    {
+      "id": "TEST-01",
+      "title": "Test-only rule",
+      "cwe": ["CWE-20"],
+      "owasp2021": ["A03:Injection"],
+      "owasp2025": ["A05:2025 - Injection"],
+      "severity": "Fixture only; never shipped.",
+      "languages": ["testlang"],
+      "generator": "Fixture generator line for the test language only.",
+      "scanner": "Fixture scanner line for the test language only"
+    }
+  ]
+}
