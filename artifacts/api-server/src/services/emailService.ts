@@ -54,8 +54,15 @@ async function sendViaResend(payload: ResendPayload): Promise<boolean> {
   return true;
 }
 
-/** Send a team invite email with the accept link (0017 multi-tenancy). */
-export async function sendTeamInvite(to: string, teamName: string, inviteUrl: string): Promise<void> {
+/**
+ * Send a team invite email with the accept link (0017 multi-tenancy).
+ *
+ * Returns whether the email was handed to the mail service: false when the
+ * service is not configured, and a throw when it refused. The admin is told
+ * either way; "Invite sent" is shown only on true. The link is a credential and
+ * is never logged here or by the caller.
+ */
+export async function sendTeamInvite(to: string, teamName: string, inviteUrl: string): Promise<boolean> {
   const text = [
     `You've been invited to join ${teamName} on Kandryn.`,
     "",
@@ -63,7 +70,7 @@ export async function sendTeamInvite(to: string, teamName: string, inviteUrl: st
     "",
     "This link expires in 7 days.",
   ].join("\n");
-  await sendViaResend({
+  return sendViaResend({
     to: [to],
     subject: `You've been invited to join ${teamName} on Kandryn`,
     text,
@@ -173,8 +180,10 @@ export interface ContactSubmission {
 /**
  * Notify the team about a website "Request access" or "Book a walkthrough"
  * submission. Sends to both internal recipients; reply-to is the prospect.
+ * Returns false when the mail service is not configured: nothing is stored, so
+ * an unsent submission is a lost lead and the caller must not report success.
  */
-export async function sendContactEmail(sub: ContactSubmission): Promise<void> {
+export async function sendContactEmail(sub: ContactSubmission): Promise<boolean> {
   const label = sub.type === "walkthrough" ? "Book a walkthrough" : "Request access";
   const text = [
     `New Kandryn ${label} submission`,
@@ -191,7 +200,7 @@ export async function sendContactEmail(sub: ContactSubmission): Promise<void> {
     .filter((l) => l !== null)
     .join("\n");
 
-  await sendViaResend({
+  return sendViaResend({
     to: CONTACT_TO,
     reply_to: sub.email,
     subject: `${label}: ${sub.company} (${sub.email})`,
@@ -295,6 +304,32 @@ export async function sendRunHeld(
     "— kandryn.com",
   ].join("\n");
   await sendViaResend({ to: [to], subject: `Run held: ${d.itemTitle}`, text });
+}
+
+/**
+ * A scheduled run held at dispatch for a reason that is not the run order:
+ * another run on the item was in progress, or the person who scheduled it has
+ * left the project's workspace. The wording is failureCopy's, never raw text.
+ */
+export async function sendScheduledRunHeld(
+  to: string[],
+  d: { itemTitle: string; itemKey?: string | null; runId: number; failure: FailureCopy; forAdmins: boolean },
+): Promise<void> {
+  if (to.length === 0) return;
+  const text = [
+    d.forAdmins ? "A scheduled Kandryn run in your workspace was held before it started." : "Your scheduled Kandryn run was held before it started.",
+    "",
+    `Work item: ${d.itemKey ? `${d.itemKey} — ` : ""}${d.itemTitle}`,
+    "",
+    d.failure.sentence,
+    d.failure.action,
+    "",
+    "No code was generated and nothing was committed:",
+    `${APP_BASE}/runs/${d.runId}`,
+    "",
+    "— kandryn.com",
+  ].join("\n");
+  await sendViaResend({ to, subject: `Run held: ${d.itemTitle}`, text });
 }
 
 function escapeHtml(s: string): string {

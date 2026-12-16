@@ -9,18 +9,21 @@ import {
   suggestionsTable,
 } from "@workspace/db";
 import { z } from "zod/v4";
-import { getConfigs } from "../services/configService.js";
 import { getProjectRepository } from "../services/repoResolver.js";
 import { loadSuggestionFiles } from "../services/suggestionFiles.js";
 import { GitService } from "../services/gitService.js";
 import { generateTests, AIFormatError } from "../services/aiService.js";
 import { classifyAgentFailure, describeFailure, forKeySource } from "../services/failureCopy.js";
-import { resolveModelKey, noModelKeyMessage } from "../services/modelKey.js";
-import { resolveGitCreds, gitWriteRefusal } from "../services/gitToken.js";
-import { createPlmTestCase } from "../services/plmWrite.js";
+import { gitWriteRefusal } from "../services/gitToken.js";
+import { createPlmTestCase, type PlmProvider } from "../services/plmWrite.js";
+import { resolveProjectCredential } from "../services/projectCredentials.js";
 import { PlmError } from "../services/plmProjects.js";
 import type { StackProfile } from "../stack/detector.js";
 import * as audit from "../services/auditService.js";
+import { requireWorkItemWork } from "../services/projectWork.js";
+import { claimRunAction, displayName, releaseRunAction, type RunAction } from "../services/runClaims.js";
+import { actionBusyFailure } from "../services/failureCopy.js";
+import type { Response } from "express";
 
 const router: IRouter = Router();
 
@@ -35,37 +38,50 @@ type Context =
       repo: typeof repositoriesTable.$inferSelect | undefined;
     };
 
-// Load the work item (user-scoped), its project, and repo in one place.
-async function loadContext(userId: string, workItemId: number): Promise<Context> {
-  const [workItem] = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.id, workItemId), eq(tasksTable.userId, userId)));
-  if (!workItem) return { ok: false, status: 404, message: "Work item not found" };
-  if (workItem.projectId == null) {
-    return { ok: false, status: 422, message: "Work item is not attached to a project." };
-  }
+// The work item, its project and repo, once the route has decided the caller
+// works on the project (requireWorkItemWork, TA-5).
+async function loadContext(found: { item: typeof tasksTable.$inferSelect; access: { project: typeof projectsTable.$inferSelect } }): Promise<Context> {
+  const workItem = found.item;
+  const project = found.access.project;
 
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(eq(projectsTable.id, workItem.projectId));
-  if (!project) return { ok: false, status: 404, message: "Project not found." };
-
-  // Resolve the repo via project_id (0020), not the deprecated projects.repository_id.
-  const repo = await getProjectRepository(project.id, userId);
+  // Resolve the repo via project_id (0020), not the deprecated
+  // projects.repository_id. A bound repository carries the project creator's id.
+  const repo = await getProjectRepository(project.id, project.userId);
 
   return { ok: true, workItem, project, repo };
 }
 
+// Hold the run's "tests" claim for the length of one request, so a second
+// person pressing the same button is told who is already doing it (TA-5).
+// Null means the refusal has already been sent.
+async function holdTestsClaim(
+  res: Response,
+  runId: number,
+  userId: string,
+): Promise<{ release: () => Promise<void> } | null> {
+  const action: RunAction = "tests";
+  const claim = await claimRunAction(runId, action, userId);
+  if (!claim.ok) {
+    if (claim.kind === "held") {
+      const failure = actionBusyFailure(await displayName(claim.heldBy.userId));
+      res.status(409).json({ error: failure.sentence, failure });
+    } else {
+      res.status(404).json({ error: "Run not found" });
+    }
+    return null;
+  }
+  return { release: () => releaseRunAction(runId, action, userId, claim.claimedAt) };
+}
+
 // The most recent committed run for a work item, plus its chosen suggestion.
-async function latestCommittedRun(userId: string, workItemId: number) {
+// By work item alone: the caller's right to the item was decided by
+// loadContext, and the run may have been started by another member.
+async function latestCommittedRun(workItemId: number) {
   const [run] = await db
     .select()
     .from(runsTable)
     .where(
       and(
-        eq(runsTable.userId, userId),
         eq(runsTable.workItemId, workItemId),
         isNotNull(runsTable.commitHash),
       ),
@@ -103,24 +119,31 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
     res.status(400).json({ error: "Invalid work item id" });
     return;
   }
-  const ctx = await loadContext(req.userId, params.data.id);
+  // Anyone who works on the item's project (TA-5); anyone else gets 404.
+  const found = await requireWorkItemWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const ctx = await loadContext(found);
   if (!ctx.ok) {
     res.status(ctx.status).json({ error: ctx.message });
     return;
   }
   const { workItem, repo } = ctx;
 
-  const committed = await latestCommittedRun(req.userId, workItem.id);
+  const committed = await latestCommittedRun(workItem.id);
   if (!committed || !committed.suggestion) {
     res.status(422).json({ error: "Commit a suggestion for this work item before generating tests." });
     return;
   }
 
-  const agentKey = await resolveModelKey(req.userId, "anthropic");
-  if (!agentKey.key) {
-    res.status(424).json({ error: noModelKeyMessage(req.teamRole === "admin") });
+  // The project's own agent credentials (TA-3).
+  const agentKey = await resolveProjectCredential(ctx.project, { kind: "model", need: "anthropic" }, { userId: req.userId });
+  if (agentKey.refusal) {
+    res.status(424).json({ error: agentKey.refusal.sentence, failure: agentKey.refusal });
     return;
   }
+
+  const held = await holdTestsClaim(res, committed.run.id, req.userId);
+  if (!held) return;
 
   const stack = (repo?.stackProfile as StackProfile) ?? null;
   // Tests exercise the whole committed change set (0022), not just one file.
@@ -140,7 +163,7 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
         suggestionExplanation: committed.suggestion.explanation,
         framework: stack?.testFramework ?? "",
       },
-      { anthropicApiKey: agentKey.key },
+      { anthropicApiKey: agentKey.anthropic! },
       stack,
     );
     // Persist the rich cases + script on the committed suggestion so the run
@@ -159,6 +182,16 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
       .where(eq(suggestionsTable.id, committed.suggestion.id));
 
     req.log.info({ workItemId: workItem.id, cases: tests.testCases.length }, "Tests generated");
+    audit.log({
+      userId: req.userId,
+      teamId: ctx.project.teamId ?? null,
+      action: "tests.generated",
+      entityType: "run",
+      entityId: committed.run.id,
+      metadata: { workItemId: workItem.id, cases: tests.testCases.length },
+      ipAddress: audit.getIp(req),
+      userAgent: req.headers["user-agent"],
+    });
     res.json(tests);
   } catch (err) {
     if (err instanceof AIFormatError) {
@@ -171,6 +204,8 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
     req.log.error({ err, workItemId: workItem.id }, "Test generation failed");
     const failure = describeFailure(forKeySource(classifyAgentFailure(err), agentKey.source));
     res.status(502).json({ error: failure.sentence, failure });
+  } finally {
+    await held.release();
   }
 });
 
@@ -195,7 +230,10 @@ router.post("/work-items/:id/tests/commit-script", async (req, res): Promise<voi
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid submission" });
     return;
   }
-  const ctx = await loadContext(req.userId, params.data.id);
+  // Anyone who works on the item's project (TA-5); anyone else gets 404.
+  const found = await requireWorkItemWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const ctx = await loadContext(found);
   if (!ctx.ok) {
     res.status(ctx.status).json({ error: ctx.message });
     return;
@@ -206,13 +244,23 @@ router.post("/work-items/:id/tests/commit-script", async (req, res): Promise<voi
     return;
   }
 
-  const committed = await latestCommittedRun(req.userId, workItem.id);
+  const committed = await latestCommittedRun(workItem.id);
   if (!committed) {
     res.status(422).json({ error: "Commit a suggestion for this work item before adding tests." });
     return;
   }
 
-  const gitCreds = await resolveGitCreds(req.userId);
+  // The project's own repository connection (TA-3), refused in words before
+  // any request when it is missing.
+  const gitCreds = await resolveProjectCredential(
+    ctx.project,
+    { kind: "repository", provider: repo.provider, write: true },
+    { userId: req.userId },
+  );
+  if (gitCreds.refusal) {
+    res.status(424).json({ error: gitCreds.refusal.sentence, failure: gitCreds.refusal });
+    return;
+  }
   const git = await GitService.forRepo(repo.id, {
     githubToken: gitCreds.githubToken,
     azureReposToken: gitCreds.azureReposToken,
@@ -224,22 +272,31 @@ router.post("/work-items/:id/tests/commit-script", async (req, res): Promise<voi
   const headSha = await git.branchHeadSha(branchName);
   // Refuse before writing: an unauthenticated client makes the provider answer
   // 404, which reads as a missing branch rather than a missing credential.
-  const refusal = gitWriteRefusal(gitCreds, repo.provider, req.teamRole === "admin");
+  const refusal = gitWriteRefusal(gitCreds, repo.provider, gitCreds.actorIsAdmin);
   if (refusal) {
     res.status(424).json({ error: refusal });
     return;
   }
-  const commitHash = await git.commitChanges({
-    branchName,
-    baseSha: headSha,
-    message: `Kandryn: tests for ${workItem.title}`,
-    files: [{ path: parsed.data.filePath, content: parsed.data.code }],
-  });
+  // One test commit at a time on a run: two at once would race for the
+  // branch head and the second would fail on a moved ref (TA-5).
+  const held = await holdTestsClaim(res, committed.run.id, req.userId);
+  if (!held) return;
+  let commitHash: string;
+  try {
+    commitHash = await git.commitChanges({
+      branchName,
+      baseSha: headSha,
+      message: `Kandryn: tests for ${workItem.title}`,
+      files: [{ path: parsed.data.filePath, content: parsed.data.code }],
+    });
+  } finally {
+    await held.release();
+  }
 
   req.log.info({ workItemId: workItem.id, commitHash }, "Test script committed to branch");
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: ctx.project.teamId ?? null,
     action: "tests.committed",
     entityType: "run",
     entityId: committed.run.id,
@@ -284,7 +341,10 @@ router.post("/work-items/:id/tests/push", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid submission" });
     return;
   }
-  const ctx = await loadContext(req.userId, params.data.id);
+  // Anyone who works on the item's project (TA-5); anyone else gets 404.
+  const found = await requireWorkItemWork(req.userId, res, params.data.id);
+  if (!found) return;
+  const ctx = await loadContext(found);
   if (!ctx.ok) {
     res.status(ctx.status).json({ error: ctx.message });
     return;
@@ -298,7 +358,10 @@ router.post("/work-items/:id/tests/push", async (req, res): Promise<void> => {
   // The committed suggestion carries the persisted test cases; we write the
   // per-case push status (plmKey/plmUrl) back onto it so the run detail shows
   // each case as "Pushed" across reloads.
-  const committed = await latestCommittedRun(req.userId, workItem.id);
+  const committed = await latestCommittedRun(workItem.id);
+  // Two pushes of the same cases at once would file each twice in the tracker.
+  const held = committed ? await holdTestsClaim(res, committed.run.id, req.userId) : { release: async () => {} };
+  if (!held) return;
   const persistPushStatus = async (
     results: { testCaseId: string; plmUrl: string; plmKey: string }[],
   ): Promise<void> => {
@@ -316,16 +379,18 @@ router.post("/work-items/:id/tests/push", async (req, res): Promise<void> => {
     for (let i = 0; i < parsed.data.testCases.length; i++) {
       const tc = parsed.data.testCases[i];
       const testCaseId = tc.id ?? `tc-${String(i + 1).padStart(3, "0")}`;
+      // The project's own tracker connection (TA-3), never the caller's
+      // active workspace's.
       const result = await createPlmTestCase(
-        req.userId,
-        { plmProvider: project.plmProvider, plmProjectKey: project.plmProjectKey },
+        { ...project, plmProvider: project.plmProvider as PlmProvider },
         { ...tc, parentExternalId: workItem.externalId },
-        req.teamId ?? null,
+        { userId: req.userId },
       );
       // Mirror locally as a test_case under the parent. externalId set so a
       // later sync upserts rather than duplicates.
       await db.insert(tasksTable).values({
-        userId: req.userId,
+        // The project creator's id, like every item on the board (TA-4).
+        userId: project.userId,
         projectId: project.id,
         repositoryId: repo?.id ?? null,
         externalId: result.externalId,
@@ -354,17 +419,19 @@ router.post("/work-items/:id/tests/push", async (req, res): Promise<void> => {
     if (err instanceof PlmError) {
       // Persist whatever succeeded before the failure so their status sticks.
       await persistPushStatus(pushed);
-      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, pushed });
+      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, pushed, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
+  } finally {
+    await held.release();
   }
 
   await persistPushStatus(pushed);
   req.log.info({ workItemId: workItem.id, count: pushed.length }, "Test cases pushed to PLM");
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "tests.pushed_to_plm",
     entityType: "run",
     entityId: committed?.run.id,

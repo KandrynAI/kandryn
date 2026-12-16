@@ -7,7 +7,7 @@
 // per queued run, however many times it is called).
 import express from "express";
 import {
-  db, projectsTable, tasksTable, teamsTable, repositoriesTable, runsTable, runEventsTable,
+  db, projectsTable, tasksTable, teamMembersTable, teamsTable, repositoriesTable, runsTable, runEventsTable,
 } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import runsRouter from "../../src/routes/runs.js";
@@ -52,6 +52,12 @@ async function seed(opts: { visibility?: string } = {}) {
   await db.delete(projectsTable);
   await db.delete(teamsTable);
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: "owner" }).returning();
+  // Read access comes from membership of the project's own workspace (TA-1),
+  // so the fixture writes the rows the app writes: the creator and a teammate.
+  await db.insert(teamMembersTable).values([
+    { teamId: team.id, userId: "owner", role: "admin" },
+    { teamId: team.id, userId: "teammate", role: "member" },
+  ]);
   const [proj] = await db
     .insert(projectsTable)
     .values({
@@ -137,14 +143,15 @@ async function main() {
 
     CURRENT = { userId: "stranger", teamId: 999999, teamRole: "member" };
     const denied = await call("GET", `/runs/${run.id}/events`);
-    t("4c. another tenant is refused 403, and gets no events", denied.status === 403 && denied.body.events === undefined,
+    // TA-1: refused as "not found", the same answer as a run that does not exist.
+    t("4c. another tenant is refused 404, and gets no events", denied.status === 404 && denied.body.events === undefined,
       `${denied.status} ${JSON.stringify(denied.body)}`);
 
     CURRENT = { userId: "stranger", teamId: null, teamRole: null };
-    t("4d. a user with no team is refused too", (await call("GET", `/runs/${run.id}/events`)).status === 403);
+    t("4d. a user with no team is refused too", (await call("GET", `/runs/${run.id}/events`)).status === 404);
 
     CURRENT = { userId: "owner", teamId: team.id, teamRole: "admin" };
-    t("4e. a run that does not exist is 404, not 403",
+    t("4e. a run that does not exist is 404 too",
       (await call("GET", "/runs/99999999/events")).status === 404);
   }
 
@@ -176,8 +183,10 @@ async function main() {
     CURRENT = { userId: "teammate", teamId: CURRENT.teamId, teamRole: "member" };
     await db.update(runsTable).set({ status: "queued" }).where(eq(runsTable.id, run.id));
     const byMember = await call("POST", `/runs/${run.id}/execute`);
-    t("5d. execute is owner-only — a team member who can READ it cannot start it",
-      byMember.status === 404, String(byMember.status));
+    // TA-5: execute is open to anyone who works on the project, so a member of
+    // its workspace may start a queued run another member created.
+    t("5d. a team member who works on the project may start the queued run",
+      byMember.status === 200, String(byMember.status));
   }
 
   await db.delete(runEventsTable);

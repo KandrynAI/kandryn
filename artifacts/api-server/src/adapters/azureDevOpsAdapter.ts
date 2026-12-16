@@ -109,7 +109,11 @@ export class AzureDevOpsAdapter implements PLMAdapter {
       throw new Error(`Azure DevOps API error ${response.status}: ${body}`);
     }
 
-    return response.json() as Promise<T>;
+    // A write such as a Jira transition answers 204 with no body. Reading
+    // that as JSON threw after the change had been made, so the caller
+    // reported a failure for an item the tracker had already closed.
+    const text = await response.text();
+    return (text.trim() === "" ? undefined : JSON.parse(text)) as T;
   }
 
   async fetchIncompleteTasks(): Promise<DevCopilotTask[]> {

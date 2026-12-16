@@ -1,9 +1,10 @@
 import type { Request } from "express";
-import { and, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { db, auditLogTable, teamsTable } from "@workspace/db";
 import type { AuditAction } from "../../../../shared/types/auditLog.js";
 import { AUDIT_RETENTION_DAYS } from "../../../../shared/types/auditLog.js";
 import { logger } from "../lib/logger.js";
+import { idsInMetadata, scrubMetadata } from "./reportPeopleCore.js";
 
 interface LogParams {
   userId: string;
@@ -40,6 +41,30 @@ export function log(params: LogParams): void {
 }
 
 // ── Extract the client IP from an Express request ─────────────────
+/**
+ * Who acted on an outbound action (TA-3): the person whose request spent the
+ * project's connection, recorded in the PROJECT's workspace (never the
+ * actor's active one). Fire-and-forget like `log`.
+ */
+export function outbound(
+  req: Request & { userId: string },
+  project: { teamId: number | null },
+  action: AuditAction,
+  entity: { type: string; id: number },
+  metadata?: Record<string, unknown>,
+): void {
+  log({
+    userId: req.userId,
+    teamId: project.teamId,
+    action,
+    entityType: entity.type,
+    entityId: entity.id,
+    metadata,
+    ipAddress: getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+}
+
 export function getIp(req: Request): string | undefined {
   const xff = req.headers["x-forwarded-for"];
   const first = Array.isArray(xff) ? xff[0] : xff?.split(",")[0];
@@ -47,8 +72,44 @@ export function getIp(req: Request): string | undefined {
 }
 
 // ── Query audit log (admin only) ──────────────────────────────────
+/**
+ * The project an audit row is about (TA-8), or null: the entity itself when it
+ * is a project, the metadata's projectId, or the project of the run, work
+ * item, repository, document or plan the row names. A row whose entity has
+ * since been deleted, and a row about no project, give null and fall under the
+ * workspace rule.
+ */
+const AUDIT_PROJECT = sql`COALESCE(
+  CASE WHEN ${auditLogTable.entityType} = 'project' THEN ${auditLogTable.entityId} END,
+  CASE WHEN (${auditLogTable.metadata}->>'projectId') ~ '^[0-9]{1,9}$' THEN (${auditLogTable.metadata}->>'projectId')::int END,
+  CASE WHEN ${auditLogTable.entityType} = 'run' THEN (SELECT r.project_id FROM runs r WHERE r.id = ${auditLogTable.entityId}) END,
+  CASE WHEN ${auditLogTable.entityType} = 'work_item' THEN (SELECT t.project_id FROM tasks t WHERE t.id = ${auditLogTable.entityId}) END,
+  CASE WHEN ${auditLogTable.entityType} = 'repository' THEN (SELECT rp.project_id FROM repositories rp WHERE rp.id = ${auditLogTable.entityId}) END,
+  CASE WHEN ${auditLogTable.entityType} = 'knowledge_source' THEN (SELECT k.project_id FROM knowledge_sources k WHERE k.id = ${auditLogTable.entityId}) END,
+  CASE WHEN ${auditLogTable.entityType} = 'change_plan' THEN (SELECT r2.project_id FROM change_plans cp JOIN runs r2 ON r2.id = cp.run_id WHERE cp.id = ${auditLogTable.entityId}) END
+)`;
+
+/** The creator of the personal (not shared) project the row is about, or null. */
+const PERSONAL_CREATOR = sql`(SELECT p.user_id FROM projects p
+  WHERE p.id = ${AUDIT_PROJECT} AND NOT (p.visibility = 'team' AND p.team_id IS NOT NULL))`;
+
+/**
+ * Who sees which audit rows (TA-8):
+ *   - an admin of the workspace sees its rows, except rows about someone
+ *     else's personal project;
+ *   - anyone sees the rows about their own personal projects, whichever
+ *     workspace id the row carries.
+ * The chain check is not filtered: it verifies every row of the workspace.
+ */
+export function auditVisibleCondition(viewer: { userId: string; teamId: number | null; isAdmin: boolean }): SQL {
+  const own = sql`${PERSONAL_CREATOR} = ${viewer.userId}`;
+  if (!viewer.isAdmin || viewer.teamId == null) return own;
+  return sql`((${auditLogTable.teamId} = ${viewer.teamId} AND (${PERSONAL_CREATOR} IS NULL OR ${PERSONAL_CREATOR} = ${viewer.userId})) OR ${own})`;
+}
+
 interface QueryParams {
-  teamId: number;
+  /** Which rows the reader may see (auditVisibleCondition). */
+  visible: SQL;
   days?: number; // default 30
   action?: string;
   userId?: string; // filter to one member
@@ -57,12 +118,12 @@ interface QueryParams {
 }
 
 export async function queryLog(params: QueryParams): Promise<AuditLogRecordRow[]> {
-  const { teamId, days = 30, action, userId, before, limit = 50 } = params;
+  const { visible, days = 30, action, userId, before, limit = 50 } = params;
 
   const since = new Date(Date.now() - days * 24 * 3600 * 1000);
   const cap = Math.min(limit, 200);
 
-  const conditions = [eq(auditLogTable.teamId, teamId), gte(auditLogTable.createdAt, since)];
+  const conditions = [visible, gte(auditLogTable.createdAt, since)];
   if (action) conditions.push(eq(auditLogTable.action, action));
   if (userId) conditions.push(eq(auditLogTable.userId, userId));
   if (before) conditions.push(lt(auditLogTable.createdAt, before));
@@ -77,25 +138,48 @@ export async function queryLog(params: QueryParams): Promise<AuditLogRecordRow[]
 
 type AuditLogRecordRow = typeof auditLogTable.$inferSelect;
 
+// ── As a report shows it (TA-6) ───────────────────────────────────
+type NameLookup = (ids: Iterable<string>) => Promise<Map<string, string>>;
+
+/**
+ * Audit rows as the audit screen and its export show them: the actor's display
+ * name in place of the user id, and the metadata with any address, raw error
+ * text or user id removed or named (reportPeople.scrubMetadata). The stored
+ * rows, and the hash chain over them, are unchanged.
+ */
+export async function presentRows(rows: AuditLogRecordRow[], namesFor: NameLookup) {
+  const ids = new Set<string>(rows.map((r) => r.userId));
+  for (const r of rows) idsInMetadata(r.metadata, ids);
+  const names = await namesFor(ids);
+  return rows.map(({ userId, metadata, ...r }) => ({
+    ...r,
+    actor: names.get(userId) ?? "Another member",
+    metadata: scrubMetadata(metadata, names) as Record<string, unknown> | null,
+  }));
+}
+
 // ── CSV export ────────────────────────────────────────────────────
-export async function exportCsv(teamId: number, days: number): Promise<string> {
+export async function exportCsv(visible: SQL, days: number, namesFor: NameLookup): Promise<string> {
   const since = new Date(Date.now() - days * 24 * 3600 * 1000);
 
+  // The same rule as the screen (TA-8).
   const rows = await db
     .select()
     .from(auditLogTable)
-    .where(and(eq(auditLogTable.teamId, teamId), gte(auditLogTable.createdAt, since)))
+    .where(and(visible, gte(auditLogTable.createdAt, since)))
     .orderBy(desc(auditLogTable.createdAt))
     .limit(10000);
 
-  const headers = ["timestamp", "user_id", "action", "entity_type", "entity_id", "ip_address", "metadata"];
+  // The same rows the screen shows, named the same way (TA-6).
+  const presented = await presentRows(rows, namesFor);
+  const headers = ["timestamp", "person", "action", "entity_type", "entity_id", "ip_address", "metadata"];
 
   const lines = [
     headers.join(","),
-    ...rows.map((r) =>
+    ...presented.map((r) =>
       [
         r.createdAt.toISOString(),
-        csvEscape(r.userId),
+        csvEscape(r.actor),
         csvEscape(r.action),
         csvEscape(r.entityType ?? ""),
         r.entityId ?? "",

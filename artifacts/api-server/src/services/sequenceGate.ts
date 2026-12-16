@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import * as audit from "./auditService.js";
 import { sendRunHeld } from "./emailService.js";
+import { projectAccess, projectActor } from "./access.js";
 import { logger } from "../lib/logger.js";
 import { computeCheck, persistCheck, type SequenceActor, type ComputedCheck } from "./sequenceService.js";
 import { buildImpact } from "./sequenceImpactService.js";
@@ -148,7 +149,8 @@ export async function evaluateGate(args: {
     teamId: computed.project.teamId,
     // The role held at decision time. A later demotion must not rewrite the
     // authority the decision was made under.
-    userRole: actor.teamRole ?? (computed.project.teamId == null ? "owner" : "member"),
+    // Read from the PROJECT's workspace, never the actor's active one.
+    userRole: (await projectActor(actor.userId, computed.project.teamId)).teamRole ?? (computed.project.teamId == null ? "owner" : "member"),
     workItemKey: itemKey,
     workItemTitle: computed.item.title,
     verdictAtDecision: verdict,
@@ -272,7 +274,9 @@ export async function holdIfOrderChanged(runId: number): Promise<boolean> {
     });
 
     const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
-    const email = await primaryEmailFor(run.runByUserId ?? run.userId);
+    // Nothing goes to a starter who has since left the project's workspace (TA-7).
+    const starter = run.runByUserId ?? run.userId;
+    const email = (await projectAccess(starter, run.projectId)) ? await primaryEmailFor(starter) : null;
     if (email && workItem) {
       await sendRunHeld(email, {
         itemTitle: workItem.title,

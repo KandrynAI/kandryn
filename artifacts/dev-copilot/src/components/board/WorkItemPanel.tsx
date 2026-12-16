@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { X, ExternalLink, ChevronRight, Play, Clock } from "lucide-react";
 import { fetchRunsForItem, type WorkItem, type Run } from "@/services/api";
 import { JIRA_CRITERIA_HINT, criteriaSourceLabel, isJiraItem } from "@/lib/acceptanceCriteria";
+import { activeRunReason } from "@/lib/capabilities";
+import { OverlapNote } from "@/components/runs/OverlapNote";
 
 interface WorkItemPanelProps {
   item: WorkItem | null;
@@ -11,6 +13,8 @@ interface WorkItemPanelProps {
   onClose: () => void;
   onRun: (item: WorkItem) => void;
   onSchedule: (item: WorkItem) => void;
+  /** Run and schedule are the item owner's today (TA-1); a member reads only. */
+  canAct: boolean;
 }
 
 // priority is stored as a string; map to the P-scale the panel shows.
@@ -29,7 +33,7 @@ function runBadge(status: Run["status"]): { label: string; bg: string; fg: strin
     case "queued":
       return { label: "RUNNING", bg: "var(--c-blue-bg)", fg: "var(--c-blue)" };
     case "failed":
-      return { label: "FAILED", bg: "var(--c-red-bg)", fg: "var(--c-red)" };
+      return { label: "FAILED", bg: "var(--c-amber-bg)", fg: "var(--c-amber)" };
     case "scheduled":
       return { label: "SCHED", bg: "var(--c-raised)", fg: "var(--c-ink-3)" };
     default:
@@ -69,7 +73,10 @@ export function WorkItemPanel(props: WorkItemPanelProps) {
   return <PanelInner {...props} item={props.item} />;
 }
 
-function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & { item: WorkItem }) {
+function PanelInner({ item, onClose, onRun, onSchedule, canAct }: WorkItemPanelProps & { item: WorkItem }) {
+  // A run in flight on this item, and who started it (TA-5). The server
+  // refuses a second run with the same sentence.
+  const held = activeRunReason(item.activeRun);
   const [, navigate] = useLocation();
 
   useEffect(() => {
@@ -157,6 +164,9 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
             )}
           </div>
 
+          {/* Other runs on the repository that change the same files (never a gate). */}
+          <OverlapNote overlaps={item.overlaps} more={item.moreOverlaps} compact />
+
           {hr}
 
           {/* Description */}
@@ -200,7 +210,7 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
               <div className="skeleton" style={{ height: 28, borderRadius: 3 }} />
             </div>
           ) : isError ? (
-            <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>Could not load run history.</p>
+            <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>Could not load run history.</p>
           ) : !runs || runs.length === 0 ? (
             <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>No runs yet for this item.</p>
           ) : (
@@ -226,20 +236,28 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
           )}
         </div>
 
-        {/* Footer — epics are too broad to run; break them into stories first. */}
+        {/* Footer — epics are too broad to run; break them into stories first.
+            A viewer who may not run the item gets no footer at all. */}
+        {canAct && (
         <div style={{ padding: "12px 16px", borderTop: "1px solid var(--c-border)", background: "var(--c-surface)", display: "flex", gap: 8, flexShrink: 0 }}>
           {item.itemType === "epic" ? (
             <span style={{ flex: 1, textAlign: "center", fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", padding: "9px 0" }}>
               Break this epic into stories to run agents.
             </span>
           ) : (
-            <>
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+              {held && (
+                <p role="status" style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--c-ink-3)" }}>{held}</p>
+              )}
+              <div style={{ display: "flex", gap: 8 }}>
               <button
                 onClick={() => {
                   onClose();
                   onRun(item);
                 }}
-                style={{ flex: 1, background: "var(--c-blue)", color: "#fff", border: "none", fontSize: "var(--fs-base)", fontWeight: 600, padding: "9px 0", borderRadius: 3, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+                disabled={held != null}
+                title={held ?? undefined}
+                style={{ flex: 1, background: "var(--c-blue)", color: "#fff", border: "none", fontSize: "var(--fs-base)", fontWeight: 600, padding: "9px 0", borderRadius: 3, cursor: held ? "default" : "pointer", opacity: held ? 0.5 : 1, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5 }}
               >
                 <Play size={13} />Run now
               </button>
@@ -248,13 +266,17 @@ function PanelInner({ item, onClose, onRun, onSchedule }: WorkItemPanelProps & {
                   onClose();
                   onSchedule(item);
                 }}
-                style={{ background: "transparent", color: "var(--c-ink-2)", border: "1px solid var(--c-border)", borderRadius: 3, fontSize: "var(--fs-base)", fontWeight: 500, padding: "9px 14px", cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }}
+                disabled={held != null}
+                title={held ?? undefined}
+                style={{ background: "transparent", color: "var(--c-ink-2)", border: "1px solid var(--c-border)", borderRadius: 3, fontSize: "var(--fs-base)", fontWeight: 500, padding: "9px 14px", cursor: held ? "default" : "pointer", opacity: held ? 0.5 : 1, whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }}
               >
                 <Clock size={13} />Schedule
               </button>
-            </>
+              </div>
+            </div>
           )}
         </div>
+        )}
       </aside>
     </div>
   );

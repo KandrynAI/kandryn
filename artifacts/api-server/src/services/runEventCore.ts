@@ -40,6 +40,7 @@ import {
   type RunStage,
   type RunbookSectionCode,
 } from "../../../../shared/types/runEvent.js";
+import { FAILURE_COPY, classifyRunError, type FailureCode } from "./failureCopy.js";
 
 // ---------------------------------------------------------------------------
 // Field kinds
@@ -217,8 +218,44 @@ const FAILURE_LABEL: Record<string, string> = {
   repo_unconfigured: "the repository needs reconfiguration",
   work_item_missing: "the work item was not found",
   git_auth: "the git credential was rejected",
+  commit_create_exists: "a file this change creates now exists in the repository, so nothing was committed",
+  commit_head_moved: "the default branch changed while the commit was being prepared, so nothing was written",
+  repo_unreadable: "Kandryn could not read the repository",
+  connection_missing: "a model or repository connection this project needs is not set up",
+  git_no_credentials: "no repository credential was available for the automatic commit",
+  git_refused: "the repository host refused the automatic commit",
+  model_failed: "a model provider did not return a usable answer",
+  database_error: "Kandryn could not reach its database",
   unknown: "see the run error for detail",
 };
+
+/**
+ * Runs the dispatcher stops (TA-6). Their event reads exactly the sentence
+ * already on the run page and in the email, with no "Run failed" prefix: a
+ * held run did not fail, it was not started.
+ */
+const DISPATCHER_REASONS = new Set<string>([
+  "held_item_busy",
+  "held_starter_left",
+  "decision_never_started",
+  "never_started",
+  "run_timed_out",
+]);
+
+/** Model and provider failures, as `classifyAgentFailure` names them. */
+const MODEL_FAILURE_CODES = new Set<FailureCode>([
+  "invalid_credentials",
+  "out_of_credit",
+  "rate_limited",
+  "timed_out",
+  "output_too_large",
+  "input_too_large",
+  "format_error",
+  "provider_error",
+  "model_unavailable",
+  "model_no_access",
+  "declined",
+]);
 
 const SECTION_LABEL: Record<RunbookSectionCode, string> = {
   summary: "Summary",
@@ -282,7 +319,7 @@ export function runbookSectionCode(heading: unknown): RunbookSectionCode {
  * because an expired PAT is the most common real failure and naming it as
  * `git_auth` is worth more than `unknown`.
  */
-export function failureReason(err: unknown): RunFailureReason {
+export function failureReason(err: unknown, opts: { duringCommit?: boolean } = {}): RunFailureReason {
   const msg = err instanceof Error ? err.message : String(err ?? "");
   if (msg.startsWith("Work item not found")) return "work_item_missing";
   if (msg.startsWith("No repository is connected")) return "no_repository";
@@ -291,6 +328,21 @@ export function failureReason(err: unknown): RunFailureReason {
   if (msg.startsWith("No suggestion could be applied")) return "no_applicable_suggestion";
   if (msg.startsWith("The branch changed while this run was in progress")) return "stale_branch";
   if (/bad credentials|401 unauthorized|authentication failed/i.test(msg)) return "git_auth";
+  // An auto commit refused by commitAtHead throws its failureCopy sentence.
+  if (msg.startsWith(FAILURE_COPY.commit_create_exists.sentence)) return "commit_create_exists";
+  if (msg.startsWith(FAILURE_COPY.commit_head_moved.sentence)) return "commit_head_moved";
+  // The rest through the run-error classifier, which already knows our own
+  // refusals and the provider and database shapes (TA-6).
+  const code = classifyRunError(err);
+  if (code === "repo_unreadable") return "repo_unreadable";
+  if (code === "git_no_credentials") return "git_no_credentials";
+  if (code === "no_credentials" || code === "personal_connection_missing" || code.startsWith("workspace_")) {
+    return "connection_missing";
+  }
+  if (code === "database_error") return "database_error";
+  // Anything else thrown while writing the automatic commit is the host's answer.
+  if (opts.duringCommit) return "git_refused";
+  if (MODEL_FAILURE_CODES.has(code)) return "model_failed";
   return "unknown";
 }
 
@@ -337,6 +389,8 @@ function template(type: RunEventType, d: Record<string, unknown>, durationMs: nu
       return parts.join(" · ") + took;
     }
     case "run.failed": {
+      const reason = s("reason");
+      if (reason != null && DISPATCHER_REASONS.has(reason)) return FAILURE_COPY[reason as FailureCode].sentence;
       const why = FAILURE_LABEL[s("reason") ?? "unknown"] ?? FAILURE_LABEL.unknown;
       const at = d.stage != null ? ` at ${stageLabel(d.stage).toLowerCase()}` : "";
       return `Run failed${at}: ${why}`;

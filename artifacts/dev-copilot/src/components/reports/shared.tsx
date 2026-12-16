@@ -128,7 +128,7 @@ export function Sparkline({ points, width = 72, height = 20, color = "var(--c-bl
 export function StatCard({ label, value, delta, spark, footnote }: { label: string; value: string | number; delta?: number | null; spark?: number[]; footnote?: ReactNode }) {
   const up = delta != null && delta > 0;
   const down = delta != null && delta < 0;
-  const deltaColor = up ? "var(--c-green)" : down ? "var(--c-red)" : "var(--c-ink-4)";
+  const deltaColor = up ? "var(--c-green)" : down ? "var(--c-amber)" : "var(--c-ink-4)";
   return (
     <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, background: "var(--c-surface)", padding: "12px 14px", display: "flex", flexDirection: "column", gap: 4 }}>
       <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-ink-4)" }}>{label}</span>
@@ -147,11 +147,10 @@ export function StatCard({ label, value, delta, spark, footnote }: { label: stri
   );
 }
 
-export type Tone = "green" | "amber" | "red" | "muted";
+export type Tone = "green" | "amber" | "muted";
 const TONE: Record<Tone, { fg: string; bg: string }> = {
   green: { fg: "var(--c-green)", bg: "var(--c-green-bg)" },
   amber: { fg: "var(--c-amber)", bg: "var(--c-amber-bg)" },
-  red: { fg: "var(--c-red)", bg: "var(--c-red-bg)" },
   muted: { fg: "var(--c-ink-4)", bg: "var(--c-raised)" },
 };
 
@@ -216,8 +215,8 @@ export function PanelState({
   }
   if (error) {
     return (
-      <div style={{ margin: "8px 14px", border: "1px solid var(--c-red)", background: "var(--c-red-bg)", borderRadius: 6, padding: "10px 12px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--c-red)", fontSize: "var(--fs-sm)", fontWeight: 600 }}>
+      <div style={{ margin: "8px 14px", border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "10px 12px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--c-amber)", fontSize: "var(--fs-sm)", fontWeight: 600 }}>
           <AlertTriangle size={14} /> Couldn't load this panel
         </div>
         <div style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-2)", margin: "4px 0 8px" }}>{error}</div>

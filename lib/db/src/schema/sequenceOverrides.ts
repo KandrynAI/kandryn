@@ -1,9 +1,10 @@
-import { pgTable, serial, integer, text, boolean, jsonb, timestamp, index, check } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, boolean, jsonb, timestamp, index, check, foreignKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { tasksTable } from "./tasks";
 import { projectsTable } from "./projects";
 import { runsTable } from "./runs";
+import { teamsTable } from "./teams";
 import { sequenceChecksTable, type PersistedSequenceFinding, type PersistedImpactAnalysis } from "./sequenceChecks";
 
 /**
@@ -75,6 +76,11 @@ export const sequenceOverridesTable = pgTable(
     index("sequence_overrides_item_idx").on(t.workItemId),
     index("sequence_overrides_run_idx").on(t.runId),
     check("sequence_overrides_impact_source_check", sql`${t.impactSource} IN ('ai','deterministic')`),
+    // 0066. RESTRICT: a workspace holding decisions cannot be deleted. 0038
+    // wrote CASCADE (a database built by push had no key at all), and SET NULL
+    // is impossible because the trigger refuses an UPDATE of team_id.
+    foreignKey({ name: "sequence_overrides_team_fk", columns: [t.teamId], foreignColumns: [teamsTable.id] })
+      .onDelete("restrict"),
   ],
 );
 

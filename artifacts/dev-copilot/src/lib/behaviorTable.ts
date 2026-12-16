@@ -30,6 +30,8 @@ export const READING_NOTE =
   "Expected values are Kandryn's reading of the change against the acceptance criteria. Nothing has been run.";
 export { EXPECTED_LABEL };
 export const NOT_ESTABLISHED = 'Not established';
+/** A Before that cannot exist: every file the row relies on is created by this change. */
+export const NEW_IN_CHANGE_LABEL = 'New in this change';
 export const PARTLY_ESTABLISHED = 'Partly established';
 export const NO_CHANGE_LABEL = 'No change';
 export const COST_NOTE = 'Preparing the table makes one agent call on the key this run used.';
@@ -38,6 +40,8 @@ export const PREPARE_BUTTON = 'Prepare behavior table';
 export const PREPARE_AGAIN_BUTTON = 'Prepare again';
 export const TRY_AGAIN_BUTTON = 'Try again';
 export const PREPARING_NOTE = 'Preparing the table';
+/** A table prepared before a commit that placed this change onto newer code. */
+export const OUTDATED_NOTE = 'This change was placed onto newer code after this table was prepared. Prepare again to see it as it now stands.';
 export const NOT_OWNER_NOTE = 'Only the run owner can prepare a behavior table.';
 export const NO_CRITERIA_NOTE = 'This work item has no acceptance criteria, so no scenario is tied to one.';
 export const CRITERIA_LABEL = 'Acceptance criteria';
@@ -154,6 +158,8 @@ export type BehaviorBlockState =
       notRead: string[];
       trimmed: boolean;
       completedAt: string | null;
+      /** Prepared before a commit re-applied the change onto newer code. */
+      outdated: boolean;
       canPrepare: boolean;
       ownerOnly: boolean;
       noKeyMessage: string | null;
@@ -173,6 +179,7 @@ function str(v: unknown): string | null {
 
 /** A stored value as shown. Anything but an "expected" value with text reads as "Not established", never blank. */
 export function valueView(v: Partial<BehaviorValue> | null | undefined): ValueView {
+  if (v?.newInChange === true) return NEW_IN_CHANGE_VIEW;
   const note = str(v?.note);
   const text = str(v?.value);
   if (v?.basis === 'expected' && text !== null) return { text, unknown: false, note };
@@ -195,9 +202,18 @@ function basisLabel(before: ValueView, after: ValueView): string {
   return PARTLY_ESTABLISHED;
 }
 
-export function rowView(r: BehaviorRow, criteria: BehaviorCriterion[]): RowView | null {
+const NEW_IN_CHANGE_VIEW: ValueView = { text: NEW_IN_CHANGE_LABEL, unknown: false, note: null };
+
+/**
+ * One row as shown. `createdPaths` are the change's created files: a row
+ * citing only those has no Before, so a table prepared before Kandryn stored
+ * that (or any value the agent wrote there) reads "New in this change".
+ */
+export function rowView(r: BehaviorRow, criteria: BehaviorCriterion[], createdPaths: ReadonlySet<string> = new Set()): RowView | null {
   if (!r || typeof r.scenario !== 'string' || r.scenario.trim() === '') return null;
-  const before = valueView(r.before);
+  const files = Array.isArray(r.files) ? r.files.filter((f): f is string => typeof f === 'string') : [];
+  const allNew = files.length > 0 && files.every((f) => createdPaths.has(f));
+  const before = allNew ? NEW_IN_CHANGE_VIEW : valueView(r.before);
   const after = valueView(r.after);
   const n = typeof r.criterion === 'number' && criteria.some((c) => c.n === r.criterion) ? r.criterion : null;
   return {
@@ -209,7 +225,7 @@ export function rowView(r: BehaviorRow, criteria: BehaviorCriterion[]): RowView 
     criterionText: criterionText(criteria, n),
     basisLabel: basisLabel(before, after),
     noChange: !before.unknown && !after.unknown && before.text.trim() === after.text.trim(),
-    files: Array.isArray(r.files) ? r.files.filter((f): f is string => typeof f === 'string') : [],
+    files,
   };
 }
 
@@ -336,6 +352,7 @@ export function behaviorBlockState(input: BehaviorStateInput): BehaviorBlockStat
     notRead?: unknown;
     trimmed?: unknown;
     completedAt?: unknown;
+    outdated?: unknown;
     failure?: { sentence?: unknown; action?: unknown } | null;
   } | null;
   if (input.requestPending || t?.status === 'preparing') return { kind: 'preparing' };
@@ -351,8 +368,9 @@ export function behaviorBlockState(input: BehaviorStateInput): BehaviorBlockStat
 
   if (t?.status === 'ready') {
     const criteria = criteriaOf(t.criteria);
+    const created = new Set((input.behaviorFiles ?? []).filter((f) => f?.op === 'create').map((f) => f.path));
     const rows = Array.isArray(t.rows)
-      ? (t.rows as BehaviorRow[]).map((r) => rowView(r, criteria)).filter((r): r is RowView => r !== null)
+      ? (t.rows as BehaviorRow[]).map((r) => rowView(r, criteria, created)).filter((r): r is RowView => r !== null)
       : [];
     if (rows.length > 0) {
       return {
@@ -368,6 +386,7 @@ export function behaviorBlockState(input: BehaviorStateInput): BehaviorBlockStat
         notRead: notReadLines(t.notRead),
         trimmed: t.trimmed === true,
         completedAt: typeof t.completedAt === 'string' ? t.completedAt : null,
+        outdated: t.outdated === true,
         ...common,
       };
     }

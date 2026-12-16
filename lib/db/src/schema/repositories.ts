@@ -1,6 +1,8 @@
-import { pgTable, serial, text, timestamp, jsonb, integer, boolean, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, jsonb, integer, boolean, index, foreignKey } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+import { projectsTable } from "./projects";
 
 /**
  * Graphify knowledge graph, persisted per repository (0010_graphify_graph.sql).
@@ -33,9 +35,10 @@ export const repositoriesTable = pgTable(
     // the record (0019).
     url: text("url"),
     defaultBranch: text("default_branch").notNull().default("main"),
-    // Owning project (0019). Plain int, no Drizzle .references() to avoid a schema
-    // import cycle (projects already imports repositories); the FK lives in the SQL
-    // migration. Populated when a project binds this repo.
+    // Owning project (0019). The FK (repositories_project_id_fkey, ON DELETE
+    // SET NULL) is declared in the table config below under 0019's name; the
+    // config is built lazily, so the projects <-> repositories import cycle is
+    // harmless there. Populated when a project binds this repo.
     projectId: integer("project_id"),
     // Set true when the stored URL failed validation and was cleared (0019). The UI
     // surfaces a reconfiguration banner; a successful URL update clears the flag.
@@ -95,7 +98,14 @@ export const repositoriesTable = pgTable(
     dependenciesClaimedAt: timestamp("dependencies_claimed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("repositories_user_id_idx").on(t.userId)],
+  (t) => [
+    index("repositories_user_id_idx").on(t.userId),
+    // 0019's key, declared here (0066) so push stops dropping it.
+    foreignKey({ name: "repositories_project_id_fkey", columns: [t.projectId], foreignColumns: [projectsTable.id] })
+      .onDelete("set null"),
+    index("repositories_project_id_idx").on(t.projectId), // 0066
+    index("repositories_graph_built_at_idx").on(t.graphBuiltAt).where(sql`${t.graphBuiltAt} IS NOT NULL`), // 0010
+  ],
 );
 
 export const insertRepositorySchema = createInsertSchema(repositoriesTable).omit({

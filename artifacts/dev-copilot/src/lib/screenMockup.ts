@@ -19,6 +19,12 @@ import type {
   MockupScreen,
   StyleChange,
 } from '../../../../shared/types/changePreview.ts';
+import {
+  SCREEN_STATE_LABELS,
+  groupScreens,
+  normScreenPath,
+  type ScreenState,
+} from '../../../../shared/types/screenState.ts';
 
 // --- copy -------------------------------------------------------------------
 
@@ -38,6 +44,8 @@ export const EXPECTED_LABEL = 'Expected';
 export const SAMPLE_DATA_LABEL = 'Sample data';
 export const COST_NOTE = 'Drawing a mockup makes one agent call on the key this run used.';
 export const NOT_REQUESTED_NOTE = 'No mockup has been drawn for the screens in this suggestion.';
+/** A drawing made before a commit that placed this change onto newer code. */
+export const OUTDATED_NOTE = 'This change was placed onto newer code after this was drawn. Draw again to see it as it now stands.';
 export const DRAW_BUTTON = 'Draw screen mockup';
 export const DRAW_AGAIN_BUTTON = 'Draw again';
 export const TRY_AGAIN_BUTTON = 'Try again';
@@ -49,7 +57,17 @@ export const UNREADABLE_LABEL = 'Could not be read';
 export const OPEN_LARGER = 'Open larger';
 export const BEFORE_LABEL = 'Before';
 export const AFTER_LABEL = 'After';
-export const NEW_SCREEN_NOTE = 'New in this change. There is no before.';
+/** Beside a new screen's one picture. A new screen has no before, whatever was stored. */
+export const NEW_SCREEN_NOTE = 'Everything shown is added by this change.';
+/** Beside a removed screen's one picture. */
+export const REMOVED_SCREEN_NOTE = 'Drawn from the file as it was. This change removes this screen.';
+/** A changed screen drawn the same in both states with nothing marked: one picture, never two identical ones. */
+export const NO_VISIBLE_DIFFERENCE_NOTE =
+  'No visible difference was drawn for this screen. The change may affect behavior only.';
+/** A renamed or moved screen: "Moved from src/pages/Screening.tsx". */
+export function movedFromLine(fromPath: string): string {
+  return `Moved from ${fromPath}`;
+}
 /** Only on a drawing stored before edits with no readable before were refused: never drawn as new again. */
 export const NO_BEFORE_NOTE = 'The earlier version of this file could not be read.';
 /** Matches the server's `mockup_not_applicable`. */
@@ -79,6 +97,7 @@ export const FALLBACK_FAILURE = { sentence: 'The screen mockup could not be draw
 
 const NOT_DRAWN_REASONS: Record<MockupNotDrawnReason, string> = {
   limit: 'three screens are drawn per request',
+  // Only on drawings stored before removed screens were drawn.
   deleted: 'removed screens are not drawn',
   razor_page: 'Razor pages are not drawn yet',
   too_large: 'the source was too large to send',
@@ -190,35 +209,40 @@ export function styleChangesView(detail: unknown, applied = true): StyleChangesV
 
 // --- the mockup block -------------------------------------------------------
 
-const STYLE_RULES = new Set(['ui.styles', 'ui.style_config']);
-const ANGULAR_STYLE = /\.component\.(scss|css)$/i;
-
 /**
  * Whether the change has a screen the server would draw: a component or
- * template added or changed (an Angular component's stylesheet counts, as
- * part of its component). The same rule `mockupCore.chooseScreens` applies.
+ * template added, changed or removed (an Angular component's stylesheet
+ * counts, as part of its component). The same rule `mockupCore.chooseScreens`
+ * applies, through the shared `screenState.ts`.
  */
 export function hasDrawableScreens(uiFiles: ChangePreviewFile[] | null | undefined): boolean {
-  return (uiFiles ?? []).some(
-    (f) =>
-      f &&
-      f.op !== 'delete' &&
-      !/\.cshtml$/i.test(f.path) &&
-      (!STYLE_RULES.has(f.rule) || ANGULAR_STYLE.test(f.path)),
-  );
+  return groupScreens(uiFiles ?? []).some((g) => !g.razor);
 }
 
 export interface ScreenView {
   path: string;
   componentName: string | null;
+  /** From the stored file operations, never from the drawing. */
+  state: ScreenState;
+  /** "New screen", "Changed" or "Removed", shown beside Expected and Sample data. */
+  stateLabel: string;
   /** Every changed file in the screen is a create. Only then is there honestly no before. */
   isNew: boolean;
   /** "src/pages/Orders.tsx · Orders" */
   caption: string;
-  beforeHtml: string | null;
-  afterHtml: string;
   /**
-   * The height both states are laid out at: the larger of their hints, or
+   * Both set only when Before and After are shown as a pair. One picture
+   * leaves the other null: a new screen and a changed one drawn the same in
+   * both states show After alone; a removed screen shows Before alone.
+   */
+  beforeHtml: string | null;
+  afterHtml: string | null;
+  /** The line beside a single picture, or null for a pair. */
+  note: string | null;
+  /** "Moved from <old path>" for a renamed or moved screen, else null. */
+  movedFrom: string | null;
+  /**
+   * The height the shown states are laid out at: the larger of their hints, or
    * the old default when the drawing has none (every drawing stored before
    * the hint existed).
    */
@@ -238,6 +262,8 @@ export type MockupBlockState =
       guessed: boolean;
       notDrawnLine: string | null;
       completedAt: string | null;
+      /** Drawn before a commit re-applied the change onto newer code. */
+      outdated: boolean;
       canDraw: boolean;
       ownerOnly: boolean;
       noKeyMessage: string | null;
@@ -255,31 +281,101 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
 }
 
-const ANGULAR_BASE = /^(.*\.component)\.(ts|html|scss|css)$/i;
+const STATES: readonly ScreenState[] = ['new', 'changed', 'removed'];
 
 /**
- * Whether a stored screen is new. The server records it; a drawing stored
- * before it did is read from the change's own file list: new only when every
- * file of that screen is an add. Never inferred from a missing before.
+ * A stored screen's state. The server records it; a drawing stored before it
+ * did is read from `isNew`, then from the change's own file operations by the
+ * shared rule. Never inferred from what the drawing contains.
  */
-export function screenIsNew(s: Pick<MockupScreen, 'path' | 'isNew'>, uiFiles: ChangePreviewFile[] | null | undefined): boolean {
-  if (typeof s.isNew === 'boolean') return s.isNew;
-  const base = s.path.match(ANGULAR_BASE)?.[1] ?? null;
-  const own = (uiFiles ?? []).filter((f) => f && (f.path === s.path || (base !== null && f.path.match(ANGULAR_BASE)?.[1] === base)));
-  return own.length > 0 && own.every((f) => f.op === 'create');
+export function screenStateOf(
+  s: Pick<MockupScreen, 'path' | 'isNew' | 'state'>,
+  uiFiles: ChangePreviewFile[] | null | undefined,
+): ScreenState {
+  if (s.state && STATES.includes(s.state)) return s.state;
+  if (s.isNew === true) return 'new';
+  if (s.isNew === false) return 'changed';
+  const path = normScreenPath(s.path);
+  const group = groupScreens(uiFiles ?? []).find((g) => g.path === path);
+  return group?.state ?? 'changed';
+}
+
+/** Whether a stored screen is new. Kept for callers that ask only that. */
+export function screenIsNew(s: Pick<MockupScreen, 'path' | 'isNew' | 'state'>, uiFiles: ChangePreviewFile[] | null | undefined): boolean {
+  return screenStateOf(s, uiFiles) === 'new';
+}
+
+const CHANGED_MARK = /\sdata-changed(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*))?(?=[\s/>])/gi;
+
+/** The drawing with every change mark removed. Nothing else changes. */
+export function withoutMarks(html: string): string {
+  return html.replace(CHANGED_MARK, '');
+}
+
+/** Whether the drawing marks anything as changed. */
+export function hasMarks(html: string): boolean {
+  CHANGED_MARK.lastIndex = 0;
+  const found = CHANGED_MARK.test(html);
+  CHANGED_MARK.lastIndex = 0;
+  return found;
+}
+
+/** Two drawings that render the same: equal once marks are gone and whitespace is settled. */
+export function sameDrawing(a: string, b: string): boolean {
+  const n = (h: string) => withoutMarks(h).replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
+  return n(a) === n(b);
+}
+
+function html(state: { bodyHtml?: unknown } | null | undefined): string | null {
+  return typeof state?.bodyHtml === 'string' ? state.bodyHtml : null;
 }
 
 function screenView(s: MockupScreen, uiFiles: ChangePreviewFile[] | null | undefined): ScreenView | null {
-  if (!s || typeof s.path !== 'string' || typeof s.after?.bodyHtml !== 'string') return null;
+  if (!s || typeof s.path !== 'string') return null;
   const componentName = typeof s.componentName === 'string' && s.componentName ? s.componentName : null;
+  const state = screenStateOf(s, uiFiles);
+  const before = html(s.before);
+  const after = html(s.after);
+  let beforeHtml: string | null = null;
+  let afterHtml: string | null = null;
+  let note: string | null = null;
+  if (state === 'new') {
+    // A new screen has no before, so a stored one (any drawing made before
+    // this rule) is ignored, and nothing can be marked as changed.
+    if (after === null) return null;
+    afterHtml = withoutMarks(after);
+    note = NEW_SCREEN_NOTE;
+  } else if (state === 'removed') {
+    if (before === null) return null;
+    beforeHtml = withoutMarks(before);
+    note = REMOVED_SCREEN_NOTE;
+  } else {
+    if (after === null) return null;
+    if (before === null) {
+      afterHtml = after;
+      note = NO_BEFORE_NOTE;
+    } else if (!hasMarks(after) && sameDrawing(before, after)) {
+      // Never two identical pictures.
+      afterHtml = after;
+      note = NO_VISIBLE_DIFFERENCE_NOTE;
+    } else {
+      beforeHtml = before;
+      afterHtml = after;
+    }
+  }
+  const fromPath = typeof s.fromPath === 'string' && s.fromPath ? s.fromPath : null;
   return {
     path: s.path,
     componentName,
-    isNew: screenIsNew(s, uiFiles),
+    state,
+    stateLabel: SCREEN_STATE_LABELS[state],
+    isNew: state === 'new',
     caption: componentName ? `${s.path} · ${componentName}` : s.path,
-    beforeHtml: typeof s.before?.bodyHtml === 'string' ? s.before.bodyHtml : null,
-    afterHtml: s.after.bodyHtml,
-    docHeight: frameDocHeight(s.before?.heightPx, s.after.heightPx),
+    beforeHtml,
+    afterHtml,
+    note,
+    movedFrom: state === 'changed' && fromPath ? movedFromLine(fromPath) : null,
+    docHeight: frameDocHeight(beforeHtml === null ? null : s.before?.heightPx, afterHtml === null ? null : s.after?.heightPx),
     assumptions: strings(s.assumptions),
     unreadable: strings(s.unreadable),
   };
@@ -326,6 +422,7 @@ export function mockupBlockState(input: MockupStateInput): MockupBlockState {
     screens?: unknown;
     notDrawn?: unknown;
     completedAt?: unknown;
+    outdated?: unknown;
     failure?: { sentence?: unknown; action?: unknown } | null;
   } | null;
   if (input.requestPending || m?.status === 'drawing') return { kind: 'drawing' };
@@ -350,6 +447,7 @@ export function mockupBlockState(input: MockupStateInput): MockupBlockState {
         guessed: screens.some((s) => s.assumptions.length > 0 || s.unreadable.length > 0),
         notDrawnLine: notDrawnLine(m.notDrawn),
         completedAt: typeof m.completedAt === 'string' ? m.completedAt : null,
+        outdated: m.outdated === true,
         ...common,
       };
     }
@@ -363,21 +461,26 @@ export function mockupBlockState(input: MockupStateInput): MockupBlockState {
 }
 
 export interface ScreenLayout {
-  /** Show the Before frame beside After. False: After takes the full width. */
+  /** Before and After are shown as a pair. False: one picture takes the full width. */
   showBefore: boolean;
-  /** The one line above a lone After frame, or null. */
+  /** The one line beside a single picture, or null. */
   note: string | null;
 }
 
+type PairFields = Pick<ScreenView, 'beforeHtml'> & Partial<Pick<ScreenView, 'afterHtml' | 'note' | 'isNew'>>;
+
+/** True when the screen is shown as a Before and After pair. */
+function isPair(screen: PairFields): boolean {
+  return screen.beforeHtml !== null && screen.afterHtml !== null;
+}
+
 /**
- * How one screen is laid out. With no before, After takes the whole width
- * under one line: "New in this change" only for a screen that is new, and
- * for an older drawing of an existing screen, that its earlier version could
- * not be read.
+ * How one screen is laid out: a pair, or one picture under one line. The line
+ * is the view's own (new, removed, no visible difference, no readable before).
  */
-export function screenLayout(screen: Pick<ScreenView, 'beforeHtml' | 'isNew'>): ScreenLayout {
-  if (screen.beforeHtml !== null) return { showBefore: true, note: null };
-  return { showBefore: false, note: screen.isNew ? NEW_SCREEN_NOTE : NO_BEFORE_NOTE };
+export function screenLayout(screen: PairFields): ScreenLayout {
+  if (isPair(screen)) return { showBefore: true, note: null };
+  return { showBefore: false, note: screen.note ?? (screen.isNew ? NEW_SCREEN_NOTE : NO_BEFORE_NOTE) };
 }
 
 export type ScreenSide = 'before' | 'after';
@@ -385,14 +488,15 @@ export type ScreenSide = 'before' | 'after';
 /** What the thumbnail and the large view show first. */
 export const DEFAULT_SIDE: ScreenSide = 'after';
 
-/** The Before | After switch is offered only when the screen has a before. */
-export function showSideSwitch(screen: Pick<ScreenView, 'beforeHtml'>): boolean {
-  return screen.beforeHtml !== null;
+/** The Before | After switch is offered only for a pair. */
+export function showSideSwitch(screen: PairFields): boolean {
+  return isPair(screen);
 }
 
-/** The side actually shown: Before only when one was asked for and exists. */
-export function visibleSide(screen: Pick<ScreenView, 'beforeHtml'>, requested: ScreenSide): ScreenSide {
-  return requested === 'before' && screen.beforeHtml !== null ? 'before' : 'after';
+/** The side actually shown: the one picture there is, or the requested side of a pair. */
+export function visibleSide(screen: PairFields, requested: ScreenSide): ScreenSide {
+  if (screen.afterHtml === null) return 'before';
+  return requested === 'before' && isPair(screen) ? 'before' : 'after';
 }
 
 /**
@@ -400,7 +504,7 @@ export function visibleSide(screen: Pick<ScreenView, 'beforeHtml'>, requested: S
  * not ours (so it keeps its usual job). Left is Before and Right is After,
  * the order of the switch's buttons. Focus is never moved.
  */
-export function sideForKey(key: string, screen: Pick<ScreenView, 'beforeHtml'>): ScreenSide | null {
+export function sideForKey(key: string, screen: PairFields): ScreenSide | null {
   if (!showSideSwitch(screen)) return null;
   if (key === 'ArrowLeft') return 'before';
   if (key === 'ArrowRight') return 'after';
@@ -425,14 +529,14 @@ export function screenPager(count: number, index: number): ScreenPager {
 export type LargeViewMode = 'switch' | 'side_by_side';
 
 /** Side by side is offered only for a screen with a before, in a body wide enough. */
-export function sideBySideOffered(screen: Pick<ScreenView, 'beforeHtml'>, bodyWidth: number | null | undefined): boolean {
+export function sideBySideOffered(screen: PairFields, bodyWidth: number | null | undefined): boolean {
   return showSideSwitch(screen) && canSideBySide(bodyWidth);
 }
 
 /** The mode the large view renders: the remembered choice, when it is still offered; otherwise Switch. */
 export function effectiveMode(
   chosen: LargeViewMode,
-  screen: Pick<ScreenView, 'beforeHtml'>,
+  screen: PairFields,
   bodyWidth: number | null | undefined,
 ): LargeViewMode {
   return chosen === 'side_by_side' && sideBySideOffered(screen, bodyWidth) ? 'side_by_side' : 'switch';

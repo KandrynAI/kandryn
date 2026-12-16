@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { describeFailure } from "../failureCopy.js";
 import type { BehaviorTable, ChangePreview } from "../../../../../shared/types/changePreview.js";
 
 // behaviorTableService imports @workspace/db, which throws at load without a
@@ -110,7 +111,7 @@ function world(over: Partial<Deps> & World = {}) {
       return true;
     },
     canPrepare: async () => true,
-    resolveKey: async () => "sk-test",
+    resolveKey: async () => ({ key: "sk-test", refusal: null }),
     callModel: async (_key, prompt, timeoutMs) => {
       calls.push(prompt);
       timeouts.push(timeoutMs);
@@ -135,7 +136,7 @@ const req = (over: Partial<Parameters<typeof requestBehaviorTable>[0]> = {}) => 
   runId: 1,
   suggestionId: 5,
   userId: OWNER,
-  isAdmin: false,
+  mayAct: true,
   redo: false,
   ...over,
 });
@@ -158,10 +159,10 @@ test("route: the owner gets 200 with the table, stored with its criteria, rows a
   assert.equal(w.table()?.status, "ready");
 });
 
-test("route: generating is owner-only; nothing is claimed or called for anyone else", async () => {
+test("route: a caller who does not work on the project gets 404; nothing is claimed or called (TA-5)", async () => {
   const w = world();
-  const res = await requestBehaviorTable(req({ userId: "someone_else" }), w.deps);
-  assert.equal(res.status, 403);
+  const res = await requestBehaviorTable(req({ userId: "outsider", mayAct: false }), w.deps);
+  assert.equal(res.status, 404);
   assert.equal(w.claims.length, 0);
   assert.equal(w.calls.length, 0);
 });
@@ -251,7 +252,7 @@ test("route: two simultaneous requests make one call", async () => {
 });
 
 test("route: no agent key is 424 with no claim and no call", async () => {
-  const w = world({ resolveKey: async () => undefined });
+  const w = world({ resolveKey: async () => ({ key: undefined, refusal: describeFailure("workspace_model_missing") }) });
   const res = await requestBehaviorTable(req(), w.deps);
   assert.equal(res.status, 424);
   assert.equal(w.claims.length, 0);

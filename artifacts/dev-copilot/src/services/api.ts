@@ -1,7 +1,9 @@
+import { waitForDecision, type DecisionOutcome } from '@/lib/decisionWait';
 import type { StackProfile } from '@/components/dc';
 import type { RunEventDTO } from '../../../../shared/types/runEvent';
 import type { RepoSetupChoice } from '../../../../shared/types/repoSetup';
 import type { ChangePreview, ChangePreviewStatus } from '../../../../shared/types/changePreview';
+import type { ActiveRun, ProjectCapabilities, RepositoryCapabilities, RunBusy, RunCapabilities } from '@/lib/capabilities';
 
 /**
  * A timeline event (0044). Imported from shared/types rather than redeclared:
@@ -38,6 +40,8 @@ export interface Repository {
   needsVerification: boolean;
   stackProfile: StackProfile | null;
   createdAt: string;
+  /** What the viewer may do (TA-1). Present on GET /repositories/:id only. */
+  capabilities?: RepositoryCapabilities;
 }
 
 export interface DiffLine {
@@ -263,6 +267,12 @@ export interface Project {
   lastSyncedAt: string | null;
   createdAt: string;
   counts?: { open: number; running: number; review: number };
+  /** Not shared with a workspace (TA-8): its creator's alone, labelled "Personal". */
+  personal?: boolean;
+  /** The viewer's role on this project (TA-1). Present on GET /projects/:id. */
+  role?: 'admin' | 'member' | 'creator';
+  /** What the viewer may do here (TA-1). Read through `projectCaps`. */
+  capabilities?: ProjectCapabilities;
 }
 
 export interface PlmProjectRef {
@@ -291,6 +301,27 @@ export interface WorkItem {
   plmStatus: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The run queued or running on this item, and who started it (TA-5). Board list only. */
+  activeRun?: ActiveRun | null;
+  /** Other runs on the same repository that change the same files as this item's runs. Board list only. */
+  overlaps?: RunOverlap[];
+  /** Further overlapping runs the board counted but did not carry (at most five are carried). Board list only. */
+  moreOverlaps?: number;
+}
+
+/**
+ * Another run on the same repository that names at least one of the same
+ * files. Information only: it never blocks anything. Display names only.
+ */
+export interface RunOverlap {
+  runId: number;
+  workItem: { id: number; externalId: string | null; title: string };
+  startedBy: string;
+  startedByMe: boolean;
+  state: 'running' | 'parked' | 'awaiting_commit' | 'pull_request';
+  sharedFiles: string[];
+  /** Shared files beyond the ones listed. */
+  moreFiles: number;
 }
 
 export function fetchProjects(): Promise<Project[]> {
@@ -333,15 +364,21 @@ export function updateProject(
   });
 }
 
-export async function deleteProject(id: number): Promise<void> {
-  const res = await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+export async function deleteProject(id: number, confirmName: string): Promise<void> {
+  const res = await fetch(`/api/projects/${id}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmName }),
+  });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
+    let body: unknown;
     try {
-      const body = (await res.json()) as { error?: string };
-      if (body?.error) msg = body.error;
+      body = await res.json();
+      const error = (body as { error?: unknown } | null)?.error;
+      if (typeof error === 'string') msg = error;
     } catch { /* ignore */ }
-    throw new ApiError(msg, res.status);
+    throw new ApiError(msg, res.status, body);
   }
 }
 
@@ -379,6 +416,8 @@ export interface SyncSummary {
   updated: number;
   unchanged: number;
   conflicts: number;
+  /** Items edited in Kandryn while the sync ran: kept as edited (TA-4). */
+  deferred?: number;
 }
 
 export function syncProject(projectId: number): Promise<SyncSummary> {
@@ -420,8 +459,11 @@ export interface Run {
   committedSuggestionId: number | null;
   /** Who triggered the run (0032). Null on runs predating it. */
   runByUserId?: string | null;
-  /** Who approved a parked plan, and when (governance item 6). */
-  approvedByUserId?: string | null;
+  /** Who approved a parked plan, and when (governance item 6). A display
+   *  name since TA-8: the user id no longer leaves the server. */
+  approvedByName?: string | null;
+  /** Display name of who started the run (TA-8), on the runs list. */
+  startedByName?: string | null;
   approvedAt?: string | null;
   usedGraphContext?: boolean;
   stackDesc?: string | null;
@@ -572,8 +614,9 @@ export interface AegisOverrideRow {
   id: number;
   runId: number;
   projectId: number | null;
-  overriddenBy: string;
-  triggeredBy: string | null;
+  /** Display names since TA-8, never user ids. */
+  overriddenByName: string;
+  triggeredByName: string | null;
   sameActor: boolean | null;
   secondApproverRequired: boolean;
   reason: string;
@@ -792,6 +835,14 @@ export interface RunDetail {
   workItem?: RunWorkItemSummary | null;
   /** The current change plan (Phase 2). Null when the run predates planning. */
   plan?: RunPlan | null;
+  /** What the viewer may do on this run (TA-1). Read through `runCaps`. */
+  capabilities?: RunCapabilities;
+  /** Actions another person is doing on this run right now (TA-5), by display name. */
+  busy?: RunBusy;
+  /** The display name of the person who started the run (TA-5). */
+  startedBy?: string | null;
+  /** Other runs on the same repository that change the same files. */
+  overlaps?: RunOverlap[];
 }
 
 /**
@@ -906,41 +957,36 @@ export function fetchRunTree(runId: number): Promise<{ paths: string[] }> {
   return request<{ paths: string[] }>(`/api/runs/${runId}/tree`);
 }
 
-/** Start the regeneration that `reviseRunPlan` queued. */
-function regeneratePlanNow(runId: number): Promise<unknown> {
-  return request<unknown>(`/api/runs/${runId}/plan/regenerate`, { method: 'POST' });
-}
-
 /**
- * Apply plan edits → new revision → start the regeneration (Phase 2 PR3).
+ * Apply plan edits → new revision → regeneration (Phase 2 PR3).
  *
- * The start is a second call for the same reason `startRunNow` makes one: the
- * server cannot keep generating after it has answered. Paired here so no caller
- * can revise a plan and leave it queued, and fired without awaiting — the run
- * row is the source of truth, so a response nobody reads loses nothing.
+ * The server starts the regeneration itself, inside this request (run safety
+ * 2), so the request answers only when it is done and the browser sends no
+ * follow-up. This waits for the answer or for the run to show it has started,
+ * whichever comes first; a refusal is thrown. `revision` is null when the run
+ * started before the answer arrived.
  */
-export async function reviseRunPlan(runId: number, files: RevisionFileInput[]): Promise<{ planId: number; revision: number }> {
-  const res = await request<{ planId: number; revision: number }>(`/api/runs/${runId}/plan/revise`, {
+export async function reviseRunPlan(runId: number, files: RevisionFileInput[]): Promise<{ revision: number | null; outcome: DecisionOutcome<unknown>['kind'] }> {
+  const sent = request<{ planId: number; revision: number }>(`/api/runs/${runId}/plan/revise`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ files }),
   });
-  void regeneratePlanNow(runId).catch(() => {});
-  return res;
+  const out = await waitForDecision(sent, async () => ['queued', 'running'].includes((await fetchRun(runId)).run.status));
+  return { revision: out.kind === 'answered' ? out.value.revision : null, outcome: out.kind };
 }
 
 /**
  * Approve a parked (awaiting_review) plan → generate as-is (Phase 4).
  *
- * Approval and the start it triggers are paired here for the same reason
- * `reviseRunPlan` pairs its own. The run is left `queued` by the approve call,
- * which the run page already renders as in progress, so the parked banner
- * clears on the refetch whether or not the start has been claimed yet.
+ * The server starts the run in the approving request (run safety 2), so there
+ * is no second request for a closed tab to lose. This waits for the answer or
+ * for the run to leave review, whichever comes first; a refusal is thrown.
  */
-export async function approveRunPlan(runId: number): Promise<{ status: string }> {
-  const res = await request<{ status: string }>(`/api/runs/${runId}/plan/approve`, { method: 'POST' });
-  void executeRunNow(runId).catch(() => {});
-  return res;
+export async function approveRunPlan(runId: number): Promise<DecisionOutcome<unknown>['kind']> {
+  const sent = request<{ status: string }>(`/api/runs/${runId}/plan/approve`, { method: 'POST' });
+  const out = await waitForDecision(sent, async () => (await fetchRun(runId)).run.status !== 'awaiting_review');
+  return out.kind;
 }
 
 /**
@@ -957,6 +1003,12 @@ export interface AgentPreferenceState {
   workspaceSource: 'kandryn' | 'workspace_keys';
   platformAvailable: boolean;
   hasWorkspace: boolean;
+  /**
+   * Whether the caller created any project that is not shared with a
+   * workspace (TA-3). Personal credentials are used on those and nowhere
+   * else, so My account offers them only when this is true.
+   */
+  hasPersonalProjects: boolean;
 }
 
 export function fetchAgentPreference(): Promise<AgentPreferenceState> {
@@ -1193,7 +1245,8 @@ export interface BacklogSeries {
 
 export interface ReportData {
   range: { days: number; since: string; until: string };
-  scope: 'team' | 'personal';
+  /** How many projects the report covers (TA-6). */
+  projects: number;
   kpis: {
     totalRuns: number;
     successRate: number;
@@ -1355,12 +1408,12 @@ export interface SecurityPosture {
   total: number;
   scannedRuns: number;
   trend: { label: string; count: number | null }[];
-  /** Blocks that were subsequently overridden (0034). */
-  overrides: number;
-  /** overrides ÷ gateBlocked, as a percentage. Null when nothing was blocked. */
+  /** Blocks that were subsequently overridden (0034). Null for a viewer who does not administer every project in scope (TA-6). */
+  overrides: number | null;
+  /** overrides ÷ gateBlocked, as a percentage. Null when nothing was blocked, or not shown to this viewer. */
   overrideRate: number | null;
-  /** Weekly override rate. `rate` is null in a week with no blocks — not 0%. */
-  overrideTrend: { label: string; blocked: number; overrides: number; rate: number | null }[];
+  /** Weekly override rate. `rate` is null in a week with no blocks — not 0%. Null when not shown to this viewer. */
+  overrideTrend: { label: string; blocked: number; overrides: number; rate: number | null }[] | null;
   /** Reported beside the gate numbers, never added into them (0035). */
   baseline: {
     repositoriesScanned: number;
@@ -1388,7 +1441,8 @@ export interface BaselineScan {
   repositoryId: number;
   projectId: number | null;
   teamId: number | null;
-  triggeredBy: string;
+  /** Display name of who started it (TA-8), never an id. */
+  triggeredByName: string | null;
   status: 'queued' | 'scanning' | 'succeeded' | 'failed' | 'canceled';
   filesTotal: number;
   filesScanned: number;
@@ -1427,7 +1481,8 @@ export interface BaselineFinding {
   plmTicketKey: string | null;
   plmTicketUrl: string | null;
   status: 'open' | 'acknowledged' | 'pushed';
-  acknowledgedBy: string | null;
+  /** Display name (TA-8), never an id. */
+  acknowledgedByName: string | null;
   acknowledgedAt: string | null;
   acknowledgeReason: string | null;
   createdAt: string;
@@ -1543,7 +1598,8 @@ export interface CodeReviewFinding {
   lineRef: string | null;
   remediation: string;
   status: 'open' | 'acknowledged';
-  acknowledgedBy: string | null;
+  /** Display name (TA-8), never an id. */
+  acknowledgedByName: string | null;
   acknowledgedAt: string | null;
   acknowledgeReason: string | null;
 }
@@ -1634,7 +1690,8 @@ export interface BaselineScanReportRow {
   highCount: number;
   mediumCount: number;
   lowCount: number;
-  triggeredBy: string;
+  /** Display name of who started it (TA-6), never an id. */
+  triggeredBy: string | null;
   finishedAt: string | null;
   createdAt: string;
   triage: { open: number; acknowledged: number; pushed: number };
@@ -1671,7 +1728,8 @@ export function fetchExecutiveSummary(scope?: number): Promise<ExecutiveSummary>
 export interface AuditLogItem {
   id: number;
   teamId: number | null;
-  userId: string;
+  /** Display name of who acted (TA-6), never a user id. */
+  actor: string;
   action: string;
   entityType: string | null;
   entityId: number | null;
@@ -1685,22 +1743,26 @@ export interface AuditLogResponse {
   items: AuditLogItem[];
   hasMore: boolean;
   nextBefore: string | null;
+  /** The workspace's members for the filter: an opaque key and a name, never an id (TA-6). */
+  people: { key: string; name: string }[];
 }
 
 export function fetchAuditLog(params: {
   days?: number;
   action?: string;
-  userId?: string;
+  person?: string;
   before?: string;
   limit?: number;
+  /** Only the rows about the caller's own personal projects (TA-8): what a member reads. */
+  mine?: boolean;
 }): Promise<AuditLogResponse> {
   const p = new URLSearchParams();
   if (params.days) p.set('days', String(params.days));
   if (params.action) p.set('action', params.action);
-  if (params.userId) p.set('userId', params.userId);
+  if (params.person) p.set('person', params.person);
   if (params.before) p.set('before', params.before);
   if (params.limit) p.set('limit', String(params.limit));
-  return request<AuditLogResponse>(`/api/audit?${p}`);
+  return request<AuditLogResponse>(`/api/audit${params.mine ? "/mine" : ""}?${p}`);
 }
 
 export function fetchAuditActions(): Promise<{ actions: string[] }> {
@@ -1789,7 +1851,8 @@ export interface AegisOverrideReportRow {
   runId: number;
   projectId: number | null;
   projectName: string | null;
-  overriddenBy: string;
+  /** Display names (TA-6), never ids. */
+  overriddenBy: string | null;
   triggeredBy: string | null;
   /** True when the same person triggered the run and cleared its gate. */
   sameActor: boolean | null;
@@ -1850,7 +1913,8 @@ export function fetchConfigAudit(scope?: number): Promise<ConfigAudit> {
 
 export interface AccessChange {
   id: number;
-  userId: string;
+  /** Display name of who acted (TA-6), never a user id. */
+  actor: string | null;
   action: string;
   entityType: string | null;
   entityId: number | null;
@@ -1862,8 +1926,8 @@ export function fetchAccessChanges(days?: number): Promise<{ items: AccessChange
   return request<{ items: AccessChange[] }>(`/api/reports/admin/access-changes${adminQuery(undefined, days)}`);
 }
 
-export function auditLogCsvUrl(days: number): string {
-  return `/api/audit/export.csv?days=${days}`;
+export function auditLogCsvUrl(days: number, mine = false): string {
+  return `/api/audit${mine ? "/mine" : ""}/export.csv?days=${days}`;
 }
 
 /* ---- Teams / multi-tenancy (Phase 1) ---- */
@@ -1872,7 +1936,6 @@ export interface TeamInfo {
   id: number;
   name: string;
   slug: string | null;
-  ownerUserId: string;
   plan: string;
   /** Per-team audit retention override (governance item 5). null = plan default. */
   auditRetentionDays: number | null;
@@ -1885,6 +1948,33 @@ export interface TeamMe {
   memberCount?: number;
   /** The retention actually applied: override, else plan default. */
   effectiveAuditRetentionDays?: number;
+  /** Every workspace the caller belongs to (TA-8), for the switcher. */
+  workspaces?: WorkspaceChoice[];
+}
+
+export interface WorkspaceChoice {
+  id: number;
+  name: string;
+  role: 'admin' | 'member';
+  active: boolean;
+}
+
+/** Make another of the caller's own workspaces the active one (TA-8). Stored on the server. */
+export function switchWorkspace(teamId: number): Promise<{ ok: true; teamId: number }> {
+  return request('/api/teams/switch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ teamId }),
+  });
+}
+
+/** Move a personal project into a workspace (TA-8). Its creator, as an admin there. */
+export function moveProjectToWorkspace(projectId: number, teamId: number): Promise<{ ok: true; teamId: number }> {
+  return request(`/api/projects/${projectId}/move-to-workspace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ teamId }),
+  });
 }
 
 export function fetchMyTeam(): Promise<TeamMe> {
@@ -1910,19 +2000,78 @@ export function bootstrapTeam(name?: string): Promise<{ team: TeamInfo }> {
   });
 }
 
-export function acceptTeamInvite(token: string): Promise<{ teamId: number; role: string }> {
-  return request<{ teamId: number; role: string }>('/api/invites/accept', {
+export type InviteStatus = 'pending' | 'accepted' | 'expired';
+
+/** Accept by the emailed token, or by the id of a pending invite for this account. */
+export function acceptTeamInvite(
+  ref: { token: string } | { inviteId: number },
+): Promise<{ teamId: number; role: string; teamName: string }> {
+  return request('/api/invites/accept', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(ref),
+  });
+}
+
+/** What the accept page may show for a token. Never the token or the invited email. */
+export interface InviteLookup {
+  teamName: string;
+  role: 'admin' | 'member';
+  status: InviteStatus;
+  /** Whether the invite was sent to one of this account's verified addresses. */
+  emailMatches: boolean;
+  emailVerified: boolean;
+}
+
+/** POST, so the token travels in the body and never in a URL. */
+export function lookupTeamInvite(token: string): Promise<InviteLookup> {
+  return request('/api/invites/lookup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   });
 }
 
+/**
+ * The invite landing page's one read, made signed out: the workspace name of
+ * an open invite, or a 404 for a link that is unknown, used or expired. The
+ * status is returned rather than thrown, because the page reads 404 as a
+ * state, not an error.
+ */
+export async function previewTeamInvite(token: string): Promise<{ status: number; teamName?: string }> {
+  const res = await fetch('/api/invites/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) return { status: res.status };
+  const body = (await res.json().catch(() => null)) as { teamName?: unknown } | null;
+  return { status: res.status, teamName: typeof body?.teamName === 'string' ? body.teamName : undefined };
+}
+
+export interface PendingInvite {
+  id: number;
+  teamName: string;
+  role: 'admin' | 'member';
+  expiresAt: string;
+}
+
+export function fetchPendingInvites(): Promise<{ invites: PendingInvite[] }> {
+  return request('/api/invites/pending');
+}
+
+/** The answer to creating or resending an invite. `failure` is set when the email did not go out. */
+export interface InviteSendResult {
+  invite: TeamInviteRow;
+  emailSent: boolean;
+  failure: { sentence: string; action: string } | null;
+}
+
 export function createTeamInvite(
   teamId: number,
   email: string,
   role: 'admin' | 'member',
-): Promise<{ invite: { id: number; email: string; role: string } }> {
+): Promise<InviteSendResult> {
   return request(`/api/teams/${teamId}/invites`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1932,9 +2081,15 @@ export function createTeamInvite(
 
 export interface TeamMemberRow {
   id: number;
+  /** The handle the change and remove calls take. Never shown. */
   userId: string;
   role: 'admin' | 'member';
   joinedAt: string;
+  displayName: string;
+  isYou: boolean;
+  /** The workspace's only admin: cannot be removed or made a member. */
+  lastAdmin: boolean;
+  capabilities?: { changeRole?: boolean; remove?: boolean };
 }
 
 export interface TeamInviteRow {
@@ -1943,11 +2098,11 @@ export interface TeamInviteRow {
   role: 'admin' | 'member';
   expiresAt: string;
   acceptedAt: string | null;
+  status: InviteStatus;
 }
 
 export interface TeamIntegrationRow {
   key: string;
-  setBy: string;
   setAt: string;
   masked: string;
   /** Present for non-secret preference keys (e.g. AEGIS_JIRA_ISSUE_TYPE). */
@@ -1960,6 +2115,15 @@ export function fetchTeamMembers(teamId: number): Promise<TeamMemberRow[]> {
 
 export function fetchInvites(teamId: number): Promise<TeamInviteRow[]> {
   return request<TeamInviteRow[]>(`/api/teams/${teamId}/invites`);
+}
+
+export function resendInvite(teamId: number, inviteId: number): Promise<InviteSendResult> {
+  return request(`/api/teams/${teamId}/invites/${inviteId}/resend`, { method: 'POST' });
+}
+
+/** The accept link, for an admin to send themselves. Audited on the server. */
+export function fetchInviteLink(teamId: number, inviteId: number): Promise<{ url: string }> {
+  return request(`/api/teams/${teamId}/invites/${inviteId}/link`, { method: 'POST' });
 }
 
 export function cancelInvite(teamId: number, inviteId: number): Promise<void> {
@@ -1980,6 +2144,29 @@ export function updateMemberRole(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ role }),
   });
+}
+
+/** One connection a workspace can hold, for its admins (TA-3). Yes/no and counts, never a value. */
+export interface WorkspaceConnection {
+  connection: 'anthropic' | 'openai' | 'github' | 'azure_repos' | 'jira' | 'azure_devops' | 'confluence' | 'notion';
+  kind: 'model' | 'repository' | 'tracker' | 'documentation';
+  label: string;
+  present: boolean;
+  providedByKandryn: boolean;
+  neededBy: number | null;
+  canMoveOwn: boolean;
+}
+
+export function fetchWorkspaceConnections(teamId: number): Promise<{ connections: WorkspaceConnection[] }> {
+  return request(`/api/teams/${teamId}/connections`);
+}
+
+/** Copy the admin's own connection into the workspace, on the server. Nothing secret is sent or returned. */
+export function moveConnectionToWorkspace(
+  teamId: number,
+  connection: WorkspaceConnection['connection'],
+): Promise<{ connections: WorkspaceConnection[] }> {
+  return request(`/api/teams/${teamId}/connections/${connection}/move`, { method: 'POST' });
 }
 
 export function fetchTeamIntegrations(teamId: number): Promise<TeamIntegrationRow[]> {
@@ -2049,7 +2236,8 @@ export interface ImpactAnalysis {
 
 export interface SequenceOverrideRow {
   id: number;
-  userId: string;
+  /** Display name of who decided (TA-6), never a user id. */
+  actor: string;
   userRole: string;
   workItemKey: string;
   workItemTitle: string;
@@ -2148,10 +2336,10 @@ export function updateSequencePolicy(policy: SequencePolicy): Promise<{ policy: 
   });
 }
 
-export function fetchSequenceOverrides(params: { days?: number; userId?: string } = {}): Promise<SequenceOverrideRow[]> {
+export function fetchSequenceOverrides(params: { days?: number; person?: string } = {}): Promise<SequenceOverrideRow[]> {
   const q = new URLSearchParams();
   if (params.days) q.set('days', String(params.days));
-  if (params.userId) q.set('userId', params.userId);
+  if (params.person) q.set('person', params.person);
   const qs = q.toString();
   return request(`/api/sequence-overrides${qs ? `?${qs}` : ''}`);
 }

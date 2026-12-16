@@ -132,7 +132,7 @@ export function BreakdownDialog({
             </div>
           )}
           {error && !loading && (
-            <div className="rounded-md border border-red-600/30 bg-red-50 p-4 text-center text-sm text-red-700">
+            <div className="rounded-md border border-[var(--c-amber)]/30 bg-[var(--c-amber-bg)] p-4 text-center text-sm text-[var(--c-amber)]">
               {error}
             </div>
           )}

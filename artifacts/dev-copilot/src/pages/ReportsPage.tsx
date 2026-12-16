@@ -19,6 +19,7 @@ import {
 } from "@/pages/reports/managerPanels";
 import { useTeam } from "@/context/TeamContext";
 import { fetchReportSummary, fetchProjects, type ReportData, type Project } from "@/services/api";
+import { projectListLabel } from "@/lib/workspaceView";
 
 const RANGES = [
   { days: 7, label: "7 days" },
@@ -98,7 +99,7 @@ export default function ReportsPage() {
         <div>
           <h1 style={{ fontSize: "var(--fs-xl)", fontWeight: 700, color: "var(--c-ink)", margin: 0, letterSpacing: "-0.01em" }}>Reports</h1>
           <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", margin: "4px 0 0" }}>
-            {data?.scope === "team" ? "Team-wide delivery metrics" : "Your delivery metrics"}
+            Delivery metrics for the projects you work on
             {activeProject ? ` · ${activeProject.name}` : ""}
           </p>
         </div>
@@ -118,7 +119,7 @@ export default function ReportsPage() {
           >
             <option value="">All projects</option>
             {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
+              <option key={p.id} value={p.id}>{projectListLabel(p)}</option>
             ))}
           </select>
           <button className="rp-export" onClick={() => window.print()} title="Export as PDF">
@@ -186,7 +187,7 @@ export default function ReportsPage() {
             <AgentWinPanel days={days} projectId={projectId} />
             <ThroughputPanel days={days} projectId={projectId} />
             <TimeToPrPanel days={days} projectId={projectId} />
-            <PlanningCostPanel days={days} projectId={projectId} />
+            {isAdmin && <PlanningCostPanel days={days} projectId={projectId} />}
             <SecurityPosturePanel days={days} projectId={projectId} />
           </div>
         </div>

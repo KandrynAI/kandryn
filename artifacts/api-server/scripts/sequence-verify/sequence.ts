@@ -6,6 +6,7 @@ import {
 } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { analyzeWorkItem, projectRunOrder, type SequenceActor } from "../../src/services/sequenceService.js";
+import { clearTeams } from "./fixtures.js";
 
 const U = "u1";
 let pass = 0, fail = 0;
@@ -18,7 +19,7 @@ async function reset(policy: string | null = null) {
   await db.delete(sequenceChecksTable); await db.delete(workItemLinksTable);
   await db.delete(suggestionFilesTable); await db.delete(suggestionsTable);
   await db.delete(runsTable); await db.delete(tasksTable);
-  await db.delete(projectsTable); await db.delete(teamMembersTable); await db.delete(teamsTable);
+  await db.delete(projectsTable); await db.delete(teamMembersTable); await clearTeams();
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: U, sequencePolicy: policy as never }).returning();
   const [proj] = await db.insert(projectsTable).values({
     userId: U, name: "P", plmProvider: "jira", plmProjectKey: "PAY", teamId: team.id,
@@ -156,8 +157,14 @@ async function main() {
   await link(proj.id, team.id, A.id, B.id);
   const member: SequenceActor = { userId: U, teamId: team.id, teamRole: "member" };
   const adminActor: SequenceActor = { userId: U, teamId: team.id, teamRole: "admin" };
+  // The role is read from the project's own workspace (RUN SAFETY g), not
+  // from the actor's request context, so the membership row decides.
+  await db.insert(teamMembersTable).values({ teamId: team.id, userId: U, role: "member" });
   t("admin_override_only: member cannot override", (await analyzeWorkItem(B.id, member)).canOverride === false);
+  await db.update(teamMembersTable).set({ role: "admin" }).where(eq(teamMembersTable.userId, U));
   t("admin_override_only: admin can override", (await analyzeWorkItem(B.id, adminActor)).canOverride === true);
+  await db.update(teamMembersTable).set({ role: "member" }).where(eq(teamMembersTable.userId, U));
+  t("admin_override_only: an admin request context with a member row cannot override", (await analyzeWorkItem(B.id, adminActor)).canOverride === false);
 
   // persistence + staleness
   ({ proj, team } = await reset());
@@ -179,7 +186,7 @@ async function main() {
   ({ proj, team } = await reset());
   A = await mkTask(proj.id, "PAY-A"); B = await mkTask(proj.id, "PAY-B");
   await link(proj.id, team.id, A.id, B.id);
-  const order = await projectRunOrder(proj.id, actor);
+  const order = await projectRunOrder(proj.id);
   t("run order: A in wave 1, B in wave 2",
     order.items.find((i) => i.itemKey === "PAY-A")?.wave === 1 &&
     order.items.find((i) => i.itemKey === "PAY-B")?.wave === 2, JSON.stringify(order.items));

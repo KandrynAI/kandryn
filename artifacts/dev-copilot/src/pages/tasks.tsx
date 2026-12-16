@@ -197,7 +197,7 @@ const STATUS_DOT: Record<string, string> = {
   "in-progress": "#4d9cff",
   review: "var(--accent-purple)",
   done: "var(--accent-green)",
-  blocked: "var(--accent-red)",
+  blocked: "var(--accent-amber)",
 };
 
 export function TaskStatusBadge({ status }: { status: string }) {

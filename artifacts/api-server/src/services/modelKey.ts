@@ -95,8 +95,12 @@ export function platformAvailable(): boolean {
  * Everyone is entitled today. It exists so that when a plan check arrives it
  * lands in one file that two call sites already consult, rather than being
  * scattered across the routes at that point. No tier is invented here.
+ *
+ * It takes the WORKSPACE whose money would be spent (TA-8), never a person:
+ * a plan belongs to a workspace, and a project must keep working when its
+ * creator leaves. Null is a person with no workspace.
  */
-export async function canUseKandrynAgents(_userId: string): Promise<boolean> {
+export async function canUseKandrynAgents(_teamId: number | null): Promise<boolean> {
   return true;
 }
 
@@ -158,7 +162,7 @@ export async function resolveModelKeys(
   const [settings, preference, entitled, personalA, personalO] = await Promise.all([
     getWorkspaceSettings(teamId),
     getPersonalPreference(ownerUserId),
-    canUseKandrynAgents(ownerUserId),
+    canUseKandrynAgents(teamId),
     getConfig(ownerUserId, USER_KEY.anthropic),
     getConfig(ownerUserId, USER_KEY.openai),
   ]);
@@ -192,6 +196,37 @@ export async function resolveModelKeys(
   ]);
   return { anthropic: workspaceA || undefined, openai: workspaceO || undefined, source };
 }
+
+/**
+ * A shared project's model credentials (TA-3): the workspace's own choice and
+ * nothing else. "Use Kandryn Agents" when the workspace chose it and this
+ * deployment can serve it, otherwise the workspace's own keys. No person's
+ * preference or key is read, under any policy, and the team id comes from the
+ * project, never from whoever is acting. Called only by
+ * services/projectCredentials.ts.
+ */
+export async function resolveWorkspaceModelKeys(
+  teamId: number,
+): Promise<{ anthropic: string | undefined; openai: string | undefined; source: RunKeySource }> {
+  const [settings, entitled] = await Promise.all([
+    getWorkspaceSettings(teamId),
+    canUseKandrynAgents(teamId),
+  ]);
+  if (settings.agentKeySource === "kandryn" && platformAvailable() && entitled) {
+    return { anthropic: platformKey("anthropic"), openai: platformKey("openai"), source: "kandryn" };
+  }
+  const [workspaceA, workspaceO] = await Promise.all([
+    getTeamConfig(teamId, USER_KEY.anthropic),
+    getTeamConfig(teamId, USER_KEY.openai),
+  ]);
+  return { anthropic: workspaceA || undefined, openai: workspaceO || undefined, source: "workspace" };
+}
+
+/** The config keys of each model connection, for the move-to-workspace action (TA-3). */
+export const MODEL_CONNECTION_KEYS = {
+  anthropic: [USER_KEY.anthropic],
+  openai: [USER_KEY.openai],
+} as const;
 
 /**
  * The one message shown when no credential can be found, in either mode.

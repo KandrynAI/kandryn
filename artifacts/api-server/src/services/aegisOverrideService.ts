@@ -9,10 +9,10 @@ import {
 } from "@workspace/db";
 import { RunError } from "./runService.js";
 import { getRunRepository } from "./repoResolver.js";
-import { getConfigs } from "./configService.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectForRun, resolveProjectCredential } from "./projectCredentials.js";
 import { postSecurityStatus } from "./securityStatus.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { projectActor } from "./access.js";
 import { logger } from "../lib/logger.js";
 import { normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
 
@@ -65,6 +65,8 @@ interface OverrideContext {
   requireSecondApprover: boolean;
   triggeredBy: string | null;
   sameActor: boolean | null;
+  /** The caller with their role in this project's workspace (projectActor). */
+  policyActor: { userId: string; teamId: number | null; teamRole: string | null };
 }
 
 /**
@@ -72,7 +74,11 @@ interface OverrideContext {
  * owner-or-team-member access rule as `GET /runs/:id`. Being a team admin does
  * not grant access to another team's run.
  */
-async function loadContext(runId: number, actor: OverrideActor): Promise<OverrideContext> {
+async function loadContext(
+  runId: number,
+  actor: OverrideActor,
+  opts: { readChecked?: boolean } = {},
+): Promise<OverrideContext> {
   const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
   if (!run) throw new RunError("Run not found", 404);
 
@@ -86,8 +92,11 @@ async function loadContext(runId: number, actor: OverrideActor): Promise<Overrid
         .where(eq(projectsTable.id, run.projectId))
     : [];
 
-  if (run.userId !== actor.userId) {
-    const isTeamProject = actor.teamId != null && proj?.teamId === actor.teamId;
+  // The caller's role in THIS run's project's workspace, whatever workspace
+  // they joined last: the rules below read it, never the active workspace.
+  const policyActor = await projectActor(actor.userId, proj?.teamId ?? null);
+  if (!opts.readChecked && run.userId !== actor.userId) {
+    const isTeamProject = policyActor.teamRole != null;
     if (!isTeamProject) throw new RunError("Access denied.", 403);
   }
 
@@ -100,6 +109,7 @@ async function loadContext(runId: number, actor: OverrideActor): Promise<Overrid
     requireSecondApprover: proj?.requireSecondApprover ?? false,
     triggeredBy,
     sameActor: triggeredBy != null ? triggeredBy === actor.userId : null,
+    policyActor,
   };
 }
 
@@ -120,7 +130,7 @@ function evaluatePolicy(ctx: OverrideContext, actor: OverrideActor): OverridePol
   // project (no team) the owner administers it: there is no second admin to
   // escalate to, and locking the only responsible party out of their own gate
   // would leave them no path at all.
-  if (!canAdminister(actor, { ownerUserId: ctx.run.userId, teamId: ctx.teamId })) {
+  if (!canAdminister(ctx.policyActor, { ownerUserId: ctx.run.userId, teamId: ctx.teamId })) {
     return deny(
       ctx.teamId != null
         ? "Only an admin of this project's team can clear a security gate. Ask an admin on your team to review this run."
@@ -151,8 +161,18 @@ function evaluatePolicy(ctx: OverrideContext, actor: OverrideActor): OverridePol
 }
 
 /** Preflight for the UI. Readable by any team member; only admins get `canOverride`. */
-export async function getOverridePolicy(runId: number, actor: OverrideActor): Promise<OverridePolicy> {
-  return evaluatePolicy(await loadContext(runId, actor), actor);
+/**
+ * `readChecked`: the caller has already passed the shared read check on this
+ * run's project (TA-1, `access.runAccess`), so the context skips its own
+ * active-workspace read test. Who may OVERRIDE is still `evaluatePolicy`,
+ * unchanged, and the write path never passes it.
+ */
+export async function getOverridePolicy(
+  runId: number,
+  actor: OverrideActor,
+  opts: { readChecked?: boolean } = {},
+): Promise<OverridePolicy> {
+  return evaluatePolicy(await loadContext(runId, actor, opts), actor);
 }
 
 export async function overrideSecurityGate(
@@ -216,7 +236,12 @@ export async function overrideSecurityGate(
   try {
     const repo = await getRunRepository(run);
     if (repo?.url && run.commitHash) {
-      const creds = await resolveGitCreds(actor.userId);
+      // The run's project's own repository connection (TA-3).
+      const creds = await resolveProjectCredential(
+        await credentialProjectForRun(run),
+        { kind: "repository", provider: repo.provider },
+        actor,
+      );
       const posted = await postSecurityStatus({
         repoUrl: repo.url,
         commitHash: run.commitHash,

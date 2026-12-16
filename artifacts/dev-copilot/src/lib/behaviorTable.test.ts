@@ -27,6 +27,7 @@ import {
   rowView,
   valueView,
   type BehaviorStateInput,
+  NEW_IN_CHANGE_LABEL,
 } from "./behaviorTable.ts";
 
 const FILES = [{ path: "src/claims/days.ts", op: "edit" as const, rule: "behavior.source" }];
@@ -400,4 +401,39 @@ test("A9: a likely concern is found only on a ready table", () => {
   assert.equal(hasLikelyConcern(kinds(null)), false);
   assert.equal(hasLikelyConcern(null), false);
   assert.equal(hasLikelyConcern({ kinds: [{ kind: "ui", files: [], detail: {} }] }), false);
+});
+
+test("(h) a row about only new files reads New in this change before, even on a table stored before the rule", () => {
+  const files = [
+    { path: "src/ScreeningPage.tsx", op: "create", rule: "behavior.source" },
+    { path: "src/rules.ts", op: "edit", rule: "behavior.source" },
+  ] as never[];
+  const s = behaviorBlockState({
+    behaviorFiles: files,
+    isOwner: true,
+    noKeyMessage: null,
+    requestPending: false,
+    table: {
+      status: "ready",
+      criteria: [{ n: 1, text: "A visitor can start a screening." }],
+      rows: [
+        // Stored before the rule: the agent invented a Before.
+        { scenario: "A visitor opens screening", before: { value: "Page not found", basis: "expected" }, after: { value: "Form shown", basis: "expected" }, criterion: 1, files: ["src/ScreeningPage.tsx"] },
+        // Stored after it.
+        { scenario: "A visitor submits", before: { value: null, basis: "unknown", note: "New in this change.", newInChange: true }, after: { value: "Saved", basis: "expected" }, criterion: 1, files: ["src/ScreeningPage.tsx"] },
+        { scenario: "A rule applies", before: { value: "3", basis: "expected" }, after: { value: "4", basis: "expected" }, criterion: null, files: ["src/rules.ts", "src/ScreeningPage.tsx"] },
+      ],
+      uncovered: [],
+      assumptions: [],
+      filesRead: [],
+      notRead: [],
+    },
+  });
+  assert.equal(s.kind, "ready");
+  if (s.kind !== "ready") return;
+  assert.equal(s.rows[0].before.text, NEW_IN_CHANGE_LABEL);
+  assert.equal(s.rows[0].before.unknown, false, "nothing was there: not an unknown value");
+  assert.equal(s.rows[1].before.text, NEW_IN_CHANGE_LABEL);
+  assert.equal(s.rows[2].before.text, "3", "a row that also relies on an existing file keeps its Before");
+  assert.equal(s.coverage[0].state, "shown");
 });

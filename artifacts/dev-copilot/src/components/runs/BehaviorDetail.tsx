@@ -29,6 +29,7 @@ import {
   PREPARING_NOTE,
   READING_NOTE,
   TRIMMED_NOTE,
+  OUTDATED_NOTE,
   TRY_AGAIN_BUTTON,
   behaviorBlockState,
   preparedAtLabel,
@@ -410,6 +411,7 @@ export function BehaviorDetail({
           <CriteriaList criteria={state.criteria} />
           {state.criteriaCapped && <div style={muted}>{CRITERIA_CAPPED_NOTE}</div>}
           {state.trimmed && <div style={muted}>{TRIMMED_NOTE}</div>}
+          {state.outdated && <div style={amber}>{OUTDATED_NOTE}</div>}
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
             <Button type="button" size="sm" variant="ghost" onClick={() => setLarger(true)}>
               <Maximize2 size={12} style={{ marginRight: 4 }} />

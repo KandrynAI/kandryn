@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
-import { and, eq } from "drizzle-orm";
-import { db, repositoriesTable, projectsTable } from "@workspace/db";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { db, repositoriesTable } from "@workspace/db";
 import {
   CreateRepositoryBody,
   UpdateRepositoryBody,
@@ -16,15 +16,14 @@ import {
 import { z } from "zod/v4";
 import { fetchFilePaths } from "../adapters/gitService.js";
 import { GitService } from "../services/gitService.js";
-import { getConfigs } from "../services/configService.js";
-import { resolveGitCreds } from "../services/gitToken.js";
+import { credentialProjectForRepository, resolveProjectCredential } from "../services/projectCredentials.js";
 import {
   isGraphUsable,
   isGraphifyConfigured,
   isIndexInFlight,
   triggerRepoIndex,
 } from "../services/graphifyService.js";
-import { canAdminister } from "../services/resourceAdmin.js";
+import { requireProjectAdmin, requireRepositoryAdmin, requireWorkspaceAdmin } from "../services/settingsAccess.js";
 import { discoverFiles, estimateScan } from "../services/baselineScanCore.js";
 import {
   DEFAULT_SETUP_CHOICE,
@@ -35,6 +34,8 @@ import {
 } from "../../../../shared/types/repoSetup.js";
 import { resetProfile } from "../services/uiStyleService.js";
 import * as audit from "../services/auditService.js";
+import { activeViewProjectIds, projectAccess, repositoryAccess } from "../services/access.js";
+import { repositoryCapabilities } from "../services/accessCore.js";
 
 const router: IRouter = Router();
 
@@ -137,26 +138,25 @@ router.get("/repositories/:repoId/stack", async (req, res): Promise<void> => {
     return;
   }
 
-  const [repo] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(
-      and(
-        eq(repositoriesTable.id, params.data.repoId),
-        eq(repositoriesTable.userId, req.userId),
-      ),
-    );
-
-  if (!repo) {
-    res.status(404).json({ error: "Repository not found" });
-    return;
-  }
+  // Repository settings are the project's settings: an admin's (TA-3).
+  const found = await requireRepositoryAdmin(req.userId, res, params.data.repoId);
+  if (!found) return;
+  const { repo } = found;
   if (!repo.url) {
     res.status(400).json({ error: "Repository needs reconfiguration — set a valid repository URL first." });
     return;
   }
 
-  const gitCreds = await resolveGitCreds(req.userId);
+  // The repository's project's own connection (TA-3).
+  const gitCreds = await resolveProjectCredential(
+    await credentialProjectForRepository(repo),
+    { kind: "repository", provider: repo.provider },
+    { userId: req.userId },
+  );
+  if (gitCreds.refusal) {
+    res.status(424).json({ error: gitCreds.refusal.sentence, failure: gitCreds.refusal });
+    return;
+  }
   req.log.info({ repoId: repo.id, provider: repo.provider }, "Re-detecting the stack with a content reader");
   // The same detection as connect, with file contents (database and test
   // framework live inside files, not in their names). It saves the profile
@@ -176,11 +176,28 @@ router.get("/repositories", async (req, res): Promise<void> => {
   // Repositories are project-owned (repositories.project_id). When a projectId is
   // supplied the list is scoped to that project; otherwise all of the user's
   // repositories are returned (legacy/admin views).
+  //
+  // TA-1: scoped to a project, the list is that project's repositories behind
+  // the shared check. Unscoped, it is the caller's own repositories plus those
+  // of every project they may read.
   const projectId = z.coerce.number().int().positive().optional().safeParse(req.query.projectId);
-  const where =
-    projectId.success && projectId.data != null
-      ? and(eq(repositoriesTable.userId, req.userId), eq(repositoriesTable.projectId, projectId.data))
-      : eq(repositoriesTable.userId, req.userId);
+  let where;
+  if (projectId.success && projectId.data != null) {
+    if (!(await projectAccess(req.userId, projectId.data))) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    where = eq(repositoriesTable.projectId, projectId.data);
+  } else {
+    // The active workspace's view (TA-8), within what the caller may read.
+    const readable = await activeViewProjectIds(req.userId, req.teamId ?? null);
+    where = readable.length
+      ? or(
+          and(isNull(repositoriesTable.projectId), eq(repositoriesTable.userId, req.userId)),
+          inArray(repositoriesTable.projectId, readable),
+        )
+      : and(isNull(repositoriesTable.projectId), eq(repositoriesTable.userId, req.userId));
+  }
   const repos = await db
     .select()
     .from(repositoriesTable)
@@ -214,7 +231,20 @@ router.post("/repositories/estimate", async (req, res): Promise<void> => {
     res.status(400).json({ error: "A repository URL and provider are required." });
     return;
   }
-  const { githubToken, azureReposToken } = await resolveGitCreds(req.userId);
+  // Priced with the connection a repository connected now would use: the
+  // caller's workspace's (TA-3), the workspace its projects are created in.
+  // Connecting is an admin's, so pricing a connection is too.
+  if (!(await requireWorkspaceAdmin(req.userId, res, req.teamId ?? null))) return;
+  const estimateCreds = await resolveProjectCredential(
+    { id: 0, userId: req.userId, teamId: req.teamId ?? null, visibility: "team", plmProvider: null },
+    { kind: "repository", provider: parsed.data.provider },
+    { userId: req.userId },
+  );
+  if (estimateCreds.refusal) {
+    res.status(424).json({ error: estimateCreds.refusal.sentence, failure: estimateCreds.refusal });
+    return;
+  }
+  const { githubToken, azureReposToken } = estimateCreds;
 
   let branch = parsed.data.defaultBranch;
   if (parsed.data.provider === "github") {
@@ -261,12 +291,19 @@ router.post("/repositories", async (req, res): Promise<void> => {
     res.status(400).json({ error: "projectId is required — connect a repository from within a project." });
     return;
   }
-  const [project] = await db
-    .select({ id: projectsTable.id, setupChoice: projectsTable.setupChoice })
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, parsed.data.projectId), eq(projectsTable.userId, req.userId)));
-  if (!project) {
-    res.status(404).json({ error: "Project not found." });
+  // Connecting a repository is a project setting: an admin's (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, parsed.data.projectId, "Project not found.");
+  if (!access) return;
+  const project = access.project;
+  // The project's own repository connection (TA-3), checked before anything
+  // is saved, so a shared project never connects a repository it cannot read.
+  const connectCreds = await resolveProjectCredential(
+    project,
+    { kind: "repository", provider: parsed.data.provider },
+    { userId: req.userId },
+  );
+  if (connectCreds.refusal) {
+    res.status(424).json({ error: connectCreds.refusal.sentence, failure: connectCreds.refusal });
     return;
   }
 
@@ -274,8 +311,7 @@ router.post("/repositories", async (req, res): Promise<void> => {
   // repo can never be persisted (PART 1). Azure Repos URLs are not verified.
   let verifiedBranch: string | undefined;
   if (parsed.data.provider === "github") {
-    const { githubToken } = await resolveGitCreds(req.userId);
-    const check = await verifyGithubUrl(parsed.data.url, githubToken);
+    const check = await verifyGithubUrl(parsed.data.url, connectCreds.githubToken);
     if (!check.ok) {
       res.status(400).json({ error: check.error });
       return;
@@ -295,7 +331,10 @@ router.post("/repositories", async (req, res): Promise<void> => {
     .insert(repositoriesTable)
     .values({
       ...(parsed.data as typeof repositoriesTable.$inferInsert),
-      userId: req.userId,
+      // The project's owner, so the binding resolves (`getProjectRepository`
+      // reads by the project's user) whichever admin connected it. The audit
+      // row below records who did.
+      userId: project.userId,
       projectId: project.id,
       defaultBranch: verifiedBranch ?? parsed.data.defaultBranch,
       stackProfile: {},
@@ -308,10 +347,9 @@ router.post("/repositories", async (req, res): Promise<void> => {
     .returning();
 
   try {
-    const gitCredsConnect = await resolveGitCreds(req.userId);
     const gitService = await GitService.forRepo(repo.id, {
-      githubToken: gitCredsConnect.githubToken,
-      azureReposToken: gitCredsConnect.azureReposToken,
+      githubToken: connectCreds.githubToken,
+      azureReposToken: connectCreds.azureReposToken,
     });
     req.log.info({ repoId: repo.id, stackProfile: gitService.stackProfile }, "Stack detected on connect");
   } catch (err) {
@@ -329,10 +367,9 @@ router.post("/repositories", async (req, res): Promise<void> => {
   // row as `queued` for the dispatcher instead of leaving it reading
   // `indexing` for an index that never started.
   if (wantsIndex(setup) && isGraphifyConfigured() && updated.url) {
-    const cfg = await resolveGitCreds(req.userId);
     await triggerRepoIndex({
       repoUrl: updated.url,
-      githubToken: cfg.githubToken ?? "",
+      githubToken: connectCreds.githubToken ?? "",
       repoId: updated.id,
       triggeredBy: req.userId,
       log: req.log,
@@ -341,7 +378,7 @@ router.post("/repositories", async (req, res): Promise<void> => {
 
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "repository.connected",
     entityType: "repository",
     entityId: updated.id,
@@ -358,16 +395,13 @@ router.get("/repositories/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: params.error.message });
     return;
   }
-  const [repo] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(
-      and(eq(repositoriesTable.id, params.data.id), eq(repositoriesTable.userId, req.userId)),
-    );
-  if (!repo) {
+  // The shared check, through the repository's project (TA-1).
+  const found = await repositoryAccess(req.userId, params.data.id);
+  if (!found) {
     res.status(404).json({ error: "Repository not found" });
     return;
   }
+  const { repo } = found;
   // When opened under a project (/p/:projectId/repositories/:id), the repo must
   // belong to that project — otherwise a repo is reachable through a project that
   // doesn't own it. 404 on mismatch.
@@ -376,7 +410,10 @@ router.get("/repositories/:id", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Repository not found in this project" });
     return;
   }
-  res.json(GetRepositoryResponse.parse(repo));
+  res.json({
+    ...GetRepositoryResponse.parse(repo),
+    capabilities: repositoryCapabilities(repo, found.access, req.userId),
+  });
 });
 
 // POST /repositories/:id/verify — clear the needs_verification flag once the
@@ -387,10 +424,11 @@ router.post("/repositories/:id/verify", async (req, res): Promise<void> => {
     res.status(400).json({ error: params.error.message });
     return;
   }
+  if (!(await requireRepositoryAdmin(req.userId, res, params.data.id))) return;
   const [repo] = await db
     .update(repositoriesTable)
     .set({ needsVerification: false })
-    .where(and(eq(repositoriesTable.id, params.data.id), eq(repositoriesTable.userId, req.userId)))
+    .where(eq(repositoriesTable.id, params.data.id))
     .returning();
   if (!repo) {
     res.status(404).json({ error: "Repository not found" });
@@ -411,23 +449,30 @@ router.patch("/repositories/:id", async (req, res): Promise<void> => {
     return;
   }
 
-  const [existing] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(and(eq(repositoriesTable.id, params.data.id), eq(repositoriesTable.userId, req.userId)));
-  if (!existing) {
-    res.status(404).json({ error: "Repository not found" });
-    return;
-  }
+  // Repository settings are the project's settings: an admin's (TA-3).
+  const found = await requireRepositoryAdmin(req.userId, res, params.data.id);
+  if (!found) return;
+  const existing = found.repo;
 
   const provider = parsed.data.provider ?? existing.provider;
   const urlChanged = parsed.data.url != null && parsed.data.url !== existing.url;
+  // The repository's project's own connection (TA-3), resolved once.
+  const patchCreds = urlChanged
+    ? await resolveProjectCredential(
+        await credentialProjectForRepository(existing),
+        { kind: "repository", provider },
+        { userId: req.userId },
+      )
+    : null;
+  if (patchCreds?.refusal) {
+    res.status(424).json({ error: patchCreds.refusal.sentence, failure: patchCreds.refusal });
+    return;
+  }
 
   // Verify a changed GitHub URL by existence before saving (PART 1).
   let verifiedBranch: string | undefined;
   if (urlChanged && provider === "github") {
-    const { githubToken } = await resolveGitCreds(req.userId);
-    const check = await verifyGithubUrl(parsed.data.url as string, githubToken);
+    const check = await verifyGithubUrl(parsed.data.url as string, patchCreds?.githubToken);
     if (!check.ok) {
       res.status(400).json({ error: check.error });
       return;
@@ -464,7 +509,7 @@ router.patch("/repositories/:id", async (req, res): Promise<void> => {
   const [repo] = await db
     .update(repositoriesTable)
     .set(updates)
-    .where(and(eq(repositoriesTable.id, params.data.id), eq(repositoriesTable.userId, req.userId)))
+    .where(eq(repositoriesTable.id, params.data.id))
     .returning();
   if (!repo) {
     res.status(404).json({ error: "Repository not found" });
@@ -475,7 +520,7 @@ router.patch("/repositories/:id", async (req, res): Promise<void> => {
   // stackProfile cleared above, GitService.forRepo re-runs detection.
   if (urlChanged) {
     try {
-      const creds = await resolveGitCreds(req.userId);
+      const creds = patchCreds!;
       await GitService.forRepo(repo.id, {
         githubToken: creds.githubToken,
         azureReposToken: creds.azureReposToken,
@@ -515,14 +560,12 @@ router.get("/repositories/:repoId/graph", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid repository id" });
     return;
   }
-  const [repo] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(and(eq(repositoriesTable.id, params.data.repoId), eq(repositoriesTable.userId, req.userId)));
-  if (!repo) {
+  const found = await repositoryAccess(req.userId, params.data.repoId);
+  if (!found) {
     res.status(404).json({ error: "Repository not found" });
     return;
   }
+  const { repo } = found;
   res.json({
     built: repo.graphBuiltAt != null,
     builtAt: repo.graphBuiltAt,
@@ -553,6 +596,7 @@ router.post("/repositories/:repoId/graph", async (req, res): Promise<void> => {
     return;
   }
 
+  if (!(await requireRepositoryAdmin(req.userId, res, params.data.repoId))) return;
   const [updated] = await db
     .update(repositoriesTable)
     .set({
@@ -562,7 +606,7 @@ router.post("/repositories/:repoId/graph", async (req, res): Promise<void> => {
       graphStatus: "succeeded",
       graphError: null,
     })
-    .where(and(eq(repositoriesTable.id, params.data.repoId), eq(repositoriesTable.userId, req.userId)))
+    .where(eq(repositoriesTable.id, params.data.repoId))
     .returning();
   if (!updated) {
     res.status(404).json({ error: "Repository not found" });
@@ -588,36 +632,12 @@ router.post("/repositories/:repoId/graph/rebuild", async (req, res): Promise<voi
     res.status(400).json({ error: "Invalid repository id" });
     return;
   }
-  // Not scoped to the caller's own rows: re-indexing is an administrative
-  // action on a project's repository, so it follows canAdminister like the
-  // baseline scan does rather than owner-only. A team admin could already
-  // spend real money scanning this repository while being refused a rebuild
-  // that costs nothing, which was simply inconsistent.
-  const [repo] = await db
-    .select()
-    .from(repositoriesTable)
-    .where(eq(repositoriesTable.id, params.data.repoId));
-  if (!repo) {
-    res.status(404).json({ error: "Repository not found" });
-    return;
-  }
-  const [project] = repo.projectId
-    ? await db.select().from(projectsTable).where(eq(projectsTable.id, repo.projectId))
-    : [];
-  const ownerUserId = project?.userId ?? repo.userId;
-  const teamId = project?.teamId ?? null;
-  if (
-    !canAdminister(
-      { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
-      { ownerUserId, teamId },
-    )
-  ) {
-    // 404, not 403: a repository the caller may not administer and one that
-    // does not exist must read the same, or the response confirms that a
-    // repository id belongs to someone.
-    res.status(404).json({ error: "Repository not found" });
-    return;
-  }
+  // Re-indexing is a repository setting: an admin of the project's own
+  // workspace (TA-3), not of the caller's active one.
+  const found = await requireRepositoryAdmin(req.userId, res, params.data.repoId);
+  if (!found) return;
+  const { repo } = found;
+  const teamId = found.access?.project.teamId ?? null;
   if (!repo.url) {
     res.status(400).json({ error: "Repository needs reconfiguration — set a valid repository URL first." });
     return;
@@ -640,10 +660,17 @@ router.post("/repositories/:repoId/graph/rebuild", async (req, res): Promise<voi
     return;
   }
 
-  // The OWNER's credentials, not the caller's: an admin rebuilding someone
-  // else's repository must not have their own token spent against it, and
-  // resolveGitCreds derives the workspace from the id it is given.
-  const cfg = await resolveGitCreds(ownerUserId);
+  // The repository's PROJECT's connection (TA-3): on a shared project the
+  // workspace's, never the caller's or the owner's own.
+  const cfg = await resolveProjectCredential(
+    await credentialProjectForRepository(repo),
+    { kind: "repository", provider: repo.provider },
+    { userId: req.userId },
+  );
+  if (cfg.refusal) {
+    res.status(424).json({ error: cfg.refusal.sentence, failure: cfg.refusal });
+    return;
+  }
   await triggerRepoIndex({
     repoUrl: repo.url,
     githubToken: cfg.githubToken ?? "",
@@ -671,11 +698,11 @@ router.delete("/repositories/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: params.error.message });
     return;
   }
+  const found = await requireRepositoryAdmin(req.userId, res, params.data.id);
+  if (!found) return;
   const [repo] = await db
     .delete(repositoriesTable)
-    .where(
-      and(eq(repositoriesTable.id, params.data.id), eq(repositoriesTable.userId, req.userId)),
-    )
+    .where(eq(repositoriesTable.id, params.data.id))
     .returning();
   if (!repo) {
     res.status(404).json({ error: "Repository not found" });
@@ -683,7 +710,7 @@ router.delete("/repositories/:id", async (req, res): Promise<void> => {
   }
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: found.access?.project.teamId ?? null,
     action: "repository.deleted",
     entityType: "repository",
     entityId: repo.id,

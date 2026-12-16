@@ -9,9 +9,7 @@ import {
   workItemLinksTable,
   sequenceChecksTable,
 } from "@workspace/db";
-import { getConfigs } from "./configService.js";
-import { resolveModelKey } from "./modelKey.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { resolveProjectCredential } from "./projectCredentials.js";
 import { getProjectRepository } from "./repoResolver.js";
 import { fetchPullRequestState, type PullRequestState } from "./pullRequestState.js";
 import { SequenceError, type SequenceActor } from "./sequenceService.js";
@@ -65,9 +63,11 @@ export async function buildImpact(checkId: number, actor: SequenceActor): Promis
 
   try {
     facts = await assembleFacts({ item, project, findings, actor });
-    const agentKey = await resolveModelKey(actor.userId, "anthropic");
-    if (agentKey.key) {
-      const narrative = await narrate(facts, itemKey, findings, agentKey.key);
+    // The project's own agent credentials (TA-3). Without them the
+    // deterministic assessment stands, as it always has.
+    const agentKey = await resolveProjectCredential(project, { kind: "model", need: "anthropic" }, actor);
+    if (!agentKey.refusal && agentKey.anthropic) {
+      const narrative = await narrate(facts, itemKey, findings, agentKey.anthropic);
       if (narrative) impact = narrative;
     }
   } catch (err) {
@@ -100,10 +100,10 @@ async function assembleFacts(args: {
   const siblings = await db
     .select()
     .from(tasksTable)
-    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.userId, actor.userId)));
+    .where(and(eq(tasksTable.projectId, projectId), eq(tasksTable.userId, item.userId)));
   const byKey = new Map(siblings.map((t) => [t.externalId ?? `#${t.id}`, t]));
 
-  const repo = await getProjectRepository(projectId, actor.userId).catch(() => null);
+  const repo = await getProjectRepository(projectId, project.userId).catch(() => null);
   const defaultBranch = repo?.defaultBranch ?? "main";
 
   // Blockers named by the findings — the check already decided who they are.
@@ -123,7 +123,9 @@ async function assembleFacts(args: {
 
   // The live PR lookup — the one network call here, and the reason the check
   // itself stays conservative. Budgeted and parallel; any failure is `unknown`.
-  const creds = await resolveGitCreds(actor.userId);
+  // The project's own repository connection (TA-3); without it every PR
+  // state reads as unknown, which this already handles.
+  const creds = await resolveProjectCredential(project, { kind: "repository", provider: repo?.provider ?? null }, actor);
   const prStates = new Map<number, PullRequestState>();
   await Promise.all(
     blockerTasks.map(async (t) => {
@@ -151,7 +153,7 @@ async function assembleFacts(args: {
     .where(
       and(
         eq(workItemLinksTable.projectId, projectId),
-        eq(workItemLinksTable.userId, actor.userId),
+        eq(workItemLinksTable.userId, item.userId),
         eq(workItemLinksTable.linkType, "blocks"),
         eq(workItemLinksTable.fromItemId, item.id),
       ),
@@ -171,7 +173,7 @@ async function assembleFacts(args: {
 
   const openPrCountInSharedDirs = await countOpenPrsInDirs(
     projectId,
-    actor.userId,
+    item.userId,
     item.id,
     (overlapFinding?.evidence.files ?? []).map(dirOf),
   );

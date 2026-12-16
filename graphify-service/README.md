@@ -18,7 +18,9 @@ Vercel.
   JS logic); returns `{ direct, neighbors }`.
 
 All non-health endpoints require the `x-service-secret` header to match
-`GRAPHIFY_SERVICE_SECRET`.
+`GRAPHIFY_SERVICE_SECRET`. With the variable unset, every endpoint answers 503,
+`/health` included: the service never accepts an unauthenticated request.
+`pytest tests` (with `requirements.txt` and `pytest` installed) checks this.
 
 ## Deploy to Render (recommended)
 

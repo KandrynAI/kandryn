@@ -1,5 +1,6 @@
-import { pgTable, serial, integer, text, boolean, timestamp, index, uniqueIndex, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, boolean, timestamp, index, uniqueIndex, jsonb, foreignKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { projectsTable } from "./projects";
 
 export type UiStyleStatus = "pending" | "extracting" | "ready" | "not_applicable" | "failed";
 
@@ -109,6 +110,8 @@ export const uiStyleProfilesTable = pgTable(
     index("ui_style_profiles_pending_idx")
       .on(t.status, t.claimedAt)
       .where(sql`status = 'pending'`),
+    foreignKey({ name: "ui_style_profiles_project_fk", columns: [t.projectId], foreignColumns: [projectsTable.id] })
+      .onDelete("cascade"), // 0066
   ],
 );
 

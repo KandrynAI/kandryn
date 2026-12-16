@@ -17,6 +17,8 @@ import {
   type Project,
   type WorkItem,
 } from "@/services/api";
+import { useAuth } from "@clerk/react";
+import { mayCancelRunRow, projectCaps } from "@/lib/capabilities";
 
 const STATUS_META: Record<RunStatus, { label: string; className: string; icon: typeof Clock }> = {
   scheduled: { label: "Scheduled", className: "text-amber-700 border-amber-600/40", icon: Clock },
@@ -24,7 +26,7 @@ const STATUS_META: Record<RunStatus, { label: string; className: string; icon: t
   running: { label: "Running", className: "text-blue-700 border-blue-600/40", icon: Loader2 },
   awaiting_review: { label: "Needs review", className: "text-amber-700 border-amber-600/40", icon: AlertTriangle },
   succeeded: { label: "Succeeded", className: "text-emerald-700 border-emerald-600/40", icon: CheckCircle2 },
-  failed: { label: "Failed", className: "text-red-700 border-red-600/40", icon: XCircle },
+  failed: { label: "Failed", className: "text-[var(--c-amber)] border-[var(--c-amber)]/40", icon: XCircle },
   canceled: { label: "Canceled", className: "text-muted-foreground border-border", icon: XCircle },
 };
 
@@ -47,6 +49,10 @@ export default function RunsPage() {
   const [loading, setLoading] = useState(true);
   const [cancelingId, setCancelingId] = useState<number | null>(null);
   const [rerunning, setRerunning] = useState<Set<number>>(new Set());
+  // What the server accepts from this viewer (TA-1): re-run needs the work
+  // item to be theirs, cancel needs the run to be theirs.
+  const { userId: viewerId } = useAuth();
+  const caps = projectCaps(project);
 
   const onReRun = async (run: Run) => {
     setRerunning((s) => new Set(s).add(run.id));
@@ -222,6 +228,12 @@ export default function RunsPage() {
                     <span className="font-mono">#{run.id}</span>
                     <span>·</span>
                     <span>{run.trigger === "scheduled" ? "Scheduled" : "Manual"}</span>
+                    {run.startedByName && (
+                      <>
+                        <span>·</span>
+                        <span>{run.startedByName}</span>
+                      </>
+                    )}
                     {run.scheduledAt && run.status === "scheduled" && (
                       <>
                         <span>·</span>
@@ -241,7 +253,7 @@ export default function RunsPage() {
                     <StatusIcon className={`mr-1.5 h-3.5 w-3.5 ${spinning ? "animate-spin" : ""}`} />
                     {meta.label}
                   </Badge>
-                  {RERUNNABLE.has(run.status) && (
+                  {RERUNNABLE.has(run.status) && caps.actOnWorkItems && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -268,7 +280,7 @@ export default function RunsPage() {
                       Re-run
                     </button>
                   )}
-                  {CANCELABLE.includes(run.status) && (
+                  {CANCELABLE.includes(run.status) && mayCancelRunRow(run, viewerId, caps) && (
                     <Button
                       variant="ghost"
                       size="icon"

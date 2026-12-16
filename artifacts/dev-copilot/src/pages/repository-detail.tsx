@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { BaselineScanPanel } from "@/components/repository/BaselineScanPanel";
 import { ReviewScanPanel } from "@/components/repository/ReviewScanPanel";
 import { SECURITY_CHECK_CONTEXT } from "../../../../shared/types/branding";
+import { repoCaps, type RepositoryCapabilities } from "@/lib/capabilities";
 
 const formSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -38,6 +39,9 @@ export default function RepositoryDetail() {
   const queryClient = useQueryClient();
 
   const { data: repo, isLoading } = useGetRepository(id);
+  // What the server accepts from this viewer (TA-1): a workspace member reads
+  // a shared project's repository; editing it stays with whoever connected it.
+  const caps = repoCaps(repo as { capabilities?: RepositoryCapabilities } | undefined);
   // Derive the owning project from the repository itself (repositories.project_id
   // is the single owner, 0020) — the same resource-derived active-project
   // mechanism every page uses, replacing the old /p/:projectId URL-prefix patch.
@@ -141,6 +145,7 @@ export default function RepositoryDetail() {
             </span>
           )}
         </div>
+        {caps.edit && (
         <div className="flex gap-2">
           <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
             <DialogTrigger asChild>
@@ -210,6 +215,7 @@ export default function RepositoryDetail() {
             </DialogContent>
           </Dialog>
         </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -259,9 +265,11 @@ export default function RepositoryDetail() {
                 <code className="font-mono"> https://github.com/owner/repo </code> URL to use it again.
               </p>
             </div>
-            <Button size="sm" className="font-mono text-xs shrink-0" onClick={() => setIsEditOpen(true)}>
-              <Edit className="mr-2 h-3.5 w-3.5" /> Fix URL
-            </Button>
+            {caps.edit && (
+              <Button size="sm" className="font-mono text-xs shrink-0" onClick={() => setIsEditOpen(true)}>
+                <Edit className="mr-2 h-3.5 w-3.5" /> Fix URL
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
@@ -278,7 +286,7 @@ export default function RepositoryDetail() {
                 codebase. Confirm the URL below is correct for this project, or fix it.
               </p>
             </div>
-            <Button
+            {caps.edit && <Button
               size="sm"
               variant="outline"
               className="font-mono text-xs shrink-0"
@@ -298,14 +306,14 @@ export default function RepositoryDetail() {
               }}
             >
               <CheckSquare className="mr-2 h-3.5 w-3.5" /> Looks right
-            </Button>
+            </Button>}
           </CardContent>
         </Card>
       )}
 
       {repo.url && <AegisSetupNotice repoId={id} provider={repo.provider} url={repo.url} />}
 
-      <GraphifySection repoId={id} />
+      <GraphifySection repoId={id} canUpload={caps.edit} canRebuild={caps.rebuildGraph} />
 
       <BaselineScanPanel repoId={id} />
       <ReviewScanPanel repoId={id} />
@@ -313,9 +321,6 @@ export default function RepositoryDetail() {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold tracking-tight">Linked Tasks</h2>
-          <Button variant="outline" size="sm" asChild className="font-mono text-xs">
-            <Link href={`/tasks/new?repositoryId=${repo.id}`}>Create Task</Link>
-          </Button>
         </div>
 
         <div className="border rounded-md bg-card overflow-hidden">
@@ -330,7 +335,7 @@ export default function RepositoryDetail() {
           ) : (
             <div className="divide-y">
               {tasks.map(task => (
-                <Link key={task.id} href={`/tasks/${task.id}`}>
+                <Link key={task.id} href={projectId != null ? `/p/${projectId}/board` : "/dashboard"}>
                   <div className="p-4 hover:bg-muted/50 transition-colors flex items-center justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
@@ -447,7 +452,8 @@ function AegisSetupNotice({ repoId, provider, url }: { repoId: number; provider:
   );
 }
 
-function GraphifySection({ repoId }: { repoId: number }) {
+// Upload is the repository's connector's; rebuild is a project administrator's (TA-1).
+function GraphifySection({ repoId, canUpload, canRebuild }: { repoId: number; canUpload: boolean; canRebuild: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -553,7 +559,7 @@ function GraphifySection({ repoId }: { repoId: number }) {
     : isIndexing
       ? "#3b82f6"
       : graphStatus === "failed"
-        ? "#dc2626"
+        ? "var(--c-amber)"
         : graphStatus === "stale"
           ? "#d4821a"
           : !built
@@ -586,7 +592,7 @@ function GraphifySection({ repoId }: { repoId: number }) {
           <span>{statusText}</span>
         </div>
 
-        {!built && !isLoading && !isIndexing && graphStatus !== "failed" && (
+        {!built && canUpload && !isLoading && !isIndexing && graphStatus !== "failed" && (
           <div style={{ background: "var(--c-surface)", border: "1px solid var(--c-border)", borderRadius: 4, padding: "14px 16px", marginTop: 10 }}>
             <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)", marginBottom: 8, fontWeight: 600 }}>Graph context</div>
             <p style={{ fontSize: 13, color: "var(--c-ink-2)", lineHeight: 1.6 }}>
@@ -601,16 +607,22 @@ function GraphifySection({ repoId }: { repoId: number }) {
           </div>
         )}
 
+        {(canUpload || canRebuild) && (
         <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input ref={fileRef} type="file" accept=".json" style={{ display: "none" }} onChange={onFile} />
-          <Button variant="outline" size="sm" className="font-mono text-xs" disabled={uploading} onClick={() => fileRef.current?.click()}>
-            {uploading ? "Uploading…" : built ? "Re-upload graph.json" : "Upload graph.json"}
-          </Button>
-          <Button variant="outline" size="sm" className="font-mono text-xs" disabled={rebuilding || isIndexing} onClick={onRebuild}>
-            {rebuilding || isIndexing ? "Indexing…" : "Rebuild graph"}
-          </Button>
+          {canUpload && (
+            <Button variant="outline" size="sm" className="font-mono text-xs" disabled={uploading} onClick={() => fileRef.current?.click()}>
+              {uploading ? "Uploading…" : built ? "Re-upload graph.json" : "Upload graph.json"}
+            </Button>
+          )}
+          {canRebuild && (
+            <Button variant="outline" size="sm" className="font-mono text-xs" disabled={rebuilding || isIndexing} onClick={onRebuild}>
+              {rebuilding || isIndexing ? "Indexing…" : "Rebuild graph"}
+            </Button>
+          )}
         </div>
-        {built && (
+        )}
+        {built && canRebuild && (
           <p style={{ fontSize: 12, color: "var(--c-ink-4)", marginTop: 8, lineHeight: 1.5 }}>
             Rebuild re-indexes from the latest default branch via the Graphify service. The graph also
             re-indexes automatically after Kandryn commits code.

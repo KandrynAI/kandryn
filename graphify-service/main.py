@@ -1,4 +1,5 @@
 import os
+import hmac
 import json
 import tempfile
 import shutil
@@ -16,7 +17,12 @@ GRAPHIFY_SERVICE_SECRET = os.environ.get("GRAPHIFY_SERVICE_SECRET", "")
 
 
 def check_auth(x_service_secret: str = Header(default="")):
-    if GRAPHIFY_SERVICE_SECRET and x_service_secret != GRAPHIFY_SERVICE_SECRET:
+    # With no secret configured, refuse everything. This used to skip the check,
+    # which made an unconfigured service accept anyone's request to clone a
+    # repository with the token in the body. Compared in constant time.
+    if not GRAPHIFY_SERVICE_SECRET:
+        raise HTTPException(status_code=503, detail="Service not configured")
+    if not hmac.compare_digest(x_service_secret.encode(), GRAPHIFY_SERVICE_SECRET.encode()):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -35,6 +41,10 @@ class QueryRequest(BaseModel):
 
 @app.get("/health")
 def health():
+    # Status only. Unconfigured reads as unhealthy, because every other request
+    # is refused until GRAPHIFY_SERVICE_SECRET is set.
+    if not GRAPHIFY_SERVICE_SECRET:
+        raise HTTPException(status_code=503, detail="Service not configured")
     return {"status": "ok"}
 
 

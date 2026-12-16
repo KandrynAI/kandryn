@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   MANAGED_BY_WORKSPACE,
+  POLICY_LABEL,
+  WORKSPACE_PROJECTS_ONLY,
   POLICY_OFF_NOTE,
   SOURCE_TAKES_EFFECT_NEXT_RUN,
   WORKSPACE_SOURCE_HELP,
@@ -27,6 +29,7 @@ const pref = (over: Partial<AgentPreferenceState> = {}): AgentPreferenceState =>
   workspaceSource: "workspace_keys",
   platformAvailable: true,
   hasWorkspace: true,
+  hasPersonalProjects: true,
   ...over,
 });
 
@@ -64,6 +67,16 @@ test("My account shows personal credentials only when the workspace allows them"
   assert.equal(personalCredentialsHiddenNote(pref({ allowPersonalCredentials: false })), MANAGED_BY_WORKSPACE);
 });
 
+test("in a workspace, personal credentials show only for a project that is not shared (TA-3)", () => {
+  // A shared project never reads a personal credential, so with no project of
+  // their own a member is not offered fields that would never be read.
+  const workspaceOnly = pref({ hasPersonalProjects: false });
+  assert.equal(showsPersonalCredentials(workspaceOnly), false);
+  assert.equal(personalCredentialsHiddenNote(workspaceOnly), WORKSPACE_PROJECTS_ONLY);
+  // The policy still applies on top.
+  assert.equal(showsPersonalCredentials(pref({ hasPersonalProjects: true, allowPersonalCredentials: false })), false);
+});
+
 test("a user with no workspace always sees their own credentials", () => {
   // There is nobody to forbid it, and personal credentials are all that exist.
   // Reading allowPersonalCredentials here would hide the only section they have.
@@ -82,6 +95,8 @@ test("the copy says Kandryn Agents, names no vendor, and has no em dash", () => 
     ...Object.values(WORKSPACE_SOURCE_LABEL),
     ...Object.values(WORKSPACE_SOURCE_HELP),
     MANAGED_BY_WORKSPACE,
+    WORKSPACE_PROJECTS_ONLY,
+    POLICY_LABEL,
     POLICY_OFF_NOTE,
     SOURCE_TAKES_EFFECT_NEXT_RUN,
     kandrynBlockedReason(ws({ platformAvailable: false })) ?? "",

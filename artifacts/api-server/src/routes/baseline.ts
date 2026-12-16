@@ -13,11 +13,14 @@ import {
   loadFindingsForPush,
   markFindingPushed,
 } from "../services/baselineScanService.js";
-import { createAegisPlmTicket, getAegisIssueTypePref } from "../services/aegisPlmService.js";
+import { createAegisPlmTicket } from "../services/aegisPlmService.js";
+import { resolveProjectCredential } from "../services/projectCredentials.js";
 import { RunError } from "../services/runService.js";
 import * as audit from "../services/auditService.js";
+import { repositoryAccess } from "../services/access.js";
 import type { PlmProvider } from "../services/plmWrite.js";
 import type { AegisFinding, SecuritySeverity, OwaspCategory } from "../../../../shared/types/aegisResult.js";
+import { withPersonNames } from "../services/reportPeople.js";
 
 /**
  * Baseline security scan routes.
@@ -169,7 +172,7 @@ router.post("/repositories/:repoId/baseline", async (req, res): Promise<void> =>
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(202).json({ scan });
+    res.status(202).json(await withPersonNames({ scan }));
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
   }
@@ -186,15 +189,16 @@ router.get("/repositories/:repoId/baseline", async (req, res): Promise<void> => 
     return;
   }
   try {
-    const { target, canView, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
-    if (!canView) {
+    // The shared check, through the repository's project (TA-1).
+    if (!(await repositoryAccess(req.userId, params.data.repoId))) {
       // 404, not 403: a repository the caller cannot see should not be
       // confirmed to exist by the shape of the refusal.
       res.status(404).json({ error: "Repository not found" });
       return;
     }
+    const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
     res.json({
-      scans: await listScansForRepository(params.data.repoId),
+      scans: await withPersonNames(await listScansForRepository(params.data.repoId)),
       canScan: gate.allowed,
       reason: gate.reason,
       // Why a scan asked for at connect did not happen (0048). It belongs
@@ -220,12 +224,12 @@ router.get("/baseline-scans/:id", async (req, res): Promise<void> => {
       res.status(404).json({ error: "Scan not found" });
       return;
     }
-    const { canView, gate } = await loadScanTarget(found.scan.repositoryId, actorOf(req));
-    if (!canView) {
+    if (!(await repositoryAccess(req.userId, found.scan.repositoryId))) {
       res.status(404).json({ error: "Scan not found" });
       return;
     }
-    res.json({ ...found, canScan: gate.allowed, reason: gate.reason });
+    const { gate } = await loadScanTarget(found.scan.repositoryId, actorOf(req));
+    res.json(await withPersonNames({ ...found, canScan: gate.allowed, reason: gate.reason }));
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
   }
@@ -275,7 +279,7 @@ router.post("/baseline-findings/:id/acknowledge", async (req, res): Promise<void
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.json({ finding });
+    res.json(await withPersonNames({ finding }));
   } catch (err) {
     if (!sendRunError(res, err)) throw err;
   }
@@ -353,8 +357,13 @@ router.post("/baseline-scans/:id/push", async (req, res): Promise<void> => {
     const selected = (await loadFindingsForPush(params.data.id, body.data.findingIds)).filter(
       (f) => f.status !== "pushed",
     );
-    const issueTypePref = await getAegisIssueTypePref(req.userId, project.teamId);
-    void issueTypePref; // recorded for parity; baseline tickets are always top-level Bugs
+    // The project's own tracker connection (TA-3), or a refusal in words.
+    // Baseline tickets are always top-level Bugs, so no issue-type preference.
+    const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId: req.userId });
+    if (tracker.refusal) {
+      res.status(424).json({ error: tracker.refusal.sentence, failure: tracker.refusal });
+      return;
+    }
 
     const created: { findingId: number; ticketKey: string; ticketUrl: string }[] = [];
     for (const f of selected) {
@@ -363,13 +372,12 @@ router.post("/baseline-scans/:id/push", async (req, res): Promise<void> => {
         // No parent: the finding predates every work item in this project.
         // A Jira Sub-task cannot exist without one, so baseline files a Bug.
         parentExternalId: null,
-        plmProvider: project.plmProvider as PlmProvider,
-        plmProjectKey: project.plmProjectKey,
+        project: { ...project, plmProvider: project.plmProvider as PlmProvider },
+        actor: { userId: req.userId },
         userId: req.userId,
         projectId: project.id,
         repositoryId: repo?.id ?? null,
         issueType: "bug",
-        teamId: project.teamId,
       });
       if (!ticket) continue;
       await markFindingPushed(f.id, ticket);

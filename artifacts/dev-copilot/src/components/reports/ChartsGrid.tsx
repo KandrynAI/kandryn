@@ -8,23 +8,22 @@ const C = {
   teal: "#0d9488",
   amber: "#d97706",
   green: "#16a34a",
-  red: "#dc2626",
   purple: "#7c3aed",
   slate: "#475569",
   gray: "#94a3b8",
 };
-const PIE = [C.blue, C.teal, C.amber, C.purple, C.green, C.red, C.gray];
+const PIE = [C.blue, C.teal, C.amber, C.purple, C.green, C.slate, C.gray];
 const STATUS_COLOR: Record<string, string> = {
   succeeded: C.green,
-  failed: C.red,
+  failed: "#92500a", // the app's amber (--c-amber): a chart canvas cannot read a CSS variable, and the app uses no red
   canceled: C.gray,
   running: C.blue,
   queued: C.amber,
   scheduled: C.purple,
 };
 export const SEV_COLOR: Record<string, string> = {
-  Critical: "#b91c1c",
-  High: "#dc2626",
+  Critical: "#92500a",
+  High: "#d97706",
   Medium: "#f59e0b",
   Low: "#eab308",
 };

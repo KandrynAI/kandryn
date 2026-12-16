@@ -11,21 +11,21 @@ import {
   type BaselineFinding,
 } from "@workspace/db";
 import { GitService } from "./gitService.js";
-import { getConfigs } from "./configService.js";
-import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectForRepository, credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
 import { AEGIS_MODEL, baselineFilePrompt, isRetentionError, parseFileScan } from "./aegisService.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { projectActor, repositoryAccess } from "./access.js";
 import { RunError } from "./runService.js";
 import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
-import { actualCostUsd, canViewBaselineScans, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILE_CHARS, MAX_FILES, type BaselineEstimate } from "./baselineScanCore.js";
+import { actualCostUsd, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILE_CHARS, MAX_FILES, type BaselineEstimate } from "./baselineScanCore.js";
+import { governingTeamId } from "./accessCore.js";
 
 // Re-exported so existing callers keep importing from the service; the pure
 // core lives in its own module only so it can be tested without a database.
-export { canViewBaselineScans, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILES };
+export { discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILES };
 export type { BaselineEstimate };
 
 /**
@@ -143,7 +143,7 @@ export async function canRunBaselineScan(
   target: ScanTarget,
 ): Promise<{ allowed: boolean; reason: string | null }> {
   const owner = target.project?.userId ?? target.repo.userId;
-  const teamId = target.project?.teamId ?? null;
+  const teamId = target.project ? governingTeamId(target.project) : null;
   if (!canAdminister(actor, { ownerUserId: owner, teamId })) {
     return {
       allowed: false,
@@ -160,9 +160,27 @@ export async function canRunBaselineScan(
 }
 
 /** Resolve the target, who may view it, and who may act on it. */
+/**
+ * The actor as the PROJECT's workspace sees them: their role there, never the
+ * role in whichever workspace they happen to be active in.
+ */
+async function scopedActor(actor: BaselineActor, target: ScanTarget): Promise<BaselineActor> {
+  return projectActor(actor.userId, target.project ? governingTeamId(target.project) : null);
+}
+
+/**
+ * The scan target, but only for someone who may read the repository: anyone
+ * else is told it does not exist (TA-8), never that they are not an admin,
+ * which would confirm it does.
+ */
+export async function loadReadableTarget(repositoryId: number, userId: string): Promise<ScanTarget> {
+  if (!(await repositoryAccess(userId, repositoryId))) throw new RunError("Repository not found.", 404);
+  return loadTarget(repositoryId);
+}
+
 export async function loadScanTarget(repositoryId: number, actor: BaselineActor) {
-  const target = await loadTarget(repositoryId);
-  return { target, canView: canViewBaselineScans(actor, target), gate: await canRunBaselineScan(actor, target) };
+  const target = await loadReadableTarget(repositoryId, actor.userId);
+  return { target, gate: await canRunBaselineScan(await scopedActor(actor, target), target) };
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +200,13 @@ export async function estimateForRepository(
   const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
   let treePaths: string[] = [];
   if (!graph) {
-    const creds = await resolveGitCreds(userId);
+    // The repository's project's own connection (TA-3).
+    const creds = await resolveProjectCredential(
+      await credentialProjectForRepository(repo),
+      { kind: "repository", provider: repo.provider },
+      { userId },
+    );
+    if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
     const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
     treePaths = await git.fetchFilePaths();
   }
@@ -217,8 +241,8 @@ export async function startBaselineScan(
   /** Limit to this folder (0049). Null is the whole repository. */
   pathPrefix: string | null = null,
 ): Promise<BaselineScan> {
-  const target = await loadTarget(repositoryId);
-  const gate = await canRunBaselineScan(actor, target);
+  const target = await loadReadableTarget(repositoryId, actor.userId);
+  const gate = await canRunBaselineScan(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 
   const [active] = await db
@@ -232,11 +256,12 @@ export async function startBaselineScan(
     );
   if (active) throw new RunError("A baseline scan is already running for this repository.", 409);
 
-  const creds = await resolveGitCreds(actor.userId);
-  const agentKey = await resolveModelKey(actor.userId, "anthropic");
-  if (!agentKey.key) {
-    throw new RunError(noModelKeyMessage(actor.teamRole === "admin"), 424);
-  }
+  // The repository's project's own connections (TA-3), whoever started it.
+  const credProject = await credentialProjectForRepository(target.repo);
+  const agentKey = await resolveProjectCredential(credProject, { kind: "model", need: "anthropic" }, actor);
+  if (agentKey.refusal) throw new RunError(agentKey.refusal.sentence, 424, agentKey.refusal);
+  const creds = await resolveProjectCredential(credProject, { kind: "repository", provider: target.repo.provider }, actor);
+  if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
 
   const repo = target.repo;
   const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
@@ -333,7 +358,7 @@ export async function startBaselineScan(
 
     if (requests.length === 0) throw new RunError("None of this repository's files could be read.", 422);
 
-    const client = new Anthropic({ apiKey: agentKey.key });
+    const client = new Anthropic({ apiKey: agentKey.anthropic! });
     const submit = (m: string) =>
       client.messages.batches.create({
         requests: requests.map((r) => ({ ...r, params: { ...r.params, model: m } })),
@@ -381,14 +406,17 @@ export async function collectBaselineScan(scan: BaselineScan): Promise<boolean> 
     return true;
   }
   try {
-    // Collection runs long after the start, so the key is resolved again
-    // through the user who triggered it, not cached across invocations.
-    const collectKey = await resolveModelKey(scan.triggeredBy, "anthropic");
-    if (!collectKey.key) {
+    // Collection runs long after the start, so the key is resolved again,
+    // from the scan's project as at the start (TA-3), not cached.
+    const collectKey = await resolveProjectCredential(
+      await credentialProjectOf({ userId: scan.triggeredBy, projectId: scan.projectId }),
+      { kind: "model", need: "anthropic" },
+    );
+    if (collectKey.refusal || !collectKey.anthropic) {
       await failScan(scan.id, "The credentials that started this scan are no longer available.");
       return true;
     }
-    const client = new Anthropic({ apiKey: collectKey.key });
+    const client = new Anthropic({ apiKey: collectKey.anthropic });
     const batch = await client.messages.batches.retrieve(scan.batchId);
     if (batch.processing_status !== "ended") return false;
 

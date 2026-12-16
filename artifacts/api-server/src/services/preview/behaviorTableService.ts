@@ -23,7 +23,7 @@ import type { BehaviorTable, BehaviorTableStatus, ChangePreviewKind } from "../.
 import { classifyAgentFailure, describeFailure, forKeySource, throwIfDeclined, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { thinkingOffFor } from "../modelIds.js";
 import { getModel, onModelError } from "../modelSettings.js";
-import { noModelKeyMessage, resolveModelKey } from "../modelKey.js";
+import { credentialProjectForRun, resolveProjectCredential } from "../projectCredentials.js";
 import { loadSuggestionFiles } from "../suggestionFiles.js";
 import {
   BEHAVIOR_CALL_BUDGET_MS,
@@ -122,6 +122,12 @@ export function publicBehaviorPreview<T extends { kinds: Array<{ kind: string; d
 
 type RunRow = typeof runsTable.$inferSelect;
 
+/** The key a preview step spends, or why there is none (TA-3). */
+export interface ResolvedKey {
+  key: string | undefined;
+  refusal: FailureCopy | null;
+}
+
 export interface BehaviorSuggestion {
   id: number;
   preview: unknown;
@@ -138,7 +144,8 @@ export interface BehaviorDeps {
   claim: (suggestionId: number, requestedAt: string, redo: boolean, staleBefore: string) => Promise<boolean>;
   complete: (suggestionId: number, requestedAt: string, record: BehaviorTable) => Promise<boolean>;
   canPrepare: (userId: string) => Promise<boolean>;
-  resolveKey: (ownerUserId: string) => Promise<string | undefined>;
+  /** The run's PROJECT's key (TA-3), or the refusal to show the actor. */
+  resolveKey: (run: { userId: string; projectId: number }, actorUserId: string) => Promise<ResolvedKey>;
   callModel: (apiKey: string, prompt: string, timeoutMs: number) => Promise<{ text: string; stopReason: string | null }>;
 }
 
@@ -199,7 +206,14 @@ export const defaultBehaviorDeps: BehaviorDeps = {
     rowCount(await db.execute(claimTableSql(id, requestedAt, redo, staleBefore))) === 1,
   complete: async (id, requestedAt, record) => rowCount(await db.execute(completeTableSql(id, requestedAt, record))) === 1,
   canPrepare: canPrepareBehaviorTable,
-  resolveKey: async (owner) => (await resolveModelKey(owner, "anthropic")).key,
+  resolveKey: async (run, actorUserId) => {
+    const k = await resolveProjectCredential(
+      await credentialProjectForRun(run),
+      { kind: "model", need: "anthropic" },
+      { userId: actorUserId },
+    );
+    return { key: k.anthropic, refusal: k.refusal };
+  },
   callModel: callModelDefault,
 };
 
@@ -283,7 +297,12 @@ export async function prepareTable(
     }
     if (!reply) return fail("behavior_unreadable", read);
 
-    const checked = checkBehaviorRows(reply, criteria, filesRead);
+    const checked = checkBehaviorRows(
+      reply,
+      criteria,
+      filesRead,
+      choice.files.filter((f) => f.created).map((f) => f.path),
+    );
     logger.info(
       {
         runId: run.id,
@@ -293,6 +312,7 @@ export async function prepareTable(
         droppedConcerns: checked.droppedConcerns,
         criterionCleared: checked.criterionCleared,
         filesRemoved: checked.filesRemoved,
+        newBefore: checked.newBefore,
       },
       "Behavior table checked",
     );
@@ -324,7 +344,12 @@ export interface BehaviorRequest {
   runId: number;
   suggestionId: number;
   userId: string;
-  isAdmin: boolean;
+  /**
+   * Whether the caller works on the run's project (TA-5), decided by the
+   * route through `requireRunWork`'s rule. Anyone else is told the run does
+   * not exist.
+   */
+  mayAct: boolean;
   redo: boolean;
 }
 
@@ -341,16 +366,14 @@ function refused(code: FailureCode): BehaviorResponse {
 /**
  * POST /runs/:runId/suggestions/:suggestionId/behavior-table, minus Express.
  *
- * Owner-only to prepare: it spends the run owner's key. 200 with a stored
+ * Anyone who works on the run's project (TA-5); it spends the project's key. 200 with a stored
  * table, 202 while one is being prepared elsewhere; the table itself is
  * awaited here, so the request that claimed it answers 200 with the result.
  */
 export async function requestBehaviorTable(req: BehaviorRequest, deps: BehaviorDeps = defaultBehaviorDeps): Promise<BehaviorResponse> {
   const run = await deps.loadRun(req.runId);
   if (!run) return { status: 404, body: { error: "Run not found." } };
-  if (run.userId !== req.userId) {
-    return { status: 403, body: { error: "Only the run owner can prepare a behavior table." } };
-  }
+  if (!req.mayAct) return { status: 404, body: { error: "Run not found." } };
   const suggestion = await deps.loadSuggestion(req.runId, req.suggestionId);
   if (!suggestion) return { status: 404, body: { error: "Suggestion not found." } };
 
@@ -369,9 +392,13 @@ export async function requestBehaviorTable(req: BehaviorRequest, deps: BehaviorD
   if (!(await deps.canPrepare(req.userId))) {
     return { status: 403, body: { error: "Behavior tables are not available for this account." } };
   }
-  // The run owner's key, which is the key this run used. No key, no claim and no call.
-  const apiKey = await deps.resolveKey(run.userId);
-  if (!apiKey) return { status: 424, body: { error: noModelKeyMessage(req.isAdmin) } };
+  // The run's project's key (TA-3), the key this run used. No key, no claim and no call.
+  const resolved = await deps.resolveKey(run, req.userId);
+  const apiKey = resolved.key;
+  if (resolved.refusal || !apiKey) {
+    const failure = resolved.refusal ?? describeFailure("no_credentials");
+    return { status: 424, body: { error: failure.sentence, failure } };
+  }
 
   const requestedAt = now.toISOString();
   const staleBefore = new Date(now.getTime() - PREPARING_STALE_MS).toISOString();

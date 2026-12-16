@@ -2,11 +2,12 @@
 // spec tests 13-19 and 23. Needs DATABASE_URL — see README.md.
 import express from "express";
 import { db, tasksTable, projectsTable, teamsTable, repositoriesTable, runsTable,
-  workItemLinksTable, sequenceChecksTable, sequenceOverridesTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+  workItemLinksTable, sequenceChecksTable, sequenceOverridesTable, teamMembersTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
 import runsRouter from "../../src/routes/runs.js";
 import sequenceRouter from "../../src/routes/sequence.js";
 import { logger } from "../../src/lib/logger.js";
+import { clearTeams, seedWorkspace } from "./fixtures.js";
 
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, d = "") => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n}  ${d}`); } };
@@ -41,9 +42,10 @@ async function seed(policy: string | null = null) {
   await db.delete(sequenceOverridesTable); await db.delete(sequenceChecksTable);
   await db.delete(workItemLinksTable); await db.delete(runsTable);
   await db.delete(tasksTable); await db.delete(repositoriesTable);
-  await db.delete(projectsTable); await db.delete(teamsTable);
+  await db.delete(projectsTable); await clearTeams();
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: "u1", sequencePolicy: policy as never }).returning();
   const [proj] = await db.insert(projectsTable).values({ userId: "u1", name: "P", plmProvider: "jira", plmProjectKey: "PAY", teamId: team.id }).returning();
+  await seedWorkspace(team.id, "u1");
   await db.insert(repositoriesTable).values({ userId: "u1", name: "r", provider: "github", url: "https://github.com/o/r", defaultBranch: "main", projectId: proj.id, stackProfile: {} });
   const [A] = await db.insert(tasksTable).values({ userId: "u1", projectId: proj.id, externalId: "PAY-A", source: "jira", type: "task", title: "A" }).returning();
   const [B] = await db.insert(tasksTable).values({ userId: "u1", projectId: proj.id, externalId: "PAY-B", source: "jira", type: "task", title: "B" }).returning();
@@ -115,9 +117,13 @@ async function main() {
   // 18
   seeded = await seed("admin_override_only"); B = seeded.B;
   const memberBlock = await blockFor(B);
+  // The role is read from the project's own workspace (RUN SAFETY g): the
+  // membership row decides, not the request's active-workspace role.
+  await db.update(teamMembersTable).set({ role: "member" }).where(and(eq(teamMembersTable.teamId, seeded.team.id), eq(teamMembersTable.userId, "u1")));
   CURRENT = { userId: "u1", teamId: seeded.team.id, teamRole: "member" };
   r = await call("POST", `/work-items/${B.id}/runs`, { scheduledAt: soon(), sequence: memberBlock });
   t("18. member under admin_override_only -> 403", r.status === 403 && r.body.code === "OVERRIDE_NOT_PERMITTED", `${r.status} ${r.body.code}`);
+  await db.update(teamMembersTable).set({ role: "admin" }).where(and(eq(teamMembersTable.teamId, seeded.team.id), eq(teamMembersTable.userId, "u1")));
   CURRENT = { userId: "u1", teamId: seeded.team.id, teamRole: "admin" };
   r = await call("POST", `/work-items/${B.id}/runs`, { scheduledAt: soon(), sequence: await blockFor(B) });
   t("18b. admin -> accepted", r.status === 202, `${r.status} ${JSON.stringify(r.body).slice(0,120)}`);

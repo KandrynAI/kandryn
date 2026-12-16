@@ -11,7 +11,9 @@ export const auditLogTable = pgTable(
   "audit_log",
   {
     id: serial("id").primaryKey(),
-    teamId: integer("team_id").references(() => teamsTable.id, { onDelete: "cascade" }),
+    // RESTRICT (0065): deleting a workspace must not delete its audit log, and
+    // SET NULL would break the hash chain (team_id is in each row's digest).
+    teamId: integer("team_id").references(() => teamsTable.id, { onDelete: "restrict" }),
     userId: text("user_id").notNull(),
     action: text("action").notNull(),
     entityType: text("entity_type"),

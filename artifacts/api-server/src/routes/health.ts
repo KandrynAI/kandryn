@@ -14,4 +14,9 @@ router.get("/healthz", async (req, res) => {
   res.json(data);
 });
 
+// The same answer under the short name. Status only.
+router.get("/health", (_req, res) => {
+  res.json({ status: "ok" });
+});
+
 export default router;

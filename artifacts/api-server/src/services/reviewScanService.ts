@@ -9,15 +9,16 @@ import {
 } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { RunError } from "./runService.js";
-import { resolveModelKey, noModelKeyMessage } from "./modelKey.js";
-import { resolveGitCreds } from "./gitToken.js";
+import { credentialProjectForRepository, credentialProjectOf, resolveProjectCredential } from "./projectCredentials.js";
 import { GitService } from "./gitService.js";
 import { canAdminister } from "./resourceAdmin.js";
+import { projectActor } from "./access.js";
 import * as audit from "./auditService.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { actualCostUsd } from "./baselineScanCore.js";
 import {
   discoverFiles,
+  loadReadableTarget,
   loadTarget,
   mapWithConcurrency,
   submitWithRetentionFallback,
@@ -33,6 +34,7 @@ import {
   MAX_FILES,
   type ReviewEstimate,
 } from "./reviewScanCore.js";
+import { governingTeamId } from "./accessCore.js";
 
 /**
  * The whole-repository code review (0051).
@@ -71,7 +73,7 @@ export function canRunReview(
   target: ScanTarget,
 ): { allowed: boolean; reason: string | null } {
   const owner = target.project?.userId ?? target.repo.userId;
-  const teamId = target.project?.teamId ?? null;
+  const teamId = target.project ? governingTeamId(target.project) : null;
   if (!canAdminister(actor, { ownerUserId: owner, teamId })) {
     return {
       allowed: false,
@@ -88,22 +90,18 @@ export function canRunReview(
 }
 
 /**
- * Whether this actor may SEE a repository's reviews.
- *
- * Wider than starting one and narrower than "authenticated": findings name
- * file paths and describe defects in a specific codebase, so the rule is the
- * owner or a member of the team whose project owns the repository, exactly as
- * for the security scan and `GET /runs/:id`.
+ * The actor as the PROJECT's workspace sees them: their role there, never the
+ * role in whichever workspace they happen to be active in. A person who is an
+ * admin of this project's workspace but active in another is still its admin;
+ * an admin of another workspace is nothing here.
  */
-export function canViewReviews(actor: ReviewActor, target: ScanTarget): boolean {
-  if (target.repo.userId === actor.userId) return true;
-  const teamId = target.project?.teamId ?? null;
-  return teamId != null && actor.teamId === teamId;
+async function scopedActor(actor: ReviewActor, target: ScanTarget): Promise<ReviewActor> {
+  return projectActor(actor.userId, target.project ? governingTeamId(target.project) : null);
 }
 
 export async function loadReviewTarget(repositoryId: number, actor: ReviewActor) {
-  const target = await loadTarget(repositoryId);
-  return { target, canView: canViewReviews(actor, target), gate: canRunReview(actor, target) };
+  const target = await loadReadableTarget(repositoryId, actor.userId);
+  return { target, gate: canRunReview(await scopedActor(actor, target), target) };
 }
 
 /** A one-line stack description for the prompt; the profile shape is loose by design. */
@@ -125,7 +123,13 @@ export async function estimateForRepository(
   const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
   let treePaths: string[] = [];
   if (!graph) {
-    const creds = await resolveGitCreds(userId);
+    // The repository's project's own connection (TA-3).
+    const creds = await resolveProjectCredential(
+      await credentialProjectForRepository(repo),
+      { kind: "repository", provider: repo.provider },
+      { userId },
+    );
+    if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
     const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
     treePaths = await git.fetchFilePaths();
   }
@@ -148,8 +152,8 @@ export async function startReview(
   actor: ReviewActor,
   pathPrefix: string | null = null,
 ): Promise<ReviewScan> {
-  const target = await loadTarget(repositoryId);
-  const gate = canRunReview(actor, target);
+  const target = await loadReadableTarget(repositoryId, actor.userId);
+  const gate = canRunReview(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 
   const [active] = await db
@@ -163,9 +167,12 @@ export async function startReview(
     );
   if (active) throw new RunError("A code review is already running for this repository.", 409);
 
-  const creds = await resolveGitCreds(actor.userId);
-  const agentKey = await resolveModelKey(actor.userId, "anthropic");
-  if (!agentKey.key) throw new RunError(noModelKeyMessage(actor.teamRole === "admin"), 424);
+  // The repository's project's own connections (TA-3), whoever started it.
+  const credProject = await credentialProjectForRepository(target.repo);
+  const agentKey = await resolveProjectCredential(credProject, { kind: "model", need: "anthropic" }, actor);
+  if (agentKey.refusal) throw new RunError(agentKey.refusal.sentence, 424, agentKey.refusal);
+  const creds = await resolveProjectCredential(credProject, { kind: "repository", provider: target.repo.provider }, actor);
+  if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
 
   const repo = target.repo;
   const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
@@ -248,7 +255,7 @@ export async function startReview(
 
     if (requests.length === 0) throw new RunError("None of this repository's files could be read.", 422);
 
-    const client = new Anthropic({ apiKey: agentKey.key });
+    const client = new Anthropic({ apiKey: agentKey.anthropic! });
     const { batch, model } = await submitWithRetentionFallback(
       (m) =>
         client.messages.batches.create({
@@ -350,14 +357,17 @@ export async function collectReview(scan: ReviewScan): Promise<boolean> {
     return true;
   }
   try {
-    // Collection runs long after the start, so the key is resolved again
-    // through the user who triggered it rather than cached across invocations.
-    const key = await resolveModelKey(scan.triggeredBy, "anthropic");
-    if (!key.key) {
+    // Collection runs long after the start, so the key is resolved again,
+    // from the scan's project as at the start (TA-3), not cached.
+    const key = await resolveProjectCredential(
+      await credentialProjectOf({ userId: scan.triggeredBy, projectId: scan.projectId }),
+      { kind: "model", need: "anthropic" },
+    );
+    if (key.refusal || !key.anthropic) {
       await failReview(scan.id, "The credentials that started this review are no longer available.");
       return true;
     }
-    const client = new Anthropic({ apiKey: key.key });
+    const client = new Anthropic({ apiKey: key.anthropic });
     const batch = await client.messages.batches.retrieve(scan.batchId);
     if (batch.processing_status !== "ended") return false;
 

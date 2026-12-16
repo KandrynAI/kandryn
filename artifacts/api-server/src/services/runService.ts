@@ -14,8 +14,9 @@ import { GitService, type RepoTree } from "./gitService.js";
 import { buildRepoPathBlock, selectRepoPaths } from "./repoPaths.js";
 import { getRunRepository } from "./repoResolver.js";
 import { loadSuggestionFiles } from "./suggestionFiles.js";
-import { previewSuggestions } from "./preview/previewService.js";
-import { resolveCommitFiles, STALE_BRANCH_MESSAGE } from "./commitResolver.js";
+import { previewSuggestions, refreshPreviewAfterCommit } from "./preview/previewService.js";
+import { STALE_BRANCH_MESSAGE, type ReappliedEdit } from "./commitResolver.js";
+import { commitAtHead, committedFileUpdate } from "./pinnedCommit.js";
 import {
   AIOrchestrator,
   SynthesisEngine,
@@ -27,7 +28,9 @@ import {
 } from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
-import { canAdminister } from "./resourceAdmin.js";
+import { decidesPlan, worksOnProject } from "./accessCore.js";
+import { projectAccess, projectActorFor } from "./access.js";
+import { claimRunAction, displayName, releaseRunAction } from "./runClaims.js";
 import { PR_TITLE_PREFIX } from "../../../../shared/types/branding.js";
 import {
   runPlanning,
@@ -44,11 +47,17 @@ import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import type { CodeSuggestion } from "../../../../shared/types/codeSuggestion.js";
 import type { DevCopilotTask } from "../../../../shared/types/task.js";
-import { getConfigs } from "./configService.js";
-import { resolveModelKeys } from "./modelKey.js";
-import { resolveGitCreds, gitWriteRefusal } from "./gitToken.js";
+import { gitWriteRefusal } from "./gitToken.js";
+import {
+  ConnectionMissingError,
+  credentialProjectForRun,
+  resolveProjectCredential,
+  type CredentialActor,
+} from "./projectCredentials.js";
+import { pullRequestBody } from "./prAttribution.js";
+import { requesterName } from "./requester.js";
 import { sendRunCompleted, sendRunFailed, sendRunParked } from "./emailService.js";
-import { classifyRunError, describeFailure, storedFailures } from "./failureCopy.js";
+import { actionBusyFailure, classifyRunError, describeFailure, storedFailures, type FailureCopy } from "./failureCopy.js";
 import { confidenceReason } from "./confidence.js";
 import { recordOverrideOutcome } from "./sequenceGate.js";
 import { extractKeywords, dbTaskToDevCopilotTask } from "../routes/taskActions.js";
@@ -65,13 +74,23 @@ export class RunError extends Error {
   constructor(
     message: string,
     public status = 400,
+    /** The fixed refusal copy when a connection is missing (TA-3). */
+    public failure: FailureCopy | null = null,
+    /** Extra fields for the response, never raw error text: the file a stale commit stopped on. */
+    public details: { path?: string } | null = null,
   ) {
     super(message);
     this.name = "RunError";
   }
 }
 
-async function primaryEmail(userId: string): Promise<string | null> {
+/**
+ * The address a scheduled run's email goes to, or null when the person can no
+ * longer read the project (TA-7): someone removed from the workspace while
+ * their run was in flight is told nothing more about that workspace's work.
+ */
+async function primaryEmail(userId: string, projectId: number): Promise<string | null> {
+  if (!(await projectAccess(userId, projectId))) return null;
   try {
     const user = await clerkClient.users.getUser(userId);
     return user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? null;
@@ -481,6 +500,9 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       autoCommit: run.autoCommit,
     },
   });
+  // Set while the automatic commit is being written, so a failure there is
+  // named as the repository host's answer on the timeline (TA-6).
+  let inAutoCommit = false;
 
   try {
     const [workItem] = await db.select().from(tasksTable).where(eq(tasksTable.id, run.workItemId));
@@ -503,12 +525,19 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     emit({ agent: "system", type: "stage.started", data: { stage: "context" } });
     if (stackDesc) emit({ agent: "system", type: "context.read", data: { kind: "stack_profile" } });
 
-    const creds = await resolveGitCreds(userId);
-    // Agent credentials come from the resolver, never from the config store
-    // directly, and are resolved through `userId` — the run's owner, not
-    // whoever triggered or approved it. See services/modelKey.ts.
-    //
-    const modelKeys = await resolveModelKeys(userId);
+    // Every connection comes from the run's PROJECT (TA-3): a shared project
+    // spends its workspace's and nothing else, whoever created, started or
+    // approved the run. Scheduled and auto-commit runs included. A missing
+    // one stops the run here, before any model call, in failureCopy's words.
+    const credProject = await credentialProjectForRun(run);
+    const creds = await resolveProjectCredential(credProject, {
+      kind: "repository",
+      provider: repo.provider,
+      write: run.autoCommit === true,
+    });
+    if (creds.refusal) throw new ConnectionMissingError(creds.refusal);
+    const modelKeys = await resolveProjectCredential(credProject, { kind: "model" });
+    if (modelKeys.refusal) throw new ConnectionMissingError(modelKeys.refusal);
 
     const effectiveDescription = run.refinePrompt
       ? `${workItem.description ?? ""}\n\nRefinement request: ${run.refinePrompt}`
@@ -561,7 +590,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         status: "failed",
         data: { kind: "repo_graph", retrievalMode: "unavailable" },
       });
-      const refusal = gitWriteRefusal(creds, repo.provider, creds.ownerIsAdmin);
+      const refusal = gitWriteRefusal(creds, repo.provider, creds.actorIsAdmin);
       throw new RunError(
         refusal
           ? `Kandryn could not read ${repo.name}. ${refusal}`
@@ -800,7 +829,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       // PR3). No auto-approval/retry — it waits for a human. Interactive runs
       // need no email: the user is already on the run page seeing the banner.
       if (run.trigger === "scheduled") {
-        const email = await primaryEmail(userId);
+        const email = await primaryEmail(userId, run.projectId);
         if (email) {
           await sendRunParked(email, {
             itemTitle: workItem.title,
@@ -886,6 +915,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     let prUrl: string | null = null;
     let commitHash: string | null = null;
     let committedSuggestionId: number | null = null;
+    let autoReapplied: ReappliedEdit[] = [];
+    let autoCommittedPaths: string[] = [];
     if (run.autoCommit && ranked.length > 0) {
       // Only the Recommended suggestion is auto-committed. The coherence
       // exclusion rule guarantees a failed suggestion is never Recommended, so
@@ -900,38 +931,57 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       const insertedIdx = top ? raw.findIndex((s) => s.agent === top.agent) : -1;
       if (top && top.coherence?.status !== "failed") {
         const commitStart = Date.now();
+        inAutoCommit = true;
         emit({ agent: "system", type: "stage.started", data: { stage: "commit" } });
         const git = await GitService.forRepo(repo.id, {
           githubToken: creds.githubToken,
           azureReposToken: creds.azureReposToken,
         });
-        // Re-check staleness against the current branch before committing (1.5).
-        const resolved = await resolveCommitFiles(top.files, (p) => git.fetchFileWithSha(p));
-        if (!resolved.ok) {
-          throw new Error(
-            `${STALE_BRANCH_MESSAGE} ${resolved.path} moved (${resolved.reason}). Re-run to regenerate against the latest code.`,
-          );
-        }
-        const branchName = `task/${workItem.id}`;
         // Refuse before writing. Without this the client is built
         // unauthenticated and the provider answers 404, which reads as a
         // missing branch rather than a missing credential.
-        const autoRefusal = gitWriteRefusal(creds, repo.provider, creds.ownerIsAdmin);
+        const autoRefusal = gitWriteRefusal(creds, repo.provider, creds.actorIsAdmin);
         if (autoRefusal) throw new Error(autoRefusal);
-        await git.createBranch(String(workItem.id));
-        commitHash = await git.commitChanges({
-          branchName,
+        // Every file read at one commit of the default branch and the commit
+        // built on exactly that commit (commitAtHead), as on a manual commit.
+        const branchName = `task/${workItem.id}`;
+        const pinned = await commitAtHead(git, top.files, {
+          taskId: String(workItem.id),
           message: `Kandryn: ${workItem.title}`,
-          files: resolved.files,
+          creds,
+          provider: repo.provider,
+          actorIsAdmin: creds.actorIsAdmin,
         });
+        if (!pinned.ok) {
+          if (pinned.code === "git_refused") throw new Error(pinned.message);
+          if (pinned.code === "commit_file_changed") {
+            throw new Error(
+              `${STALE_BRANCH_MESSAGE} ${pinned.path} moved (${pinned.reason}). Re-run to regenerate against the latest code.`,
+            );
+          }
+          // Stored as the run's error, and read back by classifyRunError.
+          throw new Error(describeFailure(pinned.code).sentence);
+        }
+        commitHash = pinned.commitHash;
+        autoReapplied = pinned.reapplied;
+        autoCommittedPaths = pinned.files.map((f) => f.path);
         prUrl = await git.createPullRequest({
           title: `${PR_TITLE_PREFIX} ${workItem.title}`,
-          body: `Auto-generated by Kandryn (run #${runId}).\n\nCommit: ${commitHash}`,
+          body: pullRequestBody(
+            `Auto-generated by Kandryn (run #${runId}).`,
+            commitHash,
+            await requesterName(run.runByUserId ?? run.userId),
+          ),
           head: branchName,
           base: git.defaultBranch,
         });
         committedSuggestionId = inserted[insertedIdx]?.id ?? null;
         await db.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
+        if (committedSuggestionId != null) {
+          await recordCommittedContent(db, committedSuggestionId, autoReapplied);
+          // The preview follows what was committed, as the scan does. Best effort.
+          await refreshPreviewAfterCommit(committedSuggestionId, run.projectId, run.userId, autoReapplied.map((e) => e.path));
+        }
         // The repo changed — schedule a Graphify re-index so future runs use a
         // fresh graph (Phase 3). QUEUED rather than dispatched now (0048): the
         // graph is read by the NEXT run, minutes or hours away, so an outbound
@@ -943,7 +993,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         // A committed styling change means the stored UI style profile no
         // longer describes the repository (0042). Fire-and-forget, and never a
         // re-extraction: the tab offers Re-extract and a human decides.
-        markStaleIfStyling(run.projectId, resolved.files.map((f) => f.path));
+        markStaleIfStyling(run.projectId, autoCommittedPaths);
+        inAutoCommit = false;
         emit({
           agent: "system",
           type: "stage.completed",
@@ -973,10 +1024,22 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
 
     // If this run was authorised past a run-order warning, record how it went.
     // A no-op for the overwhelming majority of runs, which nobody overrode.
-    if (committedSuggestionId != null) recordOverrideOutcome(runId, "committed", { autoCommit: true });
+    if (committedSuggestionId != null) {
+      recordOverrideOutcome(runId, "committed", { autoCommit: true });
+      // An auto commit is the act of whoever started the run with auto
+      // commit on (TA-5), scheduled or not, as the pull request already says.
+      audit.log({
+        userId: run.runByUserId ?? run.userId,
+        teamId,
+        action: "run.committed",
+        entityType: "run",
+        entityId: runId,
+        metadata: { autoCommit: true, prUrl },
+      });
+    }
 
     if (run.trigger === "scheduled") {
-      const email = await primaryEmail(userId);
+      const email = await primaryEmail(userId, run.projectId);
       if (email) {
         await sendRunCompleted(email, {
           itemTitle: workItem.title,
@@ -1004,13 +1067,15 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     emit({
       agent: "system",
       type: "run.failed",
-      data: { reason: failureReason(err) },
+      data: inAutoCommit
+        ? { reason: failureReason(err, { duringCommit: true }), stage: "commit" }
+        : { reason: failureReason(err) },
       durationMs: Date.now() - runStart,
     });
     recordOverrideOutcome(runId, "failed");
     if (run.trigger === "scheduled") {
       const [wi] = await db.select({ title: tasksTable.title }).from(tasksTable).where(eq(tasksTable.id, run.workItemId));
-      const email = await primaryEmail(run.userId);
+      const email = await primaryEmail(run.userId, run.projectId);
       if (email) {
         // The fixed sentence and action for this failure, never `msg`: it can
         // carry SQL, a user id or a provider's reply.
@@ -1050,28 +1115,36 @@ export interface ApprovalResult {
   secondApproverRequired: boolean;
 }
 
-/** Load a run's team + second-approver setting, plus who's authorized to review it. */
+/**
+ * Who may decide this parked run (TA-5). Decided from the run's PROJECT: a
+ * caller who cannot read it is told the run does not exist. With the
+ * project's second approver rule off, anyone who works on the project; with
+ * it on, unchanged (`decidesPlan`). Throws RunError 404 for an outsider.
+ */
 async function reviewContext(run: typeof runsTable.$inferSelect, actor: ReviewActor) {
-  const [proj] = run.projectId
-    ? await db
-        .select({ teamId: projectsTable.teamId, requireSecondApprover: projectsTable.requireSecondApprover })
-        .from(projectsTable)
-        .where(eq(projectsTable.id, run.projectId))
-    : [];
-  const requireSecond = proj?.requireSecondApprover ?? false;
-  const isOwner = run.userId === actor.userId;
-  // The admin half of the rule, via the shared helper. Equivalent to the inline
-  // check it replaces: on a team project canAdminister is "admin of THAT team",
-  // exactly what this asked; on a project with no team it returns isOwner, and
-  // it is only ever OR-ed with isOwner here, so that case is unchanged too.
-  const isTeamAdmin = canAdminister(actor, { ownerUserId: run.userId, teamId: proj?.teamId ?? null });
-  // Base behavior (SoD off) is owner-only. With SoD on, a team admin may also
-  // review, so a second person can approve. Deliberately NOT canAdminister on
-  // its own: that would let any team admin approve with SoD off, which is a
-  // wider rule than this path has ever had.
-  const authorized = requireSecond ? isOwner || isTeamAdmin : isOwner;
-  const triggeredBy = run.runByUserId ?? run.userId;
-  return { requireSecond, authorized, triggeredBy };
+  const access = await projectAccess(actor.userId, run.projectId);
+  if (!access) throw new RunError("Run not found", 404);
+  // The role is the caller's in the PROJECT's workspace, whatever workspace
+  // they last joined.
+  return decidesPlan(
+    run,
+    { teamId: access.project.teamId, requireSecondApprover: access.project.requireSecondApprover },
+    await projectActorFor(actor.userId, access),
+    worksOnProject(access),
+  );
+}
+
+/** The second approver rule's refusal, or null (shared by approve and edit-then-approve). */
+function secondApproverRefusal(
+  ctx: { authorized: boolean; requireSecond: boolean; triggeredBy: string | null },
+  actor: ReviewActor,
+  verb: "approve" | "reject",
+): RunError | null {
+  if (!ctx.authorized) return new RunError(`You are not authorized to ${verb} this run.`, 403);
+  if (verb === "approve" && ctx.requireSecond && ctx.triggeredBy && ctx.triggeredBy === actor.userId) {
+    return new RunError("This run was triggered by you; a different approver is required.", 403);
+  }
+  return null;
 }
 
 export async function approvePlan(runId: number, actor: ReviewActor): Promise<ApprovalResult> {
@@ -1079,23 +1152,14 @@ export async function approvePlan(runId: number, actor: ReviewActor): Promise<Ap
   if (!run) throw new RunError("Run not found", 404);
   if (run.status !== "awaiting_review") throw new RunError("This run is not awaiting review.", 409);
 
-  const { requireSecond, authorized, triggeredBy } = await reviewContext(run, actor);
-  // Preserve the pre-SoD 404 for a non-owner when SoD is off (don't leak existence).
-  if (!authorized) throw new RunError(requireSecond ? "You are not authorized to approve this run." : "Run not found", requireSecond ? 403 : 404);
-  if (requireSecond) {
-    if (triggeredBy && triggeredBy === actor.userId) {
-      throw new RunError("This run was triggered by you; a different approver is required.", 403);
-    }
-    if (!triggeredBy) {
-      // Allow-with-log: we can't identify the trigger-er, so SoD can't be
-      // enforced on this (legacy) run — proceed but record it.
-      logger.warn({ runId, approver: actor.userId }, "SoD: run trigger-er unknown; allowing approval");
-    }
-  }
+  const ctx = await reviewContext(run, actor);
+  const { requireSecond, triggeredBy } = ctx;
+  const refusal = secondApproverRefusal(ctx, actor, "approve");
+  if (refusal) throw refusal;
 
-  // Record the approver and leave the run `queued` for POST /runs/:id/execute,
-  // which the client fires without awaiting it. `queued` is already the
-  // dispatcher's "claimed, not yet started" status and the run page counts it
+  // Record the approver and leave the run `queued`; the approve route then
+  // claims and starts it in the same request (run safety 2). `queued` is
+  // already the "claimed, not yet started" status and the run page counts it
   // as in progress, so the parked banner clears on the next refetch.
   //
   // Generation is deliberately NOT started here. This was a fire-and-forget
@@ -1105,10 +1169,15 @@ export async function approvePlan(runId: number, actor: ReviewActor): Promise<Ap
   // until the dispatcher's 20-minute sweep failed it with a timeout message
   // that described neither the cause nor the remedy. The remediation path
   // already records the same reasoning (routes/runs.ts, STEP C).
-  await db
+  //
+  // Conditional on the run still being parked (TA-5): of two people approving
+  // at once, one records the decision and the other is told it was taken.
+  const approved = await db
     .update(runsTable)
     .set({ status: "queued", approvedByUserId: actor.userId, approvedAt: new Date() })
-    .where(eq(runsTable.id, runId));
+    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "awaiting_review")))
+    .returning({ id: runsTable.id });
+  if (approved.length === 0) throw new RunError("Someone has already decided this plan.", 409);
   return { triggeredBy, approvedBy: actor.userId, secondApproverRequired: requireSecond };
 }
 
@@ -1124,10 +1193,34 @@ export async function rejectPlan(runId: number, actor: ReviewActor): Promise<voi
   if (!run) throw new RunError("Run not found", 404);
   if (run.status !== "awaiting_review") throw new RunError("This run is not awaiting review.", 409);
 
-  const { requireSecond, authorized } = await reviewContext(run, actor);
-  if (!authorized) throw new RunError(requireSecond ? "You are not authorized to reject this run." : "Run not found", requireSecond ? 403 : 404);
+  const refusal = secondApproverRefusal(await reviewContext(run, actor), actor, "reject");
+  if (refusal) throw refusal;
 
-  await db.update(runsTable).set({ status: "canceled", finishedAt: new Date() }).where(eq(runsTable.id, runId));
+  const rejected = await db
+    .update(runsTable)
+    .set({ status: "canceled", finishedAt: new Date() })
+    .where(and(eq(runsTable.id, runId), eq(runsTable.status, "awaiting_review")))
+    .returning({ id: runsTable.id });
+  if (rejected.length === 0) throw new RunError("Someone has already decided this plan.", 409);
+}
+
+/**
+ * Bring a committed suggestion's file rows to what was committed, for the
+ * edits the commit re-applied onto newer code (committedFileUpdate). A no-op
+ * when nothing was re-applied, which is nearly always.
+ */
+async function recordCommittedContent(
+  exec: Pick<typeof db, "update">,
+  suggestionId: number,
+  reapplied: ReappliedEdit[],
+): Promise<void> {
+  for (const edit of reapplied) {
+    const u = committedFileUpdate(edit);
+    await exec
+      .update(suggestionFilesTable)
+      .set({ ...u, diff: u.diff as typeof suggestionFilesTable.$inferInsert.diff })
+      .where(and(eq(suggestionFilesTable.suggestionId, suggestionId), eq(suggestionFilesTable.filePath, edit.path)));
+  }
 }
 
 /**
@@ -1141,17 +1234,15 @@ export async function commitFromSuggestion(
   commitMessage?: string,
   override?: boolean,
   /**
-   * Whether the person who pressed Commit administers their workspace. Only
-   * used to word a credential refusal, because the message is read by whoever
-   * pressed the button, not by the run's owner. Omitted falls back to the
-   * owner's role, which is right for every caller that has no actor.
+   * Who pressed Commit. Only words a refusal (their role in the PROJECT's
+   * workspace, TA-3) and names them on the pull request; the connection is
+   * always the project's.
    */
-  actorIsAdmin?: boolean,
+  actor?: CredentialActor,
 ): Promise<{ commitHash: string; prUrl: string }> {
-  const [run] = await db
-    .select()
-    .from(runsTable)
-    .where(and(eq(runsTable.id, runId), eq(runsTable.userId, userId)));
+  // Access was decided by the route on the run's project (TA-5), and the
+  // route holds the run's commit claim for the length of this call.
+  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
   if (!run) throw new RunError("Run not found", 404);
 
   const [sug] = await db
@@ -1159,6 +1250,9 @@ export async function commitFromSuggestion(
     .from(suggestionsTable)
     .where(and(eq(suggestionsTable.id, suggestionId), eq(suggestionsTable.runId, runId)));
   if (!sug) throw new RunError("Suggestion not found", 404);
+  // A suggestion an edited plan replaced is kept for the record and is never
+  // committed: what the reviewer sees is the current revision.
+  if (sug.superseded) throw new RunError("That suggestion was replaced when the plan was edited. Choose one of the current suggestions.", 409);
   // The change set lives in suggestion_files (0022), not sug.code/file_path.
   const sugFiles = await loadSuggestionFiles(sug.id);
   if (sugFiles.length === 0) throw new RunError("Suggestion has no files to commit.", 422);
@@ -1184,47 +1278,69 @@ export async function commitFromSuggestion(
   if (!repo) throw new RunError("No repository is connected to this run's project.", 422);
   if (!repo.url) throw new RunError("Repository needs reconfiguration — set a valid repository URL and try again.", 400);
 
-  const creds = await resolveGitCreds(userId);
+  const creds = await resolveProjectCredential(
+    await credentialProjectForRun(run),
+    { kind: "repository", provider: repo.provider, write: true },
+    actor ?? { userId },
+  );
+  if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
   const git = await GitService.forRepo(repo.id, {
     githubToken: creds.githubToken,
     azureReposToken: creds.azureReposToken,
   });
-  // Re-check staleness against the current branch before committing (1.5).
-  const resolved = await resolveCommitFiles(sugFiles, (p) => git.fetchFileWithSha(p));
-  if (!resolved.ok) {
-    throw new RunError(
-      `${STALE_BRANCH_MESSAGE} ${resolved.path} moved (${resolved.reason}). Re-run to regenerate against the latest code.`,
-      409,
-    );
-  }
   const branchName = `task/${workItem.id}`;
+  // Read the default branch's head once and every file at that commit, then
+  // write on top of exactly that commit (commitAtHead). The strict
+  // re-application in resolveCommitFiles is unchanged: a stored edit that no
+  // longer matches exactly once is refused, never remapped; a create whose
+  // path now exists is refused; nothing is written until every file resolved.
   // Refuse before writing, with the remedy. This is the exact failure seen on
   // run #42: no token resolved, an anonymous client was built, and GitHub
   // answered 404 with a documentation link about git refs.
-  const refusal = gitWriteRefusal(creds, repo.provider, actorIsAdmin ?? creds.ownerIsAdmin);
+  const refusal = gitWriteRefusal(creds, repo.provider, creds.actorIsAdmin);
   if (refusal) throw new RunError(refusal, 424);
-  await git.createBranch(String(workItem.id));
-  const commitHash = await git.commitChanges({
-    branchName,
+  const pinned = await commitAtHead(git, sugFiles, {
+    taskId: String(workItem.id),
     message: commitMessage ?? `Kandryn: ${workItem.title}`,
-    files: resolved.files,
+    creds,
+    provider: repo.provider,
+    actorIsAdmin: creds.actorIsAdmin,
   });
+  if (!pinned.ok) {
+    if (pinned.code === "git_refused") throw new RunError(pinned.message, 424);
+    const failure = describeFailure(pinned.code);
+    if (pinned.code === "commit_head_moved") {
+      logger.warn({ runId, suggestionId }, "Commit refused: the default branch moved while it was prepared");
+      throw new RunError(failure.sentence, 409, failure);
+    }
+    // The reason is the patch engine's own text: logged with the run id, never sent.
+    logger.warn({ runId, suggestionId, path: pinned.path, reason: pinned.reason, code: pinned.code }, "Commit refused at the file check");
+    throw new RunError(failure.sentence, 409, failure, { path: pinned.path });
+  }
+  const { commitHash } = pinned;
   const prUrl = await git.createPullRequest({
     title: `${PR_TITLE_PREFIX} ${workItem.title}`,
-    body: `Kandryn suggestion (run #${runId}).\n\nCommit: ${commitHash}`,
+    body: pullRequestBody(`Kandryn suggestion (run #${runId}).`, commitHash, await requesterName(actor?.userId ?? userId)),
     head: branchName,
     base: git.defaultBranch,
   });
 
-  await db.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
-  await db
-    .update(runsTable)
-    .set({ prUrl, commitHash, committedSuggestionId: sug.id })
-    .where(eq(runsTable.id, runId));
+  await db.transaction(async (tx) => {
+    await tx.update(tasksTable).set({ status: "review", linkedCommit: commitHash }).where(eq(tasksTable.id, workItem.id));
+    await tx
+      .update(runsTable)
+      .set({ prUrl, commitHash, committedSuggestionId: sug.id })
+      .where(eq(runsTable.id, runId));
+    // What the review, security scan and runbook read is what was committed.
+    await recordCommittedContent(tx, sug.id, pinned.reapplied);
+  });
+  // The preview follows what was committed, as the scan does. After the
+  // transaction and best effort: it never fails the commit.
+  await refreshPreviewAfterCommit(sug.id, run.projectId, run.userId, pinned.reapplied.map((e) => e.path));
   // The repo changed — schedule a Graphify re-index (Phase 3). Queued, as in
   // executeRun above.
   await queueRepoIndex(repo.id, run.userId, logger);
-  markStaleIfStyling(run.projectId, resolved.files.map((f) => f.path));
+  markStaleIfStyling(run.projectId, pinned.files.map((f) => f.path));
   recordOverrideOutcome(runId, "committed", { autoCommit: false });
   return { commitHash, prUrl };
 }
@@ -1257,8 +1373,12 @@ async function regenerateFromPlan(
     const repo = await getRunRepository(run);
     if (!repo) throw new Error("No repository is connected to this run's project.");
     const stack = repo.stackProfile as StackProfile;
-    const creds = await resolveGitCreds(run.userId);
-    const modelKeys = await resolveModelKeys(run.userId);
+    // The run's project's connections (TA-3), as in executeRun.
+    const credProject = await credentialProjectForRun(run);
+    const creds = await resolveProjectCredential(credProject, { kind: "repository", provider: repo.provider });
+    if (creds.refusal) throw new ConnectionMissingError(creds.refusal);
+    const modelKeys = await resolveProjectCredential(credProject, { kind: "model" });
+    if (modelKeys.refusal) throw new ConnectionMissingError(modelKeys.refusal);
 
     const git = await GitService.forRepo(repo.id, {
       githubToken: creds.githubToken,
@@ -1388,44 +1508,91 @@ export async function regenerateCurrentPlan(runId: number): Promise<void> {
 /**
  * Apply a user's plan edits (§3.2): write a new plan revision, supersede the
  * prior revision's suggestions (retained, not deleted), and queue the
- * regeneration. Returns immediately with the new revision. Owner-only; refuses
+ * regeneration, which the revise route then starts in the same request.
+ * Returns with the new revision. Owner-only; refuses
  * a run that has already been committed.
  */
 export async function reviseAndRegenerate(
   runId: number,
-  userId: string,
+  actor: ReviewActor,
   files: RevisionFileInput[],
   auditCtx?: { teamId: number | null; ipAddress?: string },
-): Promise<{ planId: number; revision: number }> {
-  const [run] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
-  if (!run) throw new RunError("Run not found", 404);
-  if (run.userId !== userId) throw new RunError("Access denied.", 403);
-  if (run.committedSuggestionId != null) {
-    throw new RunError("This run has already been committed — its plan can't be edited.", 409);
+): Promise<{ planId: number; revision: number; approved: { triggeredBy: string; secondApproverRequired: boolean } | null }> {
+  const userId = actor.userId;
+  const [found] = await db.select().from(runsTable).where(eq(runsTable.id, runId));
+  if (!found) throw new RunError("Run not found", 404);
+  // Anyone who works on the project may edit a finished run's plan (TA-5). On
+  // a PARKED run an edit is also the decision to go ahead, so the plan rule
+  // applies, second approver included: before TA-5 this path skipped it.
+  const access = await projectAccess(userId, found.projectId);
+  if (!access || !worksOnProject(access)) throw new RunError("Run not found", 404);
+  let approval: { triggeredBy: string; secondApproverRequired: boolean } | null = null;
+  if (found.status === "awaiting_review") {
+    const ctx = await reviewContext(found, actor);
+    const refusal = secondApproverRefusal(ctx, actor, "approve");
+    if (refusal) throw refusal;
+    approval = { triggeredBy: ctx.triggeredBy, secondApproverRequired: ctx.requireSecond };
   }
 
-  const prior = await loadCurrentPlanRow(runId);
-  if (!prior) throw new RunError("This run has no plan to edit.", 409);
-  const priorFiles = await loadPlanFiles(prior.id);
+  // The regeneration claim (TA-5), taken under the run row's lock together
+  // with the move to `queued`: never while the run is still working, never
+  // beside a commit in progress, and never on a committed run. The claim is
+  // released when the regeneration the revise route starts finishes, or goes
+  // stale after 20 minutes.
+  const parkedAtCheck = found.status === "awaiting_review";
+  const claim = await claimRunAction(runId, "regenerate", userId, {
+    precondition: (run) => {
+      if (run.committedSuggestionId != null) return "This run has already been committed — its plan can't be edited.";
+      if (!["awaiting_review", "succeeded", "failed"].includes(run.status)) {
+        return "This run is still working, so its plan can't be edited yet.";
+      }
+      // Parked when checked above, decided since: the decision was someone else's.
+      if (parkedAtCheck !== (run.status === "awaiting_review")) return "Someone has already decided this plan.";
+      return null;
+    },
+    onClaim: async (tx) => {
+      await tx
+        .update(runsTable)
+        .set(
+          parkedAtCheck
+            ? { status: "queued", error: null, approvedByUserId: userId, approvedAt: new Date() }
+            : { status: "queued", error: null },
+        )
+        .where(eq(runsTable.id, runId));
+    },
+  });
+  if (!claim.ok) {
+    if (claim.kind === "missing") throw new RunError("Run not found", 404);
+    if (claim.kind === "state") throw new RunError(claim.refusal, 409);
+    const busy = actionBusyFailure(await displayName(claim.heldBy.userId));
+    throw new RunError(busy.sentence, 409, busy);
+  }
+  const run = claim.run;
 
-  const { planId, revision } = await createPlanRevision(prior, files);
+  let planId: number;
+  let revision: number;
+  let prior: Awaited<ReturnType<typeof loadCurrentPlanRow>>;
+  let priorFiles: Awaited<ReturnType<typeof loadPlanFiles>>;
+  try {
+    prior = await loadCurrentPlanRow(runId);
+    if (!prior) throw new RunError("This run has no plan to edit.", 409);
+    priorFiles = await loadPlanFiles(prior.id);
+    ({ planId, revision } = await createPlanRevision(prior, files));
+    await db
+      .update(suggestionsTable)
+      .set({ superseded: true })
+      .where(and(eq(suggestionsTable.runId, runId), eq(suggestionsTable.superseded, false)));
+  } catch (err) {
+    // Put the run back as it was and let go of the claim, so nothing is left
+    // half-edited and the next attempt is not refused as busy.
+    await db
+      .update(runsTable)
+      .set({ status: run.status, error: run.error, approvedByUserId: run.approvedByUserId, approvedAt: run.approvedAt })
+      .where(eq(runsTable.id, runId));
+    await releaseRunAction(runId, "regenerate", userId, claim.claimedAt);
+    throw err;
+  }
 
-  // Supersede the current suggestions (retained for the prior revision).
-  await db
-    .update(suggestionsTable)
-    .set({ superseded: true })
-    .where(and(eq(suggestionsTable.runId, runId), eq(suggestionsTable.superseded, false)));
-
-  // Queue the regeneration for POST /runs/:id/plan/regenerate, which the client
-  // fires without awaiting it. Not started here, for the reason approvePlan
-  // records: work begun after the response is sent does not survive on
-  // serverless. `startedAt` is left alone — the regenerate route stamps it when
-  // it claims the row.
-  await db.update(runsTable).set({ status: "queued", error: null }).where(eq(runsTable.id, runId));
-
-  // Audit the edit as the diff between revisions (§4.1). Fire-and-forget.
-  // in_candidates distinguishes a retrieval miss (false) from a planner miss
-  // (true) for a user-added file — sourced from the ORIGINAL retrieval set.
   const teamId = auditCtx?.teamId ?? null;
   const ipAddress = auditCtx?.ipAddress;
   const candidatePaths = new Set((prior.candidateFiles ?? []).map((c) => c.path));
@@ -1472,5 +1639,5 @@ export async function reviseAndRegenerate(
     metadata: { runId, revision },
   });
 
-  return { planId, revision };
+  return { planId, revision, approved: approval };
 }

@@ -79,19 +79,19 @@ export function SecurityOverrideDialog({ runId, scan, policy, open, onOpenChange
       <DialogContent style={{ maxWidth: 560 }}>
         <DialogHeader>
           <DialogTitle style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <ShieldX size={16} style={{ color: "var(--c-red)" }} />
+            <ShieldX size={16} style={{ color: "var(--c-amber)" }} />
             Override the security gate
           </DialogTitle>
         </DialogHeader>
 
         {/* What is actually being waved through — specific, not a generic warning. */}
-        <div style={{ background: "var(--c-red-bg)", border: "1px solid var(--c-red)", borderRadius: 4, padding: "10px 14px" }}>
-          <div style={{ fontSize: "var(--fs-base)", fontWeight: 600, color: "var(--c-red)" }}>{headline}</div>
+        <div style={{ background: "var(--c-amber-bg)", border: "1px solid var(--c-amber)", borderRadius: 4, padding: "10px 14px" }}>
+          <div style={{ fontSize: "var(--fs-base)", fontWeight: 600, color: "var(--c-amber)" }}>{headline}</div>
           {parts.length > 0 && scan.gateReason && (
-            <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-red)", marginTop: 4 }}>{scan.gateReason}</div>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-amber)", marginTop: 4 }}>{scan.gateReason}</div>
           )}
           {unscanned.length > 0 && (
-            <div style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-red)", marginTop: 6, wordBreak: "break-all" }}>
+            <div style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-amber)", marginTop: 6, wordBreak: "break-all" }}>
               {unscanned.join(", ")}
             </div>
           )}

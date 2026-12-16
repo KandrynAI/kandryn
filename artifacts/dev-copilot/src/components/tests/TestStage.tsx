@@ -18,7 +18,7 @@ import { failureOrMessage } from "@/lib/runFailures";
 type CaseRow = TestCase & { selected: boolean };
 type Filter = "all" | "happy-path" | "edge-case" | "failure";
 
-const PRIORITY_DOT: Record<string, string> = { high: "var(--c-red)", medium: "var(--c-amber)", low: "var(--c-ink-4)" };
+const PRIORITY_DOT: Record<string, string> = { high: "var(--c-amber)", medium: "var(--c-amber)", low: "var(--c-ink-4)" };
 const TYPE_LABEL: Record<string, string> = { "happy-path": "happy", "edge-case": "edge", failure: "fail" };
 
 const FILTERS: { key: Filter; label: string }[] = [
@@ -38,13 +38,25 @@ export function TestStage({
   canPushToPlm,
   onPushItemToPlm,
   initial,
+  canAct,
+  heldBy = null,
 }: {
   workItemId: number;
+  /**
+   * Generate, commit and push need the run and the work item to be the
+   * viewer's (TA-1). Without it the section shows stored tests read-only.
+   */
+  canAct: boolean;
   canPushToPlm: boolean;
   /** Promote a local-only work item into the PLM; enables case-push once linked. */
   onPushItemToPlm?: () => Promise<void>;
   /** Persisted tests for this run (cases + script + push status) to rehydrate. */
   initial?: { testCases: TestCase[]; testScript: TestScript | null } | null;
+  /**
+   * "<name> is doing this now." when another person holds this run's tests
+   * (TA-5). The buttons wait; the server refuses a forced request anyway.
+   */
+  heldBy?: string | null;
 }) {
   const { toast } = useToast();
   const hasInitial = (initial?.testCases?.length ?? 0) > 0 || Boolean(initial?.testScript);
@@ -188,17 +200,23 @@ export function TestStage({
           <FlaskConical size={16} style={{ color: "var(--c-amber)" }} />
           <span style={{ fontSize: "var(--fs-lg)", fontWeight: 600 }}>Tests</span>
         </div>
-        {!tests && (
-          <button className="bm-primary" onClick={generate} disabled={generating}>
+        {!tests && canAct && (
+          <button className="bm-primary" onClick={generate} disabled={generating || heldBy != null} title={heldBy ?? undefined}>
             {generating ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
             {generating ? "Generating…" : "Generate tests"}
           </button>
         )}
       </div>
 
+      {heldBy && (
+        <p role="status" style={{ margin: 0, padding: "8px 14px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)" }}>{heldBy}</p>
+      )}
+
       {!tests ? (
         <p style={{ padding: "22px 14px", textAlign: "center", fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>
-          Generate detailed, AC-driven test cases and a runnable script from the committed change.
+          {canAct
+            ? "Generate detailed, AC-driven test cases and a runnable script from the committed change."
+            : "No tests have been generated for this run."}
         </p>
       ) : (
         <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 18 }}>
@@ -208,18 +226,18 @@ export function TestStage({
               <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)" }}>
                 Test script{tests.testScript.framework ? ` · ${tests.testScript.framework}` : ""}
               </span>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button className="bm-ghost" onClick={generate} disabled={generating}>
+              {canAct && <div style={{ display: "flex", gap: 6 }}>
+                <button className="bm-ghost" onClick={generate} disabled={generating || heldBy != null} title={heldBy ?? undefined}>
                   <RotateCcw size={12} />Regenerate
                 </button>
-                <button className="bm-primary" onClick={commit} disabled={committing || committed}>
+                <button className="bm-primary" onClick={commit} disabled={committing || committed || heldBy != null} title={heldBy ?? undefined}>
                   {committing ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}
                   {committed ? "Committed" : "Commit to PR"}
                 </button>
-              </div>
+              </div>}
             </div>
-            <Input value={filePath} onChange={(e) => setFilePath(e.target.value)} className="font-mono text-xs" />
-            <Textarea value={code} onChange={(e) => setCode(e.target.value)} rows={10} className="font-mono text-xs" />
+            <Input value={filePath} onChange={(e) => setFilePath(e.target.value)} readOnly={!canAct} className="font-mono text-xs" />
+            <Textarea value={code} onChange={(e) => setCode(e.target.value)} readOnly={!canAct} rows={10} className="font-mono text-xs" />
           </div>
 
           {/* Test cases */}
@@ -229,7 +247,7 @@ export function TestStage({
               <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)" }}>
                 Test cases <span style={{ color: "var(--c-ink-3)" }}>· {cases.length} case{cases.length === 1 ? "" : "s"}</span>
               </span>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {canAct && <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)", color: "var(--c-ink-3)", cursor: "pointer" }}>
                   <Checkbox
                     checked={allSelected ? true : someSelected ? "indeterminate" : false}
@@ -241,16 +259,16 @@ export function TestStage({
                 <button
                   className="bm-primary"
                   onClick={push}
-                  disabled={pushing || selectedCount === 0 || !canPushToPlm}
-                  title={canPushToPlm ? undefined : "This work item isn't linked to a PLM story"}
+                  disabled={pushing || selectedCount === 0 || !canPushToPlm || heldBy != null}
+                  title={heldBy ?? (canPushToPlm ? undefined : "This work item isn't linked to a PLM story")}
                 >
                   {pushing ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
                   {pushing ? `Pushing ${selectedCount}…` : `Push selected to PLM`}
                 </button>
-              </div>
+              </div>}
             </div>
 
-            {!canPushToPlm && (
+            {!canPushToPlm && canAct && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
                 <p style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", margin: 0 }}>
                   This work item isn't linked to a Jira/ADO story, so cases can't be pushed. The script can still be committed.
@@ -297,7 +315,7 @@ export function TestStage({
                     <div key={c.id} className={`ts-row${c.selected ? " checked" : ""}`}>
                       {/* checkbox */}
                       <div style={{ paddingTop: 1 }}>
-                        <Checkbox checked={c.selected} onCheckedChange={(v) => toggleRow(c.id, v === true)} disabled={!canPushToPlm} />
+                        <Checkbox checked={c.selected} onCheckedChange={(v) => toggleRow(c.id, v === true)} disabled={!canPushToPlm || !canAct} />
                       </div>
 
                       {/* priority + type */}

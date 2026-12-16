@@ -1,11 +1,12 @@
-import { getConfigs } from "./configService.js";
+import type { FailureCopy } from "./failureCopy.js";
+import type { TrackerCredential } from "./projectCredentials.js";
 
 /**
  * Lists / validates PLM projects for the project-creation wizard and the live
  * binding check on POST /api/projects. Reuses the same auth as the PLM adapters
  * (Jira: Basic email:token at {domain}/rest/api/3; ADO: Basic :pat at
- * dev.azure.com/{org}). Tracker credentials are team-level, so callers pass the
- * user's teamId and getConfigs resolves team-first then personal.
+ * dev.azure.com/{org}). The caller resolves the connection with
+ * resolveProjectCredential (TA-3) and passes it in; nothing here reads one.
  */
 
 export type PlmProvider = "jira" | "azure-devops";
@@ -19,10 +20,17 @@ export class PlmError extends Error {
   constructor(
     message: string,
     public code: "not_connected" | "unreachable" = "unreachable",
+    /** The fixed refusal when a connection is missing (TA-3); the route sends it as `failure`. */
+    public failure: FailureCopy | null = null,
   ) {
     super(message);
     this.name = "PlmError";
   }
+}
+
+/** A missing tracker connection, as the PlmError every tracker route already handles. */
+export function trackerRefusal(failure: FailureCopy): PlmError {
+  return new PlmError(failure.sentence, "not_connected", failure);
 }
 
 /**
@@ -41,18 +49,20 @@ export function normalizeJiraDomain(raw: string): string {
   }
 }
 
+/**
+ * The tracker's projects, read with the connection the resolver chose
+ * (TA-3). The caller resolves it for the project being created, so a new
+ * workspace project is validated with the workspace's tracker and nothing else.
+ */
 export async function listPlmProjects(
-  userId: string,
+  tracker: Pick<TrackerCredential, "jira" | "azureDevOps" | "refusal">,
   provider: PlmProvider,
-  teamId: number | null,
 ): Promise<PlmProjectRef[]> {
+  if (tracker.refusal) throw trackerRefusal(tracker.refusal);
   if (provider === "jira") {
-    const c = await getConfigs(userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], teamId);
-    if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
-      throw new PlmError("Jira is not connected. Add your Jira credentials in Integrations.", "not_connected");
-    }
-    const domain = normalizeJiraDomain(c.JIRA_DOMAIN);
-    const auth = `Basic ${Buffer.from(`${c.JIRA_EMAIL}:${c.JIRA_API_TOKEN}`).toString("base64")}`;
+    const c = tracker.jira!;
+    const domain = normalizeJiraDomain(c.domain);
+    const auth = `Basic ${Buffer.from(`${c.email}:${c.token}`).toString("base64")}`;
     const res = await fetch(`${domain}/rest/api/3/project/search?maxResults=100`, {
       headers: { Authorization: auth, Accept: "application/json" },
       signal: AbortSignal.timeout(10000),
@@ -63,13 +73,10 @@ export async function listPlmProjects(
   }
 
   // azure-devops
-  const c = await getConfigs(userId, ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"], teamId);
-  if (!c.AZURE_DEVOPS_ORG || !c.AZURE_DEVOPS_PAT) {
-    throw new PlmError("Azure DevOps is not connected. Add your Azure DevOps credentials in Integrations.", "not_connected");
-  }
-  const auth = `Basic ${Buffer.from(`:${c.AZURE_DEVOPS_PAT}`).toString("base64")}`;
+  const c = tracker.azureDevOps!;
+  const auth = `Basic ${Buffer.from(`:${c.pat}`).toString("base64")}`;
   const res = await fetch(
-    `https://dev.azure.com/${c.AZURE_DEVOPS_ORG}/_apis/projects?api-version=7.1`,
+    `https://dev.azure.com/${c.org}/_apis/projects?api-version=7.1`,
     { headers: { Authorization: auth, Accept: "application/json" }, signal: AbortSignal.timeout(10000) },
   );
   if (!res.ok) throw new PlmError(`Azure DevOps responded ${res.status} while listing projects.`);
@@ -84,12 +91,11 @@ export async function listPlmProjects(
  * not-connected / unreachable PLM.
  */
 export async function validatePlmProject(
-  userId: string,
+  tracker: Pick<TrackerCredential, "jira" | "azureDevOps" | "refusal">,
   provider: PlmProvider,
   key: string,
-  teamId: number | null,
 ): Promise<{ ok: boolean; name?: string }> {
-  const projects = await listPlmProjects(userId, provider, teamId);
+  const projects = await listPlmProjects(tracker, provider);
   const match = projects.find((p) => p.key === key || p.name === key);
   return match ? { ok: true, name: match.name } : { ok: false };
 }

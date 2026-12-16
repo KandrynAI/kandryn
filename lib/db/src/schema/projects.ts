@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, numeric, boolean, timestamp, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, numeric, boolean, timestamp, index, uniqueIndex, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
@@ -27,12 +27,14 @@ export const projectsTable = pgTable(
     // for the project↔repo binding. This column is no longer written and will be
     // dropped once all read paths are migrated; kept nullable for safety. Resolve
     // a project's repository via `repositories WHERE project_id = :projectId`.
-    repositoryId: integer("repository_id").references(() => repositoriesTable.id, {
+    repositoryId: integer("repository_id").references((): AnyPgColumn => repositoriesTable.id, {
       onDelete: "restrict",
     }),
     defaultTarget: text("default_target").$type<"story" | "task">().notNull().default("task"),
-    // Multi-tenancy (0017). teamId is a plain int (no Drizzle .references() to
-    // avoid a schema import cycle; the FK lives in the SQL migration).
+    // Multi-tenancy (0017). teamId is a plain int with NO foreign key in a
+    // database built by push plus docs/db: 0017 adds it with ADD COLUMN IF NOT
+    // EXISTS, which does nothing once push has made the column. 0066 leaves it
+    // that way (no orphan count was taken for it).
     teamId: integer("team_id"),
     visibility: text("visibility").$type<"personal" | "team">().notNull().default("personal"),
     // Confidence gate threshold (Phase 4, 0029). A plan whose confidence_score is
@@ -60,10 +62,17 @@ export const projectsTable = pgTable(
     // unreachable. The CHECK keeps the id safe to put in a Jira request.
     jiraAcFieldId: text("jira_ac_field_id"),
     jiraAcFieldName: text("jira_ac_field_name"),
+    // Set while an admin deletes the project (0068), cleared if the delete
+    // fails. No run starts on a project being deleted.
+    deletingAt: timestamp("deleting_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("projects_user_id_idx").on(t.userId),
+    // 0017, SQL-only until 0066 declared it here so push stops dropping it.
+    index("projects_team_idx").on(t.teamId).where(sql`${t.teamId} IS NOT NULL`),
+    // A project visible to a workspace must name the workspace (0066).
+    check("projects_team_visibility_ck", sql`${t.visibility} <> 'team' OR ${t.teamId} IS NOT NULL`),
     // One binding per PLM project per user (nulls are distinct in Postgres, so
     // legacy rows with a null key do not collide).
     uniqueIndex("projects_user_plm_key_idx").on(t.userId, t.plmProvider, t.plmProjectKey),

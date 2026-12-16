@@ -32,8 +32,8 @@ import {
  */
 
 const SEVERITY_STYLE: Record<string, { bg: string; fg: string }> = {
-  critical: { bg: "var(--c-red-bg)", fg: "var(--c-red)" },
-  high: { bg: "var(--c-red-bg)", fg: "var(--c-red)" },
+  critical: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
+  high: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
   medium: { bg: "var(--c-amber-bg)", fg: "var(--c-amber)" },
   low: { bg: "var(--c-raised)", fg: "var(--c-ink-4)" },
   info: { bg: "var(--c-raised)", fg: "var(--c-ink-4)" },
@@ -175,7 +175,7 @@ function EstimateDialog({
         {isLoading ? (
           <div className="text-muted-foreground py-6 text-sm">Counting files…</div>
         ) : error || !data ? (
-          <div className="text-sm" style={{ color: "var(--c-red)" }}>
+          <div className="text-sm" style={{ color: "var(--c-amber)" }}>
             {error instanceof ApiError ? error.message : "Could not size this repository."}
           </div>
         ) : data.overCap ? (
@@ -318,7 +318,7 @@ function ScanSummary({ scanId, repoId }: { scanId: number; repoId: number }) {
 
   if (scan.status === "failed") {
     return (
-      <div className="text-sm" style={{ color: "var(--c-red)" }}>
+      <div className="text-sm" style={{ color: "var(--c-amber)" }}>
         The scan did not complete{scan.error ? `: ${scan.error}` : "."}
       </div>
     );
@@ -502,7 +502,7 @@ function FindingRow({
           <div className="mt-1 flex items-start gap-1.5 text-[11px]" style={{ color: "var(--c-ink-4)" }}>
             <Check className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
-              Acknowledged by <span className="font-mono">{finding.acknowledgedBy}</span>
+              Acknowledged by {finding.acknowledgedByName ?? "another member"}
               {finding.acknowledgedAt ? ` on ${new Date(finding.acknowledgedAt).toLocaleDateString()}` : ""} —{" "}
               {finding.acknowledgeReason}
             </span>

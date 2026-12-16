@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import {
   changePlansTable,
   db,
@@ -9,6 +9,7 @@ import {
 } from "@workspace/db";
 import { analyzeWorkItem } from "../sequenceService.js";
 import { logger } from "../../lib/logger.js";
+import { getTeamForUser } from "../teamService.js";
 
 /**
  * What the Jira panel is allowed to know about one issue (0043, phase 1).
@@ -62,10 +63,17 @@ const MAX_BLOCKERS = 5;
  */
 async function findWorkItem(
   userId: string,
-  teamId: number | null,
+  activeTeamId: number | null,
   siteUrl: string,
   key: string,
-): Promise<{ id: number; title: string; status: string; projectId: number } | null> {
+): Promise<{
+  id: number;
+  title: string;
+  status: string;
+  projectId: number;
+  projectTeamId: number | null;
+  memberRole: string | null;
+} | null> {
   const rows = await db
     .select({
       id: tasksTable.id,
@@ -73,6 +81,8 @@ async function findWorkItem(
       status: tasksTable.status,
       projectId: tasksTable.projectId,
       plmUrl: tasksTable.plmUrl,
+      projectTeamId: projectsTable.teamId,
+      memberRole: teamMembersTable.role,
     })
     .from(tasksTable)
     .innerJoin(projectsTable, eq(projectsTable.id, tasksTable.projectId))
@@ -91,8 +101,14 @@ async function findWorkItem(
           and(eq(projectsTable.visibility, "team"), eq(teamMembersTable.userId, userId)),
         ),
       ),
-    );
+    )
+    // A stable order, so the same request always picks the same row.
+    .orderBy(asc(tasksTable.id));
 
+  // A person in more than one workspace can see the same Jira key in two
+  // projects. Prefer the one in the workspace they are working in, then the
+  // oldest, so the answer never depends on the database's row order.
+  rows.sort((a, b) => Number(b.projectTeamId === activeTeamId) - Number(a.projectTeamId === activeTeamId));
   // The site comparison happens here rather than in SQL: plm_url is a full
   // browse URL, and parsing a host in Postgres would be fragile where a tiny
   // loop over at most a handful of same-key rows is not.
@@ -101,7 +117,14 @@ async function findWorkItem(
     if (!row.plmUrl) continue;
     try {
       if (new URL(row.plmUrl).hostname.toLowerCase() === host && row.projectId != null) {
-        return { id: row.id, title: row.title, status: row.status, projectId: row.projectId };
+        return {
+          id: row.id,
+          title: row.title,
+          status: row.status,
+          projectId: row.projectId,
+          projectTeamId: row.projectTeamId,
+          memberRole: row.memberRole,
+        };
       }
     } catch {
       // A malformed stored URL is not a match, and not an error either.
@@ -217,15 +240,21 @@ export async function buildIssueView(input: {
 }): Promise<IssueView> {
   const { userId, siteUrl, key, appBaseUrl } = input;
 
-  const [membership] = await db
-    .select({ teamId: teamMembersTable.teamId, role: teamMembersTable.role })
-    .from(teamMembersTable)
-    .where(eq(teamMembersTable.userId, userId));
-  const teamId = membership?.teamId ?? null;
-  const teamRole = membership?.role ?? null;
+  // The workspace the person works in: the same rule the app uses
+  // (getTeamForUser, most recently joined). It was an unordered read of the
+  // first membership row, so a person in two workspaces got whichever the
+  // database returned first.
+  const active = await getTeamForUser(userId);
 
-  const item = await findWorkItem(userId, teamId, siteUrl, key);
+  const item = await findWorkItem(userId, active?.team.id ?? null, siteUrl, key);
   if (!item) return { state: "not_in_kandryn", projectHint: null };
+
+  // The run-order check is judged in the workspace that owns the item, when the
+  // person belongs to it; otherwise (their own personal project) in the
+  // workspace they work in.
+  const inItemTeam = item.projectTeamId != null && item.memberRole != null;
+  const teamId = inItemTeam ? item.projectTeamId : active?.team.id ?? null;
+  const teamRole = inItemTeam ? item.memberRole : active?.role ?? null;
 
   const degraded: string[] = [];
   const [confidence, run, order] = await Promise.all([

@@ -1,3 +1,5 @@
+import type { ScreenState } from "./screenState.js";
+
 /**
  * The change preview (PV-1): what kinds of change a suggestion contains.
  *
@@ -152,11 +154,24 @@ export interface MockupScreen {
   path: string;
   /** Read from the source when an exported name is there. Never guessed. */
   componentName?: string;
-  /** Null when the screen is new in this change. */
+  /**
+   * The screen as it was. Null for a new screen (whatever the model returned),
+   * and for a changed screen whose earlier version could not be drawn. A
+   * removed screen's drawing is here.
+   */
   before: MockupState | null;
   /** True only when every changed file in the screen is a create. Absent on drawings stored before it existed. */
   isNew?: boolean;
-  after: MockupState;
+  /**
+   * Decided by the server from the file operations (`screenState.ts`), never
+   * by the model. Absent on drawings stored before it existed: the viewer
+   * works it out from `isNew` and the change's own file operations.
+   */
+  state?: ScreenState;
+  /** A renamed or moved screen's old path; its Before was drawn from there. */
+  fromPath?: string;
+  /** The screen as this change leaves it. Null exactly when the screen is removed. */
+  after: MockupState | null;
   /** What the drawing had to choose: a conditional branch, a data shape. */
   assumptions: string[];
   /** What could not be read. */
@@ -176,6 +191,11 @@ export interface ScreenMockup {
   contextFiles: string[];
   /** A `services/failureCopy.ts` code. Never a raw error. */
   failure?: { code: string };
+  /**
+   * Drawn before a commit that re-applied this change onto newer code: the
+   * committed screens may differ. Set by the commit, cleared by drawing again.
+   */
+  outdated?: boolean;
 }
 
 export interface UiPreviewDetail {
@@ -196,6 +216,12 @@ export interface BehaviorValue {
   basis: BehaviorBasis;
   /** Why a value is unknown, or a short qualifier. */
   note?: string;
+  /**
+   * Set by Kandryn, never by the reply, on a Before whose row cites only files
+   * this change creates: there was nothing before, so no value is shown,
+   * whatever the agent wrote. The viewer reads it as "New in this change".
+   */
+  newInChange?: boolean;
 }
 
 export interface BehaviorRow {
@@ -255,6 +281,8 @@ export interface BehaviorTable {
   notRead: Array<{ path: string; reason: BehaviorNotReadReason }>;
   /** A `services/failureCopy.ts` code. Never a raw error. */
   failure?: { code: string };
+  /** Prepared before a commit that re-applied this change onto newer code. Cleared by preparing again. */
+  outdated?: boolean;
 }
 
 export interface BehaviorPreviewDetail {

@@ -13,6 +13,8 @@ import {
   NEW_SCREEN_NOTE,
   NOT_APPLICABLE,
   NO_BEFORE_NOTE,
+  NO_VISIBLE_DIFFERENCE_NOTE,
+  REMOVED_SCREEN_NOTE,
   anyMockupDrawing,
   contrastView,
   drawnAtLabel,
@@ -116,10 +118,10 @@ test("contrast reads meets AA at 4.5:1 and below AA under it", () => {
 
 // --- which files make a screen ---
 
-test("components and templates are drawable; stylesheets, deletes and .cshtml are not", () => {
+test("components and templates are drawable, removed ones too; stylesheets and .cshtml are not", () => {
   assert.equal(hasDrawableScreens([tsx]), true);
   assert.equal(hasDrawableScreens([css]), false);
-  assert.equal(hasDrawableScreens([removed]), false);
+  assert.equal(hasDrawableScreens([removed]), true, "a removed screen is drawn as it was");
   assert.equal(hasDrawableScreens([razor]), false);
   assert.equal(hasDrawableScreens([ngScss]), true);
   assert.equal(hasDrawableScreens(null), false);
@@ -436,4 +438,141 @@ test("an old stored drawing with no height hint still renders, at the old defaul
   assert.equal(s.afterHtml, "<div>after</div>");
   assert.equal(s.beforeHtml, "<div>before</div>");
   assert.equal(visibleSide(s, DEFAULT_SIDE), "after");
+});
+
+// --- new, changed and removed screens ---
+
+const created = { path: "eligibility-ui/src/components/ScreeningPage.tsx", op: "create", rule: "ui.component" } as never;
+const readyWith = (uiFiles: never[], screens: unknown[]) => {
+  const s = mockupBlockState({ ...base, uiFiles, mockup: { status: "ready", screens } });
+  assert.equal(s.kind, "ready");
+  return s.kind === "ready" ? s.screens : [];
+};
+
+test("a created screen shows one picture labelled New screen, with no Before even when one was stored", () => {
+  const [v] = readyWith(
+    [created],
+    [
+      {
+        path: "eligibility-ui/src/components/ScreeningPage.tsx",
+        state: "new",
+        isNew: true,
+        before: { bodyHtml: "<main>Screening</main>" },
+        after: { bodyHtml: "<main><h1 data-changed>Screening</h1></main>" },
+        assumptions: [],
+        unreadable: [],
+      },
+    ],
+  );
+  assert.equal(v.state, "new");
+  assert.equal(v.stateLabel, "New screen");
+  assert.equal(v.beforeHtml, null);
+  assert.equal(v.afterHtml, "<main><h1>Screening</h1></main>", "no highlights on a new screen");
+  assert.equal(v.note, NEW_SCREEN_NOTE);
+  assert.equal(NEW_SCREEN_NOTE, "Everything shown is added by this change.");
+  assert.equal(showSideSwitch(v), false, "no Switch");
+  assert.equal(sideBySideOffered(v, 4000), false, "no Side by side");
+  assert.equal(effectiveMode("side_by_side", v, 4000), "switch");
+  assert.equal(visibleSide(v, "before"), "after");
+  assert.equal(sideForKey("ArrowLeft", v), null);
+  assert.deepEqual(screenLayout(v), { showBefore: false, note: NEW_SCREEN_NOTE });
+});
+
+test("a preview stored before this change, with a Before on a created file, renders as New", () => {
+  // No state, no isNew: the stored drawing predates both. The change's own
+  // file operations say the file was created.
+  const [v] = readyWith(
+    [created],
+    [
+      {
+        path: "eligibility-ui/src/components/ScreeningPage.tsx",
+        before: { bodyHtml: "<main>Screening</main>" },
+        after: { bodyHtml: "<main>Screening</main>" },
+        assumptions: [],
+        unreadable: [],
+      },
+    ],
+  );
+  assert.equal(v.state, "new");
+  assert.equal(v.beforeHtml, null);
+  assert.equal(showSideSwitch(v), false);
+});
+
+test("an edited screen with marked changes shows Before and After with highlights", () => {
+  const [v] = readyWith(
+    [tsx],
+    [screen({ state: "changed", before: { bodyHtml: "<p>Total</p>" }, after: { bodyHtml: '<p data-changed="">Total due</p>' } })],
+  );
+  assert.equal(v.stateLabel, "Changed");
+  assert.equal(v.beforeHtml, "<p>Total</p>");
+  assert.equal(v.afterHtml, '<p data-changed="">Total due</p>', "the mark stays for the frame to highlight");
+  assert.equal(v.note, null);
+  assert.equal(showSideSwitch(v), true);
+  assert.equal(sideBySideOffered(v, 1400), true);
+  assert.deepEqual(screenLayout(v), { showBefore: true, note: null });
+});
+
+test("an edited screen drawn the same twice with no marks shows one picture and the no-visible-difference line", () => {
+  const [v] = readyWith(
+    [tsx],
+    [screen({ state: "changed", before: { bodyHtml: "<main>\n  <h1>Screening</h1>\n</main>" }, after: { bodyHtml: "<main><h1>Screening</h1></main>" } })],
+  );
+  assert.equal(v.beforeHtml, null, "never two identical pictures");
+  assert.equal(v.afterHtml, "<main><h1>Screening</h1></main>");
+  assert.equal(v.note, NO_VISIBLE_DIFFERENCE_NOTE);
+  assert.equal(NO_VISIBLE_DIFFERENCE_NOTE, "No visible difference was drawn for this screen. The change may affect behavior only.");
+  assert.equal(showSideSwitch(v), false);
+  assert.equal(sideBySideOffered(v, 4000), false);
+  // The same drawing with a mark is a real difference, and stays a pair.
+  const [marked] = readyWith([tsx], [screen({ before: { bodyHtml: "<p>a</p>" }, after: { bodyHtml: "<p data-changed>a</p>" } })]);
+  assert.equal(showSideSwitch(marked), true);
+});
+
+test("a deleted screen shows Removed, drawn from the file as it was", () => {
+  const [v] = readyWith(
+    [removed],
+    [{ path: "src/pages/Old.tsx", state: "removed", before: { bodyHtml: "<section data-changed>Old</section>", heightPx: 300 }, after: null, assumptions: [], unreadable: [] }],
+  );
+  assert.equal(v.state, "removed");
+  assert.equal(v.stateLabel, "Removed");
+  assert.equal(v.beforeHtml, "<section>Old</section>");
+  assert.equal(v.afterHtml, null);
+  assert.equal(v.note, REMOVED_SCREEN_NOTE);
+  assert.equal(v.docHeight, 300);
+  assert.equal(visibleSide(v, "after"), "before", "the one picture there is");
+  assert.equal(showSideSwitch(v), false);
+  assert.equal(sideForKey("ArrowRight", v), null);
+});
+
+test("a renamed screen shows Changed, with the old path named", () => {
+  const files = [
+    { path: "src/pages/Screening.tsx", op: "delete", rule: "ui.component" },
+    { path: "src/screens/Screening.tsx", op: "create", rule: "ui.component" },
+  ] as never[];
+  const [v] = readyWith(files, [
+    {
+      path: "src/screens/Screening.tsx",
+      state: "changed",
+      fromPath: "src/pages/Screening.tsx",
+      before: { bodyHtml: "<main>Old</main>" },
+      after: { bodyHtml: "<main data-changed>New</main>" },
+      assumptions: [],
+      unreadable: [],
+    },
+  ]);
+  assert.equal(v.stateLabel, "Changed");
+  assert.equal(v.movedFrom, "Moved from src/pages/Screening.tsx");
+  assert.equal(showSideSwitch(v), true);
+  // An older drawing of the same pair, with no stored state, reads Changed from the operations.
+  const [older] = readyWith(files, [
+    { path: "src/screens/Screening.tsx", before: { bodyHtml: "<main>Old</main>" }, after: { bodyHtml: "<main data-changed>New</main>" }, assumptions: [], unreadable: [] },
+  ]);
+  assert.equal(older.state, "changed");
+});
+
+test("a drawing made before a commit re-applied the change reads as outdated", () => {
+  const s = mockupBlockState({ ...base, uiFiles: [tsx], mockup: { status: "ready", screens: [screen()], outdated: true } });
+  assert.equal(s.kind === "ready" && s.outdated, true);
+  const fresh = mockupBlockState({ ...base, uiFiles: [tsx], mockup: { status: "ready", screens: [screen()] } });
+  assert.equal(fresh.kind === "ready" && fresh.outdated, false);
 });

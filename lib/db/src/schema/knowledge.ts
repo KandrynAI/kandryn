@@ -1,7 +1,8 @@
-import { pgTable, serial, integer, text, timestamp, index, unique, uniqueIndex, customType } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, timestamp, index, unique, uniqueIndex, customType, foreignKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+import { projectsTable } from "./projects";
 
 export type KnowledgeDocType = "architecture" | "requirements" | "design" | "other";
 export type KnowledgeSourceStatus = "pending" | "parsing" | "ready" | "failed";
@@ -10,16 +11,19 @@ export type KnowledgeSourceStatus = "pending" | "parsing" | "ready" | "failed";
  * An uploaded project document (0041). The row is the document's identity and
  * state; its TEXT is never stored here — only in `knowledge_chunks`.
  *
- * `project_id` is a plain int (FK declared in SQL only), matching the
- * precedent set by runs.repository_id: the binding is enforced in the
- * database without creating a schema import cycle here.
+ * `project_id` had NO foreign key until 0066, whatever this comment used to
+ * say. 0066 adds `knowledge_sources_project_fk` ON DELETE SET NULL and makes
+ * the column nullable: the row holds the storage path of the uploaded file,
+ * and deleting a project does not remove that file yet, so the row is kept
+ * where the file can still be found. A null project_id means "its project
+ * was deleted"; nothing reads such a row.
  */
 export const knowledgeSourcesTable = pgTable(
   "knowledge_sources",
   {
     id: serial("id").primaryKey(),
     userId: text("user_id").notNull(),
-    projectId: integer("project_id").notNull(),
+    projectId: integer("project_id"),
     docType: text("doc_type").$type<KnowledgeDocType>().notNull(),
     title: text("title").notNull(),
     fileName: text("file_name").notNull(),
@@ -45,6 +49,8 @@ export const knowledgeSourcesTable = pgTable(
     uniqueIndex("knowledge_sources_hash_uq")
       .on(t.projectId, t.contentHash)
       .where(sql`content_hash IS NOT NULL`),
+    foreignKey({ name: "knowledge_sources_project_fk", columns: [t.projectId], foreignColumns: [projectsTable.id] })
+      .onDelete("set null"), // 0066
   ],
 );
 
@@ -74,7 +80,9 @@ export const knowledgeChunksTable = pgTable(
       .notNull()
       .references(() => knowledgeSourcesTable.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull(),
-    projectId: integer("project_id").notNull(),
+    // Nullable since 0066: follows its source, which keeps its row when the
+    // project is deleted (see knowledge_sources above).
+    projectId: integer("project_id"),
     seq: integer("seq").notNull(),
     /** Heading path for md/docx ("Architecture > Billing"), null otherwise. */
     heading: text("heading"),
@@ -92,6 +100,8 @@ export const knowledgeChunksTable = pgTable(
     // down to a sequential scan without any error.
     index("knowledge_chunks_tsv_idx").using("gin", t.tsv),
     unique("knowledge_chunks_source_seq_uq").on(t.sourceId, t.seq),
+    foreignKey({ name: "knowledge_chunks_project_fk", columns: [t.projectId], foreignColumns: [projectsTable.id] })
+      .onDelete("set null"), // 0066
   ],
 );
 

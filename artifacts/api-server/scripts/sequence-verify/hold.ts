@@ -6,6 +6,7 @@ import runsRouter from "../../src/routes/runs.js";
 import sequenceRouter from "../../src/routes/sequence.js";
 import { holdIfOrderChanged } from "../../src/services/sequenceGate.js";
 import { logger } from "../../src/lib/logger.js";
+import { clearTeams, seedWorkspace } from "./fixtures.js";
 
 let pass = 0, fail = 0;
 const t = (n: string, ok: boolean, d = "") => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n}  ${d}`); } };
@@ -23,9 +24,10 @@ const call = async (m: string, p: string, b?: unknown) => {
 async function main() {
   await db.delete(sequenceOverridesTable); await db.delete(sequenceChecksTable);
   await db.delete(workItemLinksTable); await db.delete(runsTable); await db.delete(tasksTable);
-  await db.delete(repositoriesTable); await db.delete(projectsTable); await db.delete(teamsTable);
+  await db.delete(repositoriesTable); await db.delete(projectsTable); await clearTeams();
   const [team] = await db.insert(teamsTable).values({ name: "T", ownerUserId: "u1" }).returning();
   const [proj] = await db.insert(projectsTable).values({ userId: "u1", name: "P", plmProvider: "jira", plmProjectKey: "PAY", teamId: team.id }).returning();
+  await seedWorkspace(team.id, "u1");
   await db.insert(repositoriesTable).values({ userId: "u1", name: "r", provider: "github", url: "https://github.com/o/r", defaultBranch: "main", projectId: proj.id, stackProfile: {} });
   const [A] = await db.insert(tasksTable).values({ userId: "u1", projectId: proj.id, externalId: "PAY-A", source: "jira", type: "task", title: "A" }).returning();
   const [B] = await db.insert(tasksTable).values({ userId: "u1", projectId: proj.id, externalId: "PAY-B", source: "jira", type: "task", title: "B" }).returning();

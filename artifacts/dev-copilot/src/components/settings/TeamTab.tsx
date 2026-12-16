@@ -3,8 +3,8 @@ import { useTeam } from "@/context/TeamContext";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { X, Check, Loader2 } from "lucide-react";
-import { SecretInput, StatusPill, isSecret, tone, GREEN, RED } from "@/components/settings/credentials";
+import { X, Check, Loader2, Copy, Send } from "lucide-react";
+import { SecretInput, StatusPill, isSecret, tone, GREEN, AMBER } from "@/components/settings/credentials";
 import {
   fetchTeamIntegrations,
   setTeamIntegration,
@@ -12,6 +12,8 @@ import {
   fetchInvites,
   createTeamInvite,
   cancelInvite,
+  resendInvite,
+  fetchInviteLink,
   removeTeamMember,
   updateMemberRole,
   updateTeamSettings,
@@ -20,6 +22,20 @@ import {
   type TeamMemberRow,
   type TeamInviteRow,
 } from "@/services/api";
+import { failureOrMessage } from "@/lib/runFailures";
+import { inviteActions, inviteSendToast, inviteStatusLabel } from "@/lib/inviteFlow";
+import { WorkspaceConnections } from "@/components/settings/WorkspaceConnections";
+import { memberActions, memberInitials, memberLabel, memberNote, removeMemberText } from "@/lib/members";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const CRED_GROUPS: { label: string; note: string; testKey: string; fields: { key: string; label: string }[] }[] = [
   // The two groups 0046 moved up from Personal. Agent credentials decide spend,
@@ -40,7 +56,7 @@ const CRED_GROUPS: { label: string; note: string; testKey: string; fields: { key
   },
   {
     label: "Repository access",
-    note: "Commits and pull requests use this unless a member overrides it",
+    note: "Commits and pull requests on this workspace's projects use this",
     testKey: "github",
     fields: [{ key: "GITHUB_TOKEN", label: "Personal Access Token" }],
   },
@@ -104,10 +120,6 @@ const groupLabel: React.CSSProperties = {
   marginBottom: 10,
 };
 
-function initials(id: string): string {
-  return id.replace(/^user_/, "").slice(0, 2).toUpperCase();
-}
-
 function TeamCredField({
   fieldKey,
   label,
@@ -142,6 +154,15 @@ function TeamCredField({
     }
   };
 
+  // A member reads the status and nothing else (TA-3): no field to type into.
+  if (!canEdit) {
+    return (
+      <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+        <span>{label}</span>
+        <StatusPill set={isSet} />
+      </div>
+    );
+  }
   const placeholder = isSet ? "••••••••  (enter a new value to replace)" : "Not set";
   return (
     <div>
@@ -231,17 +252,19 @@ function TeamCredGroup({
         ))}
 
         {testResult && (
-          <div className="flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(testResult.ok ? GREEN : RED)}>
+          <div className="flex items-center gap-2 rounded-md border px-3.5 py-2.5 text-[13px]" style={tone(testResult.ok ? GREEN : AMBER)}>
             {testResult.ok ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />} {testResult.message}
           </div>
         )}
 
-        <div>
-          <Button variant="outline" size="sm" className="h-9" onClick={handleTest} disabled={testing}>
-            {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {testing ? "Testing…" : "Test connection"}
-          </Button>
-        </div>
+        {canEdit && (
+          <div>
+            <Button variant="outline" size="sm" className="h-9" onClick={handleTest} disabled={testing}>
+              {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {testing ? "Testing…" : "Test connection"}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -252,12 +275,17 @@ export default function TeamTab() {
   const { toast } = useToast();
   const [integrations, setIntegrations] = useState<TeamIntegrationRow[]>([]);
   const [members, setMembers] = useState<TeamMemberRow[]>([]);
-  const [invites, setInvites] = useState<TeamInviteRow[]>([]);
+  const [membersState, setMembersState] = useState<"loading" | "ready" | "error">("loading");
+  const [removing, setRemoving] = useState<TeamMemberRow | null>(null);
+  const [invites, setInvites] = useState<TeamInviteRow[] | null>(null);
+  const [invitesError, setInvitesError] = useState(false);
+  const [inviteBusy, setInviteBusy] = useState<number | null>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
   const [sending, setSending] = useState(false);
   const [retentionInput, setRetentionInput] = useState("");
   const [savingRetention, setSavingRetention] = useState(false);
+  const [connectionsKey, setConnectionsKey] = useState(0);
 
   const teamId = team?.id;
 
@@ -271,11 +299,40 @@ export default function TeamTab() {
   };
   const loadMembers = () => {
     if (teamId == null) return;
-    fetchTeamMembers(teamId).then(setMembers).catch(() => {});
+    fetchTeamMembers(teamId)
+      .then((rows) => {
+        setMembers(rows);
+        setMembersState("ready");
+      })
+      .catch(() => setMembersState("error"));
+  };
+  const confirmRemove = async () => {
+    const m = removing;
+    if (!m || teamId == null) return;
+    setRemoving(null);
+    try {
+      await removeTeamMember(teamId, m.userId);
+      // Leaving takes every project of this workspace away at once, so start
+      // again from the top rather than show pages that will now refuse.
+      if (m.isYou) {
+        window.location.assign(import.meta.env.BASE_URL);
+        return;
+      }
+      loadMembers();
+    } catch (err) {
+      toast({
+        title: "Could not remove",
+        description: err instanceof ApiError ? failureOrMessage(err.body, "Try again.") : undefined,
+        variant: "destructive",
+      });
+    }
   };
   const loadInvites = () => {
     if (teamId == null || !isAdmin) return;
-    fetchInvites(teamId).then(setInvites).catch(() => {});
+    setInvitesError(false);
+    fetchInvites(teamId)
+      .then(setInvites)
+      .catch(() => setInvitesError(true));
   };
 
   useEffect(() => {
@@ -293,18 +350,62 @@ export default function TeamTab() {
     if (!email.trim()) return;
     setSending(true);
     try {
-      await createTeamInvite(teamId, email.trim(), role);
-      toast({ title: `Invite sent to ${email.trim()}` });
+      const result = await createTeamInvite(teamId, email.trim(), role);
+      // Saved either way; "Invite sent" only when the email actually went out.
+      const t = inviteSendToast(email.trim(), result, false);
+      toast({ title: t.title, description: t.description });
       setEmail("");
       loadInvites();
     } catch (err) {
       toast({
         title: err instanceof ApiError && err.status === 409 ? "Could not invite" : "Invite failed",
-        description: err instanceof ApiError ? err.message : undefined,
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : undefined,
         variant: "destructive",
       });
     } finally {
       setSending(false);
+    }
+  };
+
+  const resend = async (inv: TeamInviteRow) => {
+    setInviteBusy(inv.id);
+    try {
+      const result = await resendInvite(teamId, inv.id);
+      const t = inviteSendToast(inv.email, result, true);
+      toast({ title: t.title, description: t.description });
+      loadInvites();
+    } catch (err) {
+      toast({
+        title: "Could not resend the invite",
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : undefined,
+        variant: "destructive",
+      });
+      loadInvites();
+    } finally {
+      setInviteBusy(null);
+    }
+  };
+
+  const copyLink = async (inv: TeamInviteRow) => {
+    setInviteBusy(inv.id);
+    try {
+      const { url } = await fetchInviteLink(teamId, inv.id);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast({ title: "Invite link copied", description: `Send it to ${inv.email} only. Anyone with the link can see the invite.` });
+      } catch {
+        // Clipboard blocked (permissions, an insecure context): let the admin copy it by hand.
+        window.prompt("Copy this invite link", url);
+      }
+    } catch (err) {
+      toast({
+        title: "Could not copy the invite link",
+        description: err instanceof ApiError ? failureOrMessage(err.body, err.message) : undefined,
+        variant: "destructive",
+      });
+      loadInvites();
+    } finally {
+      setInviteBusy(null);
     }
   };
 
@@ -353,9 +454,11 @@ export default function TeamTab() {
     <div>
       {!isAdmin && (
         <div className="mb-5 rounded-md border px-3.5 py-2.5 text-[13px]" style={{ color: "var(--c-amber)", background: "var(--c-amber-bg)", borderColor: "var(--c-amber)" }}>
-          Team credentials can only be changed by an admin. Contact your team owner to update these.
+          Only workspace admins can change these. Every project shared with this workspace uses the connections below.
         </div>
       )}
+
+      {isAdmin && <WorkspaceConnections teamId={teamId} refreshKey={connectionsKey} />}
 
       {/* Team credentials */}
       {CRED_GROUPS.map((group) => (
@@ -365,7 +468,10 @@ export default function TeamTab() {
           setKeys={setKeys}
           canEdit={isAdmin}
           teamId={teamId}
-          onSaved={loadIntegrations}
+          onSaved={() => {
+            loadIntegrations();
+            setConnectionsKey((k) => k + 1);
+          }}
         />
       ))}
 
@@ -379,7 +485,7 @@ export default function TeamTab() {
             </span>
           </div>
           <div className="flex flex-col gap-2.5 rounded-md border bg-card p-4">
-            {([
+            {(isAdmin ? ([
               ["bug", "Bug", "Standalone issue on the board (recommended for High/Critical)"],
               ["subtask", "Sub-task", "Child of the original story (recommended for Medium/Low)"],
               ["smart", "Smart", "Bug for High/Critical, Sub-task for Medium/Low (default)"],
@@ -401,6 +507,10 @@ export default function TeamTab() {
                   <span className="block text-[11px] text-muted-foreground">{desc}</span>
                 </span>
               </label>
+            )) : (
+              <span className="text-xs text-foreground">
+                {aegisPref === "bug" ? "Bug" : aegisPref === "subtask" ? "Sub-task" : "Smart"}
+              </span>
             ))}
           </div>
         </div>
@@ -452,57 +562,75 @@ export default function TeamTab() {
       <div style={{ marginBottom: 24 }}>
         <div style={groupLabel}>Team members</div>
         <div className="rounded-md border bg-card overflow-hidden">
+          {membersState === "loading" && members.length === 0 && (
+            <div className="px-4 py-3 text-xs text-muted-foreground">Loading members…</div>
+          )}
+          {membersState === "error" && members.length === 0 && (
+            <div className="flex items-center justify-between px-4 py-3 text-xs text-muted-foreground">
+              <span>The member list could not be loaded.</span>
+              <Button variant="outline" size="sm" className="h-7" onClick={loadMembers}>
+                Try again
+              </Button>
+            </div>
+          )}
           {members.map((m) => {
-            const isOwner = m.userId === team.ownerUserId;
+            const actions = memberActions(m);
+            const note = memberNote(m, isAdmin);
             return (
               <div key={m.id} className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-bold text-muted-foreground">
-                  {initials(m.userId)}
+                  {memberInitials(m.displayName)}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                  {m.userId}
-                  {isOwner && <span className="ml-2 text-[10px] uppercase text-muted-foreground">owner</span>}
+                <span className="min-w-0 flex-1 text-xs text-foreground">
+                  <span className="block truncate">{memberLabel(m)}</span>
+                  {note && <span className="block text-[11px] text-muted-foreground">{note}</span>}
                 </span>
-                {isAdmin && !isOwner ? (
-                  <>
-                    <select
-                      value={m.role}
-                      onChange={async (e) => {
-                        try {
-                          await updateMemberRole(teamId, m.userId, e.target.value as "admin" | "member");
-                          loadMembers();
-                        } catch (err) {
-                          toast({ title: "Could not change role", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
-                        }
-                      }}
-                      className="h-7 rounded-md border bg-background px-2 text-xs"
-                    >
-                      <option value="member">Member</option>
-                      <option value="admin">Admin</option>
-                    </select>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={async () => {
-                        try {
-                          await removeTeamMember(teamId, m.userId);
-                          loadMembers();
-                        } catch (err) {
-                          toast({ title: "Could not remove", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
-                        }
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </>
+                {actions.changeRole ? (
+                  <select
+                    value={m.role}
+                    aria-label={`Role for ${m.displayName}`}
+                    onChange={async (e) => {
+                      try {
+                        await updateMemberRole(teamId, m.userId, e.target.value as "admin" | "member");
+                        loadMembers();
+                      } catch (err) {
+                        toast({
+                          title: "Could not change role",
+                          description: err instanceof ApiError ? failureOrMessage(err.body, "Try again.") : undefined,
+                          variant: "destructive",
+                        });
+                        loadMembers();
+                      }
+                    }}
+                    className="h-7 rounded-md border bg-background px-2 text-xs"
+                  >
+                    <option value="member">Member</option>
+                    <option value="admin">Admin</option>
+                  </select>
                 ) : (
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{m.role}</span>
+                )}
+                {actions.remove && (
+                  <Button variant="outline" size="sm" className="h-7" onClick={() => setRemoving(m)}>
+                    {m.isYou ? "Leave" : "Remove"}
+                  </Button>
                 )}
               </div>
             );
           })}
         </div>
+        <AlertDialog open={removing != null} onOpenChange={(open) => !open && setRemoving(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{removing ? removeMemberText(removing).title : ""}</AlertDialogTitle>
+              <AlertDialogDescription>{removing ? removeMemberText(removing).body : ""}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={confirmRemove}>{removing?.isYou ? "Leave" : "Remove"}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <div className="mt-2 text-xs text-muted-foreground">
           {members.length} member{members.length === 1 ? "" : "s"} · <span className="capitalize">{team.plan}</span> plan
         </div>
@@ -523,19 +651,52 @@ export default function TeamTab() {
             </Button>
           </div>
 
-          {invites.length > 0 && (
+          {invites === null && !invitesError && (
+            <div className="mt-3 text-xs text-muted-foreground">Loading invites…</div>
+          )}
+          {invitesError && (
+            <div className="mt-3 text-xs text-muted-foreground">
+              Invites could not be loaded.{" "}
+              <button className="underline" onClick={loadInvites}>Try again</button>
+            </div>
+          )}
+          {invites !== null && invites.length === 0 && (
+            <div className="mt-3 text-xs text-muted-foreground">No invites yet.</div>
+          )}
+          {invites !== null && invites.length > 0 && (
             <div className="mt-3 rounded-md border bg-card overflow-hidden">
-              {invites.map((inv) => (
-                <div key={inv.id} className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0 text-xs">
-                  <span className="min-w-0 flex-1 truncate">{inv.email}</span>
-                  <span className="uppercase text-muted-foreground">{inv.role}</span>
-                  {inv.acceptedAt ? (
-                    <span className="inline-flex items-center gap-1 text-[var(--c-green)]"><Check className="h-3.5 w-3.5" /> Accepted</span>
-                  ) : (
-                    <>
-                      <span className="text-muted-foreground">Expires {new Date(inv.expiresAt).toLocaleDateString()}</span>
+              {invites.map((inv) => {
+                const actions = inviteActions(inv.status);
+                const busy = inviteBusy === inv.id;
+                return (
+                  <div key={inv.id} className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0 text-xs">
+                    <span className="min-w-0 flex-1 truncate">{inv.email}</span>
+                    <span className="uppercase text-muted-foreground">{inv.role}</span>
+                    {inv.status === "accepted" ? (
+                      <span className="inline-flex items-center gap-1 text-[var(--c-green)]"><Check className="h-3.5 w-3.5" /> {inviteStatusLabel(inv.status)}</span>
+                    ) : inv.status === "expired" ? (
+                      <span className="text-[var(--c-amber)]">{inviteStatusLabel(inv.status)}</span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {inviteStatusLabel(inv.status)} · expires {new Date(inv.expiresAt).toLocaleDateString()}
+                      </span>
+                    )}
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                    {actions.copyLink && (
+                      <button title="Copy invite link" aria-label="Copy invite link" disabled={busy} className="text-muted-foreground hover:text-foreground" onClick={() => copyLink(inv)}>
+                        <Copy className="h-4 w-4" />
+                      </button>
+                    )}
+                    {actions.resend && (
+                      <button title="Resend invite email" aria-label="Resend invite email" disabled={busy} className="text-muted-foreground hover:text-foreground" onClick={() => resend(inv)}>
+                        <Send className="h-4 w-4" />
+                      </button>
+                    )}
+                    {actions.cancel && (
                       <button
                         title="Cancel invite"
+                        aria-label="Cancel invite"
+                        disabled={busy}
                         className="text-muted-foreground hover:text-destructive"
                         onClick={async () => {
                           try {
@@ -546,10 +707,10 @@ export default function TeamTab() {
                       >
                         <X className="h-4 w-4" />
                       </button>
-                    </>
-                  )}
-                </div>
-              ))}
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

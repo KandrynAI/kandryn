@@ -8,10 +8,13 @@ import { logger } from "../lib/logger.js";
  * column — no schema change.
  *
  * The key comes from CONFIG_ENCRYPTION_KEY (32 bytes, base64 or hex). When it is
- * absent, encryption is a graceful no-op (values stored as plaintext) with a
- * one-time warning — so dev/sandbox and not-yet-configured deploys still work;
- * production sets the key. Values are only ever ciphertext at rest; callers
- * always see plaintext. This module NEVER logs a credential value.
+ * absent or invalid, nothing can be stored: `encryptSecret` throws
+ * `CredentialEncryptionUnavailable` and the routes answer with failureCopy's
+ * `credentials_unprotected`. It used to store the value as plaintext with a
+ * warning in the log, which nobody reads at the moment a credential is saved.
+ * Rows stored as plaintext before that change are still READ (legacy), and the
+ * encrypt-configs backfill converts them once a key is set. Callers always see
+ * plaintext. This module NEVER logs a credential value.
  */
 
 const PREFIX = "enc:v1:";
@@ -36,7 +39,7 @@ function warnIfDisabled(): void {
   if (KEY || warned) return;
   warned = true;
   logger.warn(
-    "CONFIG_ENCRYPTION_KEY is unset or invalid — integration credentials are stored UNENCRYPTED at rest. Set a 32-byte key (base64/hex) in production.",
+    "CONFIG_ENCRYPTION_KEY is unset or invalid: credentials cannot be saved, and encrypted ones cannot be read. Set a 32-byte key (base64/hex).",
   );
 }
 
@@ -50,11 +53,25 @@ export function isEncrypted(stored: string): boolean {
   return stored.startsWith(PREFIX);
 }
 
-/** Encrypt a credential for storage. No key or empty string → returned as-is. */
+/** Thrown instead of storing a credential in plaintext. Carries no value. */
+export class CredentialEncryptionUnavailable extends Error {
+  constructor() {
+    super("Credential not stored: CONFIG_ENCRYPTION_KEY is unset or invalid");
+    this.name = "CredentialEncryptionUnavailable";
+  }
+}
+
+/**
+ * Encrypt a credential for storage. An empty string is returned as-is (there
+ * is nothing to protect). With no key it THROWS rather than return plaintext.
+ */
 export function encryptSecret(plaintext: string): string {
-  warnIfDisabled();
-  if (!KEY || plaintext === "") return plaintext;
+  if (plaintext === "") return plaintext;
   if (isEncrypted(plaintext)) return plaintext; // already encrypted — don't double-wrap
+  if (!KEY) {
+    warnIfDisabled();
+    throw new CredentialEncryptionUnavailable();
+  }
   const iv = crypto.randomBytes(IV_LEN);
   const cipher = crypto.createCipheriv(ALGO, KEY, iv);
   const ct = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);

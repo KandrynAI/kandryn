@@ -26,10 +26,9 @@ import type {
 } from "../../../../../shared/types/changePreview.js";
 import { classifyAgentFailure, describeFailure, forKeySource, throwIfDeclined, type FailureCode, type FailureCopy } from "../failureCopy.js";
 import { GitService } from "../gitService.js";
-import { resolveGitCreds } from "../gitToken.js";
 import { thinkingOffFor } from "../modelIds.js";
 import { getModel, onModelError } from "../modelSettings.js";
-import { noModelKeyMessage, resolveModelKey } from "../modelKey.js";
+import { credentialProjectForRun, resolveProjectCredential } from "../projectCredentials.js";
 import { getRunRepository } from "../repoResolver.js";
 import { loadSuggestionFiles } from "../suggestionFiles.js";
 import { buildStyleGuideBlock } from "../uiStyle/styleGuide.js";
@@ -46,6 +45,7 @@ import {
   buildMockupPrompt,
   chooseScreens,
   contextCandidates,
+  deletedMembers,
   emptyMockup,
   fitContext,
   gateMockup,
@@ -154,6 +154,12 @@ export function publicPreviewDetail<T extends { kinds: Array<{ kind: string; det
 
 type RunRow = typeof runsTable.$inferSelect;
 
+/** The key a preview step spends, or why there is none (TA-3). */
+export interface ResolvedKey {
+  key: string | undefined;
+  refusal: FailureCopy | null;
+}
+
 export interface RepoReader {
   fetchFilePaths(): Promise<string[]>;
   fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null>;
@@ -167,7 +173,8 @@ export interface MockupDeps {
   claim: (suggestionId: number, requestedAt: string, redraw: boolean, staleBefore: string) => Promise<boolean>;
   complete: (suggestionId: number, requestedAt: string, record: ScreenMockup) => Promise<boolean>;
   canDraw: (userId: string) => Promise<boolean>;
-  resolveKey: (ownerUserId: string) => Promise<string | undefined>;
+  /** The run's PROJECT's key (TA-3), or the refusal to show the actor. */
+  resolveKey: (run: { userId: string; projectId: number }, actorUserId: string) => Promise<ResolvedKey>;
   loadProfile: (projectId: number, ownerUserId: string) => Promise<Awaited<ReturnType<typeof loadProfileForRun>>>;
   openRepo: (run: RunRow) => Promise<RepoReader | null>;
   callModel: (apiKey: string, prompt: string, timeoutMs: number) => Promise<{ text: string; stopReason: string | null }>;
@@ -212,17 +219,30 @@ export const defaultMockupDeps: MockupDeps = {
       content: f.content,
       diff: f.diff,
       applyStatus: f.applyStatus,
+      sourceBlobSha: f.sourceBlobSha,
     })),
   claim: async (id, requestedAt, redraw, staleBefore) =>
     rowCount(await db.execute(claimMockupSql(id, requestedAt, redraw, staleBefore))) === 1,
   complete: async (id, requestedAt, record) => rowCount(await db.execute(completeMockupSql(id, requestedAt, record))) === 1,
   canDraw: canDrawScreenMockup,
-  resolveKey: async (owner) => (await resolveModelKey(owner, "anthropic")).key,
+  resolveKey: async (run, actorUserId) => {
+    const k = await resolveProjectCredential(
+      await credentialProjectForRun(run),
+      { kind: "model", need: "anthropic" },
+      { userId: actorUserId },
+    );
+    return { key: k.anthropic, refusal: k.refusal };
+  },
   loadProfile: loadProfileForRun,
   openRepo: async (run) => {
     const repo = await getRunRepository(run);
     if (!repo?.url) return null;
-    const creds = await resolveGitCreds(run.userId);
+    // The run's project's own repository connection (TA-3); none, no reader.
+    const creds = await resolveProjectCredential(await credentialProjectForRun(run), {
+      kind: "repository",
+      provider: repo.provider,
+    });
+    if (creds.refusal) return null;
     return GitService.forRepo(repo.id, { githubToken: creds.githubToken, azureReposToken: creds.azureReposToken });
   },
   callModel: callModelDefault,
@@ -275,6 +295,22 @@ async function readText(repo: RepoReader | null, path: string): Promise<string |
   }
 }
 
+/**
+ * A deleted file's earlier version. A delete stores no content, so it is read
+ * from the repository and used only when its sha is the one read at
+ * generation: anything else (gone, changed since, no sha recorded) is not the
+ * file this change removed, and the screen is not drawn from it.
+ */
+export async function readRemoved(repo: RepoReader | null, file: ChangedFile): Promise<string | null> {
+  if (!repo || !file.sourceBlobSha) return null;
+  try {
+    const found = await repo.fetchFileWithSha(file.path);
+    return found && found.sha === file.sourceBlobSha ? found.content : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Draw the screens. Never throws: every failure is a stored status with a failureCopy code. */
 export async function drawMockup(
   run: RunRow,
@@ -299,7 +335,14 @@ export async function drawMockup(
     const sources: ScreenSource[] = [];
     for (const plan of choice.screens) {
       const siblings: Array<{ path: string; content: string }> = [];
-      for (const group of angularSiblings(plan)) {
+      const removed = new Map<string, string>();
+      for (const m of deletedMembers(plan)) {
+        const old = await readRemoved(repo, m.file);
+        if (old !== null) removed.set(m.path, old);
+      }
+      // A removed screen is drawn from its own files as they were; its
+      // siblings in the repository describe nothing this change leaves.
+      for (const group of plan.state === "removed" ? [] : angularSiblings(plan)) {
         for (const p of group) {
           const content = await readText(repo, p);
           if (content !== null) {
@@ -308,7 +351,7 @@ export async function drawMockup(
           }
         }
       }
-      sources.push(screenSource(plan, siblings));
+      sources.push(screenSource(plan, siblings, removed));
     }
 
     // A screen with nothing to draw from is listed, never sent: no call is
@@ -410,7 +453,12 @@ export interface MockupRequest {
   runId: number;
   suggestionId: number;
   userId: string;
-  isAdmin: boolean;
+  /**
+   * Whether the caller works on the run's project (TA-5), decided by the
+   * route through `requireRunWork`'s rule. Anyone else is told the run does
+   * not exist.
+   */
+  mayAct: boolean;
   redraw: boolean;
 }
 
@@ -422,7 +470,7 @@ export interface MockupResponse {
 /**
  * POST /runs/:runId/suggestions/:suggestionId/screen-mockup, minus Express.
  *
- * Owner-only to generate, as Veria is: drawing spends the run owner's key.
+ * Anyone who works on the run's project (TA-5); it spends the project's key.
  * 200 with a stored drawing, 202 while one is being drawn elsewhere, and the
  * drawing itself is awaited here, so the request that claimed it answers 200
  * with the result.
@@ -430,9 +478,7 @@ export interface MockupResponse {
 export async function requestScreenMockup(req: MockupRequest, deps: MockupDeps = defaultMockupDeps): Promise<MockupResponse> {
   const run = await deps.loadRun(req.runId);
   if (!run) return { status: 404, body: { error: "Run not found." } };
-  if (run.userId !== req.userId) {
-    return { status: 403, body: { error: "Only the run owner can draw a screen mockup." } };
-  }
+  if (!req.mayAct) return { status: 404, body: { error: "Run not found." } };
   const suggestion = await deps.loadSuggestion(req.runId, req.suggestionId);
   if (!suggestion) return { status: 404, body: { error: "Suggestion not found." } };
 
@@ -459,9 +505,13 @@ export async function requestScreenMockup(req: MockupRequest, deps: MockupDeps =
   if (!(await deps.canDraw(req.userId))) {
     return { status: 403, body: { error: "Screen mockups are not available for this account." } };
   }
-  // The run owner's key, which is the key this run used. No key, no claim and no call.
-  const apiKey = await deps.resolveKey(run.userId);
-  if (!apiKey) return { status: 424, body: { error: noModelKeyMessage(req.isAdmin) } };
+  // The run's project's key (TA-3), the key this run used. No key, no claim and no call.
+  const resolved = await deps.resolveKey(run, req.userId);
+  const apiKey = resolved.key;
+  if (resolved.refusal || !apiKey) {
+    const failure = resolved.refusal ?? describeFailure("no_credentials");
+    return { status: 424, body: { error: failure.sentence, failure } };
+  }
 
   const requestedAt = now.toISOString();
   const staleBefore = new Date(now.getTime() - DRAWING_STALE_MS).toISOString();

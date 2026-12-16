@@ -357,3 +357,18 @@ test("a run's stored security scan leaves the server normalized: info is an obse
   // A run with no scan is untouched.
   assert.equal("securityScan" in publicRun({ error: null, agentFailures: null }), false);
 });
+
+test("commit_file_changed: plain words, offers Regenerate, and carries no path or patch text", () => {
+  const f = describeFailure("commit_file_changed");
+  assert.equal(f.code, "commit_file_changed");
+  assert.match(f.sentence, /changed or removed in the repository after the run read it/);
+  assert.match(f.sentence, /Nothing was committed/);
+  assert.match(f.action, /^Regenerate/);
+  assert.doesNotMatch(f.sentence + f.action, /sha|search block|moved \(/i);
+});
+
+test("stale_branch: a stored auto-commit refusal reads in plain words, never the raw reason", () => {
+  const f = describeFailure(classifyRunError("The branch changed while this run was in progress. src/a.ts moved (search block not found)."));
+  assert.equal(f.code, "stale_branch");
+  assert.doesNotMatch(f.sentence, /src\/a\.ts|search block/);
+});

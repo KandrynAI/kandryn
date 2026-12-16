@@ -1,10 +1,11 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq, or } from "drizzle-orm";
+import { desc } from "drizzle-orm";
 import { z } from "zod/v4";
-import { db, domainExtractionsTable, projectsTable } from "@workspace/db";
-import { canAdminister } from "../services/resourceAdmin.js";
+import { domainExtractionsTable } from "@workspace/db";
+import { requireProjectAdmin } from "../services/settingsAccess.js";
 import * as audit from "../services/auditService.js";
 import { DomainExtractError, requestExtraction } from "../services/domainExtractService.js";
+import { withPersonNames } from "../services/reportPeople.js";
 
 /**
  * Domain extraction (0052, PR 2b).
@@ -16,37 +17,13 @@ import { DomainExtractError, requestExtraction } from "../services/domainExtract
  * the extraction's progress is in its row and in the logs.
  *
  * Access mirrors the UI style and Knowledge routes rather than inventing a
- * third rule: a project the caller cannot read is 404, never 403, and
- * starting work on one needs `canAdminister`.
+ * third rule: a project the caller cannot read is 404, and starting work on
+ * one is an admin's (TA-3), 403 for a member.
  */
 
 const router: IRouter = Router();
 
 const ProjectParam = z.object({ id: z.coerce.number().int().positive() });
-
-type Actor = { userId: string; teamId: number | null; teamRole: string | null };
-
-const actorOf = (req: { userId: string; teamId?: number | null; teamRole?: string | null }): Actor => ({
-  userId: req.userId,
-  teamId: req.teamId ?? null,
-  teamRole: req.teamRole ?? null,
-});
-
-async function readableProject(actor: Actor, projectId: number) {
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(
-      and(
-        eq(projectsTable.id, projectId),
-        or(
-          eq(projectsTable.userId, actor.userId),
-          and(eq(projectsTable.teamId, actor.teamId ?? -1), eq(projectsTable.visibility, "team")),
-        ),
-      ),
-    );
-  return project ?? null;
-}
 
 // POST /projects/:id/domain/extract — read this project's sources and propose
 // domain statements. Answers 202: the dispatcher does the work.
@@ -56,19 +33,11 @@ router.post("/projects/:id/domain/extract", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const actor = actorOf(req);
-  const project = await readableProject(actor, params.data.id);
-  if (!project) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
-  const canWrite =
-    project.userId === actor.userId ||
-    canAdminister(actor, { ownerUserId: project.userId, teamId: project.teamId });
-  if (!canWrite) {
-    res.status(403).json({ error: "Only a workspace admin can start an extraction." });
-    return;
-  }
+  // An admin of the project's own workspace, or the creator of a project that is not shared (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
+  const actor = { userId: req.userId };
 
   try {
     const extraction = await requestExtraction(project.id, {
@@ -86,7 +55,9 @@ router.post("/projects/:id/domain/extract", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(202).json({ extraction });
+    // The owner's id is not a handle any page needs; the starter is named (TA-8).
+    const { userId: _owner, ...publicExtraction } = extraction;
+    res.status(202).json(await withPersonNames({ extraction: publicExtraction }));
   } catch (err) {
     if (err instanceof DomainExtractError) {
       res.status(err.status).json({ error: err.message });

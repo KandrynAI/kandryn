@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, Link, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { RefreshCw, ExternalLink, Plus, Clock, GitFork, Loader2, Check, X } from "lucide-react";
+import { RefreshCw, ExternalLink, Plus, Clock, GitFork, Loader2, Check, X, Files } from "lucide-react";
 import { RunPanel } from "@/components/runs/RunPanel";
 import { NewItemDialog } from "@/components/workitems/NewItemDialog";
 import { BreakdownDialog } from "@/components/workitems/BreakdownDialog";
@@ -10,6 +10,8 @@ import { WorkItemPanel } from "@/components/board/WorkItemPanel";
 import { RunOrderView } from "@/components/board/RunOrderView";
 import { useTopBarActions } from "@/context/TopBarContext";
 import { useRightPanel } from "@/context/RightPanelContext";
+import { activeRunReason, emptyBoardMessage, projectCaps } from "@/lib/capabilities";
+import { hasOverlaps, overlapTooltip } from "@/lib/runOverlap";
 import {
   fetchProject,
   fetchProjectWorkItems,
@@ -80,6 +82,9 @@ export default function ProjectBoard() {
   const [runOrder, setRunOrder] = useState<{ items: RunOrderItem[]; cycleCount: number } | null>(null);
   const [showOrder, setShowOrder] = useState(false);
   const { open: openRightPanel } = useRightPanel();
+  // What the server will accept from this viewer (TA-1). A workspace member
+  // reads a shared board; only the creator syncs, adds or runs items today.
+  const caps = projectCaps(project);
 
   const loadScheduled = useCallback(() => {
     if (!Number.isFinite(projectId)) return;
@@ -129,7 +134,7 @@ export default function ProjectBoard() {
   useEffect(() => {
     if (!Number.isFinite(projectId)) return;
     let cancelled = false;
-    const loadRuns = () =>
+    const loadRuns = () => {
       fetchRuns({ projectId })
         .then((runs) => {
           if (cancelled) return;
@@ -139,6 +144,23 @@ export default function ProjectBoard() {
           setRunByWorkItem(map);
         })
         .catch(() => {});
+      // The items too, quietly: each carries the run in flight on it and who
+      // started it (TA-5), which is what holds Run for everyone else.
+      fetchProjectWorkItems(projectId)
+        .then((it) => {
+          if (!cancelled) setItems(it);
+        })
+        .catch((err) => {
+          // The viewer can no longer read this project (removed from the
+          // workspace, or the project deleted): take the board off the screen
+          // at once rather than keep showing it (TA-7).
+          if (cancelled || !(err instanceof ApiError) || err.status !== 404) return;
+          setProject(null);
+          setItems(null);
+          setRunByWorkItem(new Map());
+          setError("Project not found.");
+        });
+    };
     loadRuns();
     const iv = setInterval(loadRuns, 5000);
     return () => {
@@ -153,7 +175,7 @@ export default function ProjectBoard() {
       const s = await syncProject(projectId);
       toast({
         title: "Sync complete",
-        description: `${s.created} added, ${s.updated} updated, ${s.unchanged} unchanged${s.conflicts ? `, ${s.conflicts} run(s) canceled` : ""}.`,
+        description: `${s.created} added, ${s.updated} updated, ${s.unchanged} unchanged${s.conflicts ? `, ${s.conflicts} run(s) canceled` : ""}${s.deferred ? `, ${s.deferred} kept as edited during the sync` : ""}.`,
       });
       const it = await fetchProjectWorkItems(projectId);
       setItems(it);
@@ -183,18 +205,22 @@ export default function ProjectBoard() {
     <>
       <Link href={`/p/${projectId}/runs`} className="bm-ghost">Runs</Link>
       <Link href={`/p/${projectId}/settings?tab=knowledge`} className="bm-ghost">Knowledge</Link>
-      <button className="bm-ghost" onClick={onSync} disabled={syncing}>
-        <RefreshCw size={12} className={syncing ? "animate-spin" : ""} />
-        {syncing ? "Syncing…" : "Sync"}
-      </button>
+      {caps.sync && (
+        <button className="bm-ghost" onClick={onSync} disabled={syncing}>
+          <RefreshCw size={12} className={syncing ? "animate-spin" : ""} />
+          {syncing ? "Syncing…" : "Sync"}
+        </button>
+      )}
       <button className="bm-ghost" onClick={() => setShowOrder((v) => !v)}>
         <GitFork size={12} />{showOrder ? "Board" : "Run order"}
       </button>
-      <button className="bm-ghost" onClick={() => setNewItemOpen(true)}>
-        <Plus size={12} />New item
-      </button>
+      {caps.createWorkItem && (
+        <button className="bm-ghost" onClick={() => setNewItemOpen(true)}>
+          <Plus size={12} />New item
+        </button>
+      )}
     </>,
-    [projectId, syncing, showOrder],
+    [projectId, syncing, showOrder, caps.sync, caps.createWorkItem],
   );
 
   if (loading) {
@@ -302,7 +328,7 @@ export default function ProjectBoard() {
                 {colIdx === 0 && all.length === 0 && (
                   <>
                     <p style={{ fontSize: "var(--fs-base)", color: "var(--c-ink-4)", padding: "8px 2px" }}>
-                      No items. Click Sync to load your board.
+                      {emptyBoardMessage(caps)}
                     </p>
                     {/* The one place a first-run reader is offered the guide. Quiet,
                         inline, and only on an empty board: never a modal or a nag. */}
@@ -319,6 +345,9 @@ export default function ProjectBoard() {
                     scheduled={scheduledItems.has(it.id)}
                     waitsOn={waitsOnByItem.get(it.id) ?? []}
                     activeRun={runByWorkItem.get(it.id)}
+                    canAct={caps.actOnWorkItems}
+                    heldReason={activeRunReason(it.activeRun)}
+                    canEdit={caps.editWorkItems}
                     onOpen={() => setSelectedItem(it)}
                     onRun={() => openRun(it, false)}
                     onSchedule={() => openRun(it, true)}
@@ -334,9 +363,10 @@ export default function ProjectBoard() {
       )}
 
       <WorkItemPanel
-        item={selectedItem}
+        item={selectedItem ? (items?.find((i) => i.id === selectedItem.id) ?? selectedItem) : null}
         projectId={projectId}
         onClose={() => setSelectedItem(null)}
+        canAct={caps.actOnWorkItems}
         onRun={(it) => openRun(it, false)}
         onSchedule={(it) => openRun(it, true)}
       />
@@ -420,6 +450,9 @@ function WorkItemCard({
   scheduled,
   waitsOn,
   activeRun,
+  canAct,
+  heldReason,
+  canEdit,
   onOpen,
   onRun,
   onSchedule,
@@ -431,6 +464,12 @@ function WorkItemCard({
   /** Keys of unmet blockers; empty when this item is clear to run. */
   waitsOn: string[];
   activeRun: Run | undefined;
+  /** Run, schedule and retry: every member of a shared project's workspace (TA-5). */
+  canAct: boolean;
+  /** "Running now, started by <name>." while a run is in flight on the item (TA-5). */
+  heldReason: string | null;
+  /** Break down is project work, open to every member (TA-4). */
+  canEdit: boolean;
   onOpen: () => void;
   onRun: () => void;
   onSchedule: () => void;
@@ -438,8 +477,8 @@ function WorkItemCard({
   onViewRun: (runId: number) => void;
 }) {
   // Epics group their children — they aren't run directly, but can be broken down.
-  const runnable = item.itemType !== "epic";
-  const breakable = item.itemType === "epic" || item.itemType === "story";
+  const runnable = item.itemType !== "epic" && canAct;
+  const breakable = (item.itemType === "epic" || item.itemType === "story") && canEdit;
   const typeClass = `bm-type bm-type-${item.itemType}`;
   // Buttons stop propagation so they don't also open the detail panel.
   const stop = (fn: () => void) => (e: React.MouseEvent) => {
@@ -450,7 +489,7 @@ function WorkItemCard({
   const runState = cardRunState(activeRun);
   const securityBlocked = activeRun?.securityGate === "blocked";
   const borderColor =
-    runState === "running" ? "#1a56db" : runState === "completed" ? "#1a7f4b" : runState === "failed" ? "#e11d48" : "transparent";
+    runState === "running" ? "#1a56db" : runState === "completed" ? "#1a7f4b" : runState === "failed" ? "var(--c-amber)" : "transparent";
 
   return (
     <div
@@ -461,7 +500,7 @@ function WorkItemCard({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 5 }}>
         {item.title?.startsWith("[SECURITY]") && (
-          <span title="Aegis security finding" style={{ width: 6, height: 6, borderRadius: 1, background: "var(--c-red)", flexShrink: 0 }} />
+          <span title="Aegis security finding" style={{ width: 6, height: 6, borderRadius: 1, background: "var(--c-amber)", flexShrink: 0 }} />
         )}
         <span className={typeClass}>{item.itemType.replace("_", " ")}</span>
         {item.externalId && (
@@ -485,6 +524,30 @@ function WorkItemCard({
           >
             Waits on {waitsOn[0]}
             {waitsOn.length > 1 ? ` +${waitsOn.length - 1}` : ""}
+          </span>
+        )}
+        {/* This item's runs change files another run on the repository also
+            changes. Amber, information only; the detail is in the panel. */}
+        {hasOverlaps(item.overlaps) && (
+          <span
+            title={overlapTooltip(item.overlaps, item.moreOverlaps)}
+            aria-label={overlapTooltip(item.overlaps, item.moreOverlaps)}
+            style={{
+              marginLeft: waitsOn.length > 0 ? 0 : "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 3,
+              fontSize: "var(--fs-xs)",
+              color: "var(--c-amber)",
+              border: "1px solid var(--c-amber)",
+              background: "var(--c-amber-bg)",
+              borderRadius: 3,
+              padding: "0 4px",
+              flexShrink: 0,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <Files size={10} aria-hidden />Shares files
           </span>
         )}
       </div>
@@ -520,11 +583,11 @@ function WorkItemCard({
           </div>
         ) : runState === "failed" ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 500, color: "#e11d48" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 500, color: "var(--c-amber)" }}>
               <X size={10} strokeWidth={3} />{securityBlocked ? "Security blocked" : "Failed"}
             </span>
             <button onClick={stop(() => activeRun && onViewRun(activeRun.id))} style={{ ...linkBtn, color: "var(--c-ink-4)" }}>View →</button>
-            {runnable && <button onClick={stop(onRun)} style={linkBtn}>Retry</button>}
+            {runnable && <button onClick={stop(onRun)} style={linkBtn} disabled={heldReason != null} title={heldReason ?? undefined}>Retry</button>}
           </div>
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
@@ -535,13 +598,13 @@ function WorkItemCard({
             )}
             {runnable && (
               <>
-                <button className="bm-icon-btn" onClick={stop(onSchedule)} title="Schedule run">
+                <button className="bm-icon-btn" onClick={stop(onSchedule)} title={heldReason ?? "Schedule run"} disabled={heldReason != null}>
                   <Clock size={12} />
                 </button>
-                <button className="bm-run" onClick={stop(onRun)} title="Run agents">Run</button>
+                <button className="bm-run" onClick={stop(onRun)} title={heldReason ?? "Run agents"} disabled={heldReason != null}>Run</button>
               </>
             )}
-            {!runnable && (
+            {item.itemType === "epic" && canAct && (
               <span style={{ fontSize: 11, color: "var(--c-ink-4)", padding: "2px 8px", background: "var(--c-surface)", borderRadius: 4, whiteSpace: "nowrap" }}>
                 Break into stories to run
               </span>
@@ -549,6 +612,10 @@ function WorkItemCard({
           </div>
         )}
       </div>
+
+      {heldReason && (
+        <p role="status" style={{ margin: "6px 0 0", fontSize: "var(--fs-xs)", color: "var(--c-ink-3)" }}>{heldReason}</p>
+      )}
 
       {/* Indeterminate progress bar while a run is in flight. */}
       {runState === "running" && (

@@ -71,6 +71,70 @@ export type FailureCode =
   // The local vulnerability data (SD-1a): a source never loaded, or older than its limit.
   | "security_data_unavailable"
   | "security_data_stale"
+  // Workspace invitations (a person joining, an admin sending): never part of a run.
+  | "invite_not_found"
+  | "invite_used"
+  | "invite_expired"
+  | "invite_email_unverified"
+  | "invite_email_mismatch"
+  | "invite_already_member"
+  | "invite_check_failed"
+  | "invite_unavailable"
+  | "invite_email_failed"
+  // Saving a credential on a deployment that cannot encrypt it.
+  | "credentials_unprotected"
+  // A connection a project needs is not set up (TA-3). A shared project uses
+  // its workspace's connection and nothing else; the _admin variant is what
+  // an admin of that workspace is told, the plain one what everyone else is.
+  | "workspace_model_missing"
+  | "workspace_model_missing_admin"
+  | "workspace_repository_missing"
+  | "workspace_repository_missing_admin"
+  | "workspace_tracker_missing"
+  | "workspace_tracker_missing_admin"
+  | "workspace_documentation_missing"
+  | "workspace_documentation_missing_admin"
+  | "personal_connection_missing"
+  // Moving an admin's own connection to the workspace (TA-3).
+  | "connection_move_nothing"
+  | "connection_move_exists"
+  // A workspace or project setting a member tried to change (TA-3).
+  | "admin_only"
+  // Two people on one run or one item (TA-5).
+  | "run_active"
+  | "action_busy"
+  | "cancel_not_allowed"
+  | "already_committed"
+  | "run_not_ready"
+  // A commit refused because a file it edits changed after the run read it.
+  | "commit_file_changed"
+  // A commit refused because a file it creates now exists.
+  | "commit_create_exists"
+  // A commit refused because the default branch moved while it was prepared.
+  | "commit_head_moved"
+  // A scheduled run held at dispatch, and a decided run nobody started.
+  | "held_item_busy"
+  | "held_starter_left"
+  | "decision_never_started"
+  // Deleting a project and managing members (TA-7).
+  | "project_name_mismatch"
+  | "project_run_in_flight"
+  | "project_documents_storage"
+  | "project_documents_not_removed"
+  | "last_admin"
+  | "member_not_found"
+  // TA-8: deleting, personal projects, legacy flow, workspace switcher.
+  | "project_deleting"
+  | "project_delete_in_progress"
+  | "project_move_not_allowed"
+  | "project_move_already_shared"
+  | "project_move_missing_connection"
+  | "project_move_duplicate"
+  | "legacy_task_flow_retired"
+  | "workspace_not_member"
+  // The global error handler's answer to anything unexpected.
+  | "server_error"
+  | "request_failed"
   // The dependency inventory (SD-1b): why a snapshot is failed or partial as a whole.
   | "dependency_read_failed"
   | "dependency_tree_unreadable"
@@ -172,7 +236,7 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     action: "Update the Git token in Settings, then re-run.",
   },
   stale_branch: {
-    sentence: "The branch changed while this run was in progress.",
+    sentence: "A file this change edits was changed in the repository after the run read it, so the change could not be committed.",
     action: RERUN,
   },
   run_timed_out: {
@@ -275,6 +339,207 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "Vulnerability data is older than usual. Recent advisories may be missing.",
     action: "Kandryn retries automatically.",
   },
+  invite_not_found: {
+    sentence: "This invite link is not valid.",
+    action: "Ask the person who invited you to send the invite again.",
+  },
+  invite_used: {
+    sentence: "This invite has already been used.",
+    action: "Sign in with the account that accepted it, or ask for a new invite.",
+  },
+  invite_expired: {
+    sentence: "This invite has expired.",
+    action: "Ask the person who invited you to send it again.",
+  },
+  invite_email_unverified: {
+    sentence: "Your account has no verified email address yet.",
+    action: "Verify your email address, then open the invite again.",
+  },
+  invite_email_mismatch: {
+    sentence: "This invite was sent to a different email address than the one on your account.",
+    action: "Sign in with the address the invite was sent to, or ask for an invite to this one.",
+  },
+  invite_already_member: {
+    sentence: "You are already a member of this workspace.",
+    action: "Go to your dashboard.",
+  },
+  invite_check_failed: {
+    sentence: "Kandryn could not check this invite just now.",
+    action: "Try again in a moment.",
+  },
+  // The signed-out landing page's one message for a link that is unknown,
+  // used or expired. One sentence for all three, so the page says nothing
+  // about whether a workspace sits behind the link.
+  invite_unavailable: {
+    sentence: "This invite link cannot be used.",
+    action: "Ask the person who invited you to send a new invite.",
+  },
+  invite_email_failed: {
+    sentence: "The invite was saved, but the email could not be sent.",
+    action: "Copy the invite link and send it yourself, or resend the email from the invite list.",
+  },
+  credentials_unprotected: {
+    sentence: "Credentials cannot be saved: this deployment is not set up to encrypt them.",
+    action: "Ask your Kandryn administrator to finish the encryption setup, then save again.",
+  },
+  workspace_model_missing: {
+    sentence: "This workspace has no agent credentials connected.",
+    action: "Ask a workspace admin to connect them in Settings, Workspace, Agents.",
+  },
+  workspace_model_missing_admin: {
+    sentence: "This workspace has no agent credentials connected.",
+    action: "Connect them in Settings, Workspace, Agents.",
+  },
+  workspace_repository_missing: {
+    sentence: "This workspace has no repository access connected for this repository.",
+    action: "Ask a workspace admin to connect it in Settings, Workspace, Repository access.",
+  },
+  workspace_repository_missing_admin: {
+    sentence: "This workspace has no repository access connected for this repository.",
+    action: "Connect it in Settings, Workspace, Repository access.",
+  },
+  workspace_tracker_missing: {
+    sentence: "This workspace has not connected the tracker this project uses.",
+    action: "Ask a workspace admin to connect it in Settings, Workspace, under Jira or Azure DevOps.",
+  },
+  workspace_tracker_missing_admin: {
+    sentence: "This workspace has not connected the tracker this project uses.",
+    action: "Connect it in Settings, Workspace, under Jira or Azure DevOps.",
+  },
+  workspace_documentation_missing: {
+    sentence: "This workspace has not connected that documentation tool.",
+    action: "Ask a workspace admin to connect it in Settings, Workspace, under Confluence or Notion.",
+  },
+  workspace_documentation_missing_admin: {
+    sentence: "This workspace has not connected that documentation tool.",
+    action: "Connect it in Settings, Workspace, under Confluence or Notion.",
+  },
+  personal_connection_missing: {
+    sentence: "This project is not shared with a workspace, and the connection it needs is not set up.",
+    action: "Add it in Settings, My account.",
+  },
+  connection_move_nothing: {
+    sentence: "You have no complete connection of that kind saved under My account.",
+    action: "Paste the credential into the workspace's own field in Settings, Workspace instead.",
+  },
+  connection_move_exists: {
+    sentence: "This workspace already has that connection.",
+    action: "To change it, enter the new credential in the workspace's own field in Settings, Workspace.",
+  },
+  admin_only: {
+    sentence: "Only an admin of this workspace can change this setting.",
+    action: "Ask a workspace admin to make the change.",
+  },
+  run_active: {
+    sentence: "This item is running now.",
+    action: "Wait for that run to finish, then start another.",
+  },
+  action_busy: {
+    sentence: "Someone else is doing this now.",
+    action: "Wait for them to finish, then try again.",
+  },
+  cancel_not_allowed: {
+    sentence: "Only the person who started this run, or a workspace admin, can cancel it.",
+    action: "Ask them to cancel it.",
+  },
+  already_committed: {
+    sentence: "This run has already been committed.",
+    action: "Open its pull request.",
+  },
+  run_not_ready: {
+    sentence: "This run is still working, so that cannot be done yet.",
+    action: "Wait for it to finish, then try again.",
+  },
+  commit_file_changed: {
+    sentence:
+      "A file this change edits was changed or removed in the repository after the run read it, and the edit no longer fits. Nothing was committed.",
+    action: "Regenerate to build the change against the latest code.",
+  },
+  commit_create_exists: {
+    sentence:
+      "A file this change creates now exists in the repository, and committing would overwrite it. Nothing was committed.",
+    action: "Regenerate to build the change against the latest code.",
+  },
+  commit_head_moved: {
+    sentence: "The default branch changed while this commit was being prepared, so nothing was written.",
+    action: "Commit again to use the latest code.",
+  },
+  held_item_busy: {
+    sentence: "Held: another run on this item was already in progress when this one was due, so it did not start.",
+    action: "Start it again once that run has finished.",
+  },
+  held_starter_left: {
+    sentence: "Held: the person who scheduled this run is no longer in this project's workspace, so it did not start.",
+    action: "A member of the workspace can run the item again.",
+  },
+  decision_never_started: {
+    sentence: "This run's plan was approved or edited, but the run never started.",
+    action: RERUN,
+  },
+  project_name_mismatch: {
+    sentence: "The name typed does not match this project's name, so nothing was deleted.",
+    action: "Type the project's name exactly as shown, then delete again.",
+  },
+  project_run_in_flight: {
+    sentence: "A run on this project is in progress, so the project was not deleted.",
+    action: "Wait for the run to finish or cancel it, then delete again.",
+  },
+  project_documents_storage: {
+    sentence: "This project has uploaded documents and document storage is not set up, so they cannot be removed. Nothing was deleted.",
+    action: "Ask the person who runs this deployment to set up document storage, then delete again.",
+  },
+  project_documents_not_removed: {
+    sentence: "Kandryn could not remove this project's uploaded documents from storage, so the project was not deleted.",
+    action: "Try again. Documents already removed stay removed, and the rest are kept until the delete completes.",
+  },
+  project_deleting: {
+    sentence: "This project is being deleted, so no run can start on it.",
+    action: "If the delete does not finish, the project can be used again in a few minutes.",
+  },
+  project_delete_in_progress: {
+    sentence: "This project is already being deleted.",
+    action: "Wait a few minutes, then refresh the page.",
+  },
+  project_move_not_allowed: {
+    sentence: "Only the person who created this personal project can move it, and only into a workspace where they are an admin.",
+    action: "Ask the person who created it to move it.",
+  },
+  project_move_already_shared: {
+    sentence: "This project already belongs to a workspace.",
+    action: "Nothing to move.",
+  },
+  project_move_missing_connection: {
+    sentence: "This workspace is missing a connection the project needs, so the project was not moved.",
+    action: "Connect it in Settings, Workspace, then move the project again.",
+  },
+  project_move_duplicate: {
+    sentence: "This workspace already has a project for the same tracker project, so this one was not moved.",
+    action: "Open the workspace's project instead, or delete this personal one.",
+  },
+  legacy_task_flow_retired: {
+    sentence: "The old single-task flow is closed. Your tasks are still there to read, but they can no longer be changed or committed from here.",
+    action: "Create a project and run the work from its board.",
+  },
+  workspace_not_member: {
+    sentence: "You are not a member of that workspace.",
+    action: "Choose one of the workspaces listed.",
+  },
+  last_admin: {
+    sentence: "This person is the workspace's last admin, so they cannot be removed or made a member.",
+    action: "Make another member an admin first.",
+  },
+  member_not_found: {
+    sentence: "That person is not a member of this workspace.",
+    action: "Reload the member list.",
+  },
+  server_error: {
+    sentence: "Something went wrong on our side and the request did not complete.",
+    action: "Try again. If it keeps happening, contact support with the reference shown.",
+  },
+  request_failed: {
+    sentence: "This request could not be completed.",
+    action: "Check what was entered and try again. If it keeps happening, contact support with the reference shown.",
+  },
   dependency_read_failed: {
     sentence: "The dependency files could not be read.",
     action: "Kandryn tries again on its next refresh, or read them again now.",
@@ -297,7 +562,43 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   },
 };
 
+/**
+ * The two refusals that name a person (TA-5). The name is a display name from
+ * Clerk (`displayNameOf`), never an email address; everything around it is
+ * fixed text.
+ */
+export function runActiveFailure(name: string): FailureCopy {
+  return { code: "run_active", sentence: `Running now, started by ${name}.`, action: FAILURE_COPY.run_active.action };
+}
+
+/** A scheduled run on the item counts as active from 15 minutes before its time. */
+export function runScheduledSoonFailure(name: string): FailureCopy {
+  return {
+    code: "run_active",
+    sentence: `A run on this item, scheduled by ${name}, starts within 15 minutes.`,
+    action: "Wait for that run to finish, or cancel it, then start another.",
+  };
+}
+
+export function actionBusyFailure(name: string): FailureCopy {
+  return { code: "action_busy", sentence: `${name} is doing this now.`, action: FAILURE_COPY.action_busy.action };
+}
+
 export const FAILURE_CODES = Object.keys(FAILURE_COPY) as FailureCode[];
+
+/**
+ * The refusals a run can stop on for a missing connection (TA-3). A run stores
+ * the sentence as its error, and reads back as the member wording: the run
+ * page is read by everyone on the project, and that wording also names where
+ * an admin connects it.
+ */
+const CONNECTION_MISSING_CODES: FailureCode[] = [
+  "workspace_model_missing",
+  "workspace_repository_missing",
+  "workspace_tracker_missing",
+  "workspace_documentation_missing",
+  "personal_connection_missing",
+];
 
 export function isFailureCode(value: unknown): value is FailureCode {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(FAILURE_COPY, value);
@@ -517,10 +818,20 @@ export function classifyRunError(error: unknown): FailureCode {
   if (msg.startsWith("Repository needs reconfiguration")) return "repo_unconfigured";
   if (msg.startsWith("Kandryn could not read")) return "repo_unreadable";
   if (msg.startsWith("The branch changed while this run was in progress")) return "stale_branch";
+  // An auto commit stores these two sentences as the run's error.
+  if (msg.startsWith(FAILURE_COPY.commit_create_exists.sentence)) return "commit_create_exists";
+  if (msg.startsWith(FAILURE_COPY.commit_head_moved.sentence)) return "commit_head_moved";
+  // Written by the dispatcher (scheduledDispatch.ts and its release sweep).
+  if (msg.startsWith(FAILURE_COPY.held_item_busy.sentence)) return "held_item_busy";
+  if (msg.startsWith(FAILURE_COPY.held_starter_left.sentence)) return "held_starter_left";
+  if (msg.startsWith(FAILURE_COPY.decision_never_started.sentence)) return "decision_never_started";
   if (msg.startsWith("Run timed out")) return "run_timed_out";
   if (msg.startsWith("Run was never started")) return "never_started";
   if (msg.startsWith("Item closed in")) return "item_closed";
   if (/^No (GitHub|Azure Repos|Git)[\w ]* credentials are available/i.test(msg)) return "git_no_credentials";
+  for (const code of CONNECTION_MISSING_CODES) {
+    if (msg.startsWith(FAILURE_COPY[code].sentence)) return code;
+  }
   if (/bad credentials|401 unauthorized|authentication failed/i.test(msg)) return "git_auth";
   return classifyAgentFailure(msg);
 }
@@ -571,11 +882,14 @@ export function publicAgentFailures(value: unknown, keySource?: string | null): 
  */
 export function publicRun<T extends { error?: string | null; agentFailures?: unknown; agentKeySource?: string | null }>(
   run: T,
-): Omit<T, "error" | "agentFailures"> & {
+): Omit<T, "error" | "agentFailures" | "approvedByUserId"> & {
   error: string | null;
   failure: FailureCopy | null;
   agentFailures: PublicAgentFailure[] | null;
 } {
+  // Who approved a parked plan is shown by name (TA-8, GET /runs/:id adds
+  // `approvedByName`); the user id is not a handle any page needs.
+  const { approvedByUserId: _approver, ...withoutApprover } = run as T & { approvedByUserId?: unknown };
   const failure = run.error ? describeFailure(forKeySource(classifyRunError(run.error), run.agentKeySource)) : null;
   const stored = (run as { securityScan?: unknown }).securityScan;
   const securityScan =
@@ -586,7 +900,7 @@ export function publicRun<T extends { error?: string | null; agentFailures?: unk
         })()
       : {};
   return {
-    ...run,
+    ...(withoutApprover as unknown as Omit<T, "error" | "agentFailures" | "approvedByUserId">),
     ...securityScan,
     error: failure ? failure.sentence : null,
     failure,

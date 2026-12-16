@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Search, X } from "lucide-react";
 import { useActiveProject } from "@/context/ActiveProjectContext";
-import { HELP_INTRO, HELP_SECTIONS, QUICK_START, type HelpSection } from "@/help/content";
+import { HELP_INTRO, HELP_SECTIONS, QUICK_START, nobodyCanRows, roleTableRows, type HelpSection } from "@/help/content";
 import { filterSections, isRedirectedHref, resolveHref } from "@/help/filter";
 
 /**
@@ -261,6 +261,29 @@ function Section({
             ))}
           </tbody>
         </table>
+      )}
+
+      {section.roleTable && (
+        <>
+          <table className="hp-table">
+            <thead>
+              <tr><th>What</th><th>Member</th><th>Admin</th></tr>
+            </thead>
+            <tbody>
+              {roleTableRows().map((r) => (
+                <tr key={r.action}>
+                  <td>{r.action}</td>
+                  <td>{r.member}</td>
+                  <td>{r.admin}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="hp-text" style={{ marginTop: 12 }}><b>Nobody can:</b></p>
+          <ul className="hp-steps">
+            {nobodyCanRows().map((n) => <li key={n}>{n}</li>)}
+          </ul>
+        </>
       )}
 
       {section.terms && (

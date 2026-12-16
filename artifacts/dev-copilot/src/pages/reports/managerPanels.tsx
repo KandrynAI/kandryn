@@ -50,7 +50,7 @@ export function PlanAcceptancePanel({ days, projectId }: { days: number; project
                     alignItems: "center",
                     gap: 3,
                     fontSize: "var(--fs-sm)",
-                    color: data.delta > 0 ? "var(--c-green)" : data.delta < 0 ? "var(--c-red)" : "var(--c-ink-4)",
+                    color: data.delta > 0 ? "var(--c-green)" : data.delta < 0 ? "var(--c-amber)" : "var(--c-ink-4)",
                     paddingBottom: 4,
                   }}
                 >
@@ -81,7 +81,7 @@ export function PlanAcceptancePanel({ days, projectId }: { days: number; project
 // How well retrieval served the planner. Two views: planner coverage (over all
 // planned files — has data on real runs) and hand-added files (empty until users
 // edit plans). Each category carries its actionable meaning, not a raw boolean.
-function AttrBar({ count, denom, tone, label, hint }: { count: number; denom: number; tone: "teal" | "amber" | "red"; label: string; hint: string }) {
+function AttrBar({ count, denom, tone, label, hint }: { count: number; denom: number; tone: "teal" | "amber"; label: string; hint: string }) {
   const bg = tone === "teal" ? "var(--accent-blue)" : `var(--c-${tone})`;
   return (
     <div style={{ padding: "8px 14px" }}>
@@ -125,7 +125,7 @@ export function RetrievalAttributionPanel({ days, projectId }: { days: number; p
             ) : (
               <>
                 <AttrBar count={data.planner.inCandidates} denom={plannerTotal} tone="teal" label="In candidates" hint="Retrieval surfaced the file the planner edited." />
-                <AttrBar count={data.planner.missed} denom={plannerTotal} tone="red" label="Retrieval miss — edited anyway" hint="The planner edited an existing file retrieval never surfaced — fix retrieval." />
+                <AttrBar count={data.planner.missed} denom={plannerTotal} tone="amber" label="Retrieval miss — edited anyway" hint="The planner edited an existing file retrieval never surfaced — fix retrieval." />
               </>
             )}
             {data.planner.creates > 0 && (
@@ -143,7 +143,7 @@ export function RetrievalAttributionPanel({ days, projectId }: { days: number; p
             ) : (
               <>
                 <AttrBar count={data.manual.found} denom={manualTotal} tone="amber" label="Retrieval found it, planner chose badly" hint="The path was in candidates — fix the planner prompt." />
-                <AttrBar count={data.manual.missed} denom={manualTotal} tone="red" label="Retrieval never found it" hint="The path wasn't retrieved at all — fix retrieval." />
+                <AttrBar count={data.manual.missed} denom={manualTotal} tone="amber" label="Retrieval never found it" hint="The path wasn't retrieved at all — fix retrieval." />
                 {data.manual.topPaths.length > 0 && (
                   <div style={{ marginTop: 4 }}>
                     <div style={{ padding: "6px 14px 2px", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-ink-4)" }}>
@@ -204,7 +204,7 @@ export function CoherencePanel({ days, projectId }: { days: number; projectId?: 
                     alignItems: "center",
                     gap: 3,
                     fontSize: "var(--fs-sm)",
-                    color: data.delta > 0 ? "var(--c-green)" : data.delta < 0 ? "var(--c-red)" : "var(--c-ink-4)",
+                    color: data.delta > 0 ? "var(--c-green)" : data.delta < 0 ? "var(--c-amber)" : "var(--c-ink-4)",
                     paddingBottom: 4,
                   }}
                 >
@@ -216,7 +216,7 @@ export function CoherencePanel({ days, projectId }: { days: number; projectId?: 
             <div style={{ marginTop: 12, fontSize: "var(--fs-sm)", color: "var(--c-ink-3)" }}>
               <b style={{ color: "var(--c-green)" }}>{data.passed}</b> passed ·{" "}
               <b style={{ color: "var(--c-amber)" }}>{data.warnings}</b> warnings ·{" "}
-              <b style={{ color: "var(--c-red)" }}>{data.failed}</b> failed
+              <b style={{ color: "var(--c-amber)" }}>{data.failed}</b> failed
               <span style={{ color: "var(--c-ink-4)" }}> of {data.total} C# suggestions</span>
             </div>
           </div>
@@ -386,7 +386,7 @@ function DeltaBadge({ delta, unit, invert }: { delta: number | null; unit: strin
   const good = invert ? delta < 0 : delta > 0;
   const bad = invert ? delta > 0 : delta < 0;
   return (
-    <div style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--fs-sm)", color: good ? "var(--c-green)" : bad ? "var(--c-red)" : "var(--c-ink-4)", paddingBottom: 4 }}>
+    <div style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--fs-sm)", color: good ? "var(--c-green)" : bad ? "var(--c-amber)" : "var(--c-ink-4)", paddingBottom: 4 }}>
       {delta > 0 ? <ArrowUpRight size={14} /> : delta < 0 ? <ArrowDownRight size={14} /> : null}
       {Math.abs(delta)}{unit} vs. prior
     </div>
@@ -490,7 +490,7 @@ export function SecurityPosturePanel({ days, projectId }: { days: number; projec
               ))}
             </div>
             <div style={{ marginTop: 12, fontSize: "var(--fs-sm)", color: "var(--c-ink-3)" }}>
-              <b style={{ color: data.gateBlocked > 0 ? "var(--c-red)" : "var(--c-ink)" }}>{data.gateBlocked}</b> gate-blocked run{data.gateBlocked === 1 ? "" : "s"}
+              <b style={{ color: data.gateBlocked > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>{data.gateBlocked}</b> gate-blocked run{data.gateBlocked === 1 ? "" : "s"}
               <span style={{ color: "var(--c-ink-4)" }}> · {data.total} findings across {data.scannedRuns} scanned run{data.scannedRuns === 1 ? "" : "s"}</span>
             </div>
             {data.byOrigin && data.total > 0 && (
@@ -504,30 +504,34 @@ export function SecurityPosturePanel({ days, projectId }: { days: number; projec
             {/* Override rate (0034). A block that was waved through is still a
                 block — `gateBlocked` counts what Aegis decided, so overriding
                 one never quietly removes it from the denominator. */}
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--c-border)" }}>
-              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
-                <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-ink-4)" }}>Override rate</span>
-                <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-lg)", fontWeight: 600, color: data.overrides > 0 ? "var(--c-red)" : "var(--c-ink)" }}>
-                  {data.overrideRate != null ? `${data.overrideRate}%` : "—"}
-                </span>
+            {/* Override figures go only to a viewer who administers every
+                project in scope (TA-6); the server sends null otherwise. */}
+            {data.overrides != null && data.overrideTrend != null && ((overrides, overrideTrend) => (
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--c-border)" }}>
+                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
+                  <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-ink-4)" }}>Override rate</span>
+                  <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-lg)", fontWeight: 600, color: overrides > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>
+                    {data.overrideRate != null ? `${data.overrideRate}%` : "—"}
+                  </span>
+                </div>
+                {data.gateBlocked > 0 ? (
+                  <>
+                    <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4 }}>
+                      <b style={{ color: overrides > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>{overrides}</b> of {data.gateBlocked} blocked run
+                      {data.gateBlocked === 1 ? "" : "s"} cleared by an admin override.
+                    </div>
+                    <TrendBars
+                      points={overrideTrend.map((t) => ({ label: `${t.label} · ${t.overrides} of ${t.blocked} blocked`, value: t.rate }))}
+                      color="var(--c-amber)"
+                      scaleMax={100}
+                      format={(v) => `${v}% overridden`}
+                    />
+                  </>
+                ) : (
+                  <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", marginTop: 4 }}>No gate blocks in this window, so nothing to override.</div>
+                )}
               </div>
-              {data.gateBlocked > 0 ? (
-                <>
-                  <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4 }}>
-                    <b style={{ color: data.overrides > 0 ? "var(--c-red)" : "var(--c-ink)" }}>{data.overrides}</b> of {data.gateBlocked} blocked run
-                    {data.gateBlocked === 1 ? "" : "s"} cleared by an admin override.
-                  </div>
-                  <TrendBars
-                    points={data.overrideTrend.map((t) => ({ label: `${t.label} · ${t.overrides} of ${t.blocked} blocked`, value: t.rate }))}
-                    color="var(--c-red)"
-                    scaleMax={100}
-                    format={(v) => `${v}% overridden`}
-                  />
-                </>
-              ) : (
-                <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-4)", marginTop: 4 }}>No gate blocks in this window, so nothing to override.</div>
-              )}
-            </div>
+            ))(data.overrides, data.overrideTrend)}
 
             {/* Baseline findings (0035), reported beside the gate numbers and
                 never added into them. Everything above is about changes stopped
@@ -545,7 +549,7 @@ export function SecurityPosturePanel({ days, projectId }: { days: number; projec
                 </div>
               ) : (
                 <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4, lineHeight: 1.6 }}>
-                  <b style={{ color: data.baseline.criticalCount > 0 ? "var(--c-red)" : "var(--c-ink)" }}>{data.baseline.criticalCount}</b> critical
+                  <b style={{ color: data.baseline.criticalCount > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>{data.baseline.criticalCount}</b> critical
                   {" · "}
                   <b style={{ color: data.baseline.highCount > 0 ? "var(--c-amber)" : "var(--c-ink)" }}>{data.baseline.highCount}</b> high
                   {" across "}

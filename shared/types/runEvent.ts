@@ -103,6 +103,21 @@ export const RUN_FAILURE_REASONS = [
   "repo_unconfigured",
   "work_item_missing",
   "git_auth",
+  "commit_create_exists",
+  "commit_head_moved",
+  // TA-6: what fell through to "see the run error" before.
+  "repo_unreadable",
+  "connection_missing",
+  "git_no_credentials",
+  "git_refused",
+  "model_failed",
+  "database_error",
+  // Written by the dispatcher, which records no other event for the run.
+  "held_item_busy",
+  "held_starter_left",
+  "decision_never_started",
+  "never_started",
+  "run_timed_out",
   "unknown",
 ] as const;
 export type RunFailureReason = (typeof RUN_FAILURE_REASONS)[number];

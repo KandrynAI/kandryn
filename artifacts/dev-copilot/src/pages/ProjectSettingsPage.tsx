@@ -8,6 +8,7 @@ import {
   updateProject,
   deleteProject,
   fetchRepositories,
+  moveProjectToWorkspace,
   ApiError,
   type Project,
   type Repository,
@@ -16,6 +17,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { ACTIVE_PROJECT_KEY } from "@/lib/activeProject";
+import { projectCaps } from "@/lib/capabilities";
+import { failureOrMessage } from "@/lib/runFailures";
+import { useTeam } from "@/context/TeamContext";
+import { missingConnectionNames, moveOffer, PERSONAL_LABEL } from "@/lib/workspaceView";
+import { deleteNameMatches, DELETE_IN_FLIGHT_NOTE, DELETE_KEEPS, DELETE_REMOVES } from "@/lib/projectDelete";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const groupLabel = "mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
@@ -47,7 +61,12 @@ export default function ProjectSettingsPage() {
   const [savingModels, setSavingModels] = useState(false);
   const [savingSoD, setSavingSoD] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { team, isAdmin } = useTeam();
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState<{ line: string; missing: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [typedName, setTypedName] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -130,17 +149,53 @@ export default function ProjectSettingsPage() {
     }
   };
 
-  const doDelete = async () => {
-    setDeleting(true);
+  // Move a personal project into the active workspace (TA-8). The server
+  // decides; a refusal shows its sentence and, when connections are missing,
+  // which ones, in words.
+  const doMove = async (teamId: number) => {
+    setMoving(true);
+    setMoveError(null);
     try {
-      await deleteProject(projectId);
+      await moveProjectToWorkspace(projectId, teamId);
+      setProject(await fetchProject(projectId));
+      toast({ title: "Project moved into the workspace" });
+    } catch (err) {
+      const body = err instanceof ApiError ? err.body : null;
+      setMoveError({
+        line: failureOrMessage(body, "The project was not moved. Try again."),
+        missing: missingConnectionNames((body as { missing?: unknown } | null)?.missing),
+      });
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const closeDelete = () => {
+    if (deleting) return;
+    setConfirmDelete(false);
+    setTypedName("");
+    setDeleteError(null);
+  };
+
+  const doDelete = async () => {
+    if (!project || !deleteNameMatches(typedName, project.name)) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteProject(projectId, typedName.trim());
       if (localStorage.getItem(ACTIVE_PROJECT_KEY) === String(projectId)) {
         localStorage.removeItem(ACTIVE_PROJECT_KEY);
       }
       toast({ title: "Project deleted" });
       navigate("/dashboard");
     } catch (err) {
-      toast({ title: "Could not delete project", description: err instanceof ApiError ? err.message : undefined, variant: "destructive" });
+      // The server's sentence and action, never its raw text. The dialog stays
+      // open so the reader sees what happened beside what they asked for.
+      setDeleteError(
+        err instanceof ApiError
+          ? failureOrMessage(err.body, err.status === 404 ? "This project no longer exists." : "The project could not be deleted. Try again.")
+          : "The project could not be deleted. Try again.",
+      );
       setDeleting(false);
     }
   };
@@ -158,38 +213,43 @@ export default function ProjectSettingsPage() {
   }
 
   const currentRepo = repos[0];
+  // The General tab changes the project, so it is shown only to a viewer the
+  // server lets edit it (TA-1). A workspace member reading a shared project
+  // lands on Knowledge, which has its own read rule and read-only controls.
+  const canEditProject = projectCaps(project).editProject;
+  const view = tab === "general" && !canEditProject ? "knowledge" : tab;
 
   const tabBtn = (key: "general" | "knowledge" | "ui-style"): React.CSSProperties => ({
     fontSize: 13,
-    fontWeight: tab === key ? 600 : 500,
+    fontWeight: view === key ? 600 : 500,
     padding: "8px 2px",
     background: "none",
     border: "none",
-    borderBottom: tab === key ? "2px solid var(--c-blue)" : "2px solid transparent",
-    color: tab === key ? "var(--c-blue)" : "var(--c-ink-3)",
+    borderBottom: view === key ? "2px solid var(--c-blue)" : "2px solid transparent",
+    color: view === key ? "var(--c-blue)" : "var(--c-ink-3)",
     cursor: "pointer",
   });
 
   return (
-    <div className={`mx-auto px-6 py-6 ${tab === "general" ? "max-w-2xl" : "max-w-3xl"}`}>
+    <div className={`mx-auto px-6 py-6 ${view === "general" ? "max-w-2xl" : "max-w-3xl"}`}>
       <h1 className="text-lg font-semibold tracking-tight">Project settings</h1>
       {project && <p className="mt-1 text-xs text-muted-foreground">{project.name}</p>}
 
       <div className="mb-6 mt-4 flex gap-5 border-b" style={{ borderColor: "var(--c-border)" }}>
         {/* General is hidden when the project itself could not be read —
             offering the tab would only lead to "Project not found". */}
-        {project && (
+        {project && canEditProject && (
           <button style={tabBtn("general")} onClick={() => setTab("general")}>General</button>
         )}
         <button style={tabBtn("knowledge")} onClick={() => setTab("knowledge")}>Knowledge</button>
         <button style={tabBtn("ui-style")} onClick={() => setTab("ui-style")}>UI style</button>
       </div>
 
-      {tab === "knowledge" ? (
+      {view === "knowledge" ? (
         <KnowledgePanel projectId={projectId} welcome={welcome} />
-      ) : tab === "ui-style" ? (
+      ) : view === "ui-style" ? (
         <UiStylePanel projectId={projectId} />
-      ) : project ? (
+      ) : project && canEditProject ? (
       <>
       {/* General */}
       <section className="mb-8">
@@ -352,38 +412,141 @@ export default function ProjectSettingsPage() {
         </div>
       </section>
 
+      {/* Personal project: move it into the workspace (TA-8) */}
+      {(() => {
+        const offer = moveOffer(project, team, isAdmin);
+        if (offer.kind === "none") return null;
+        return (
+          <section className="mb-8" data-testid="move-to-workspace">
+            <div className={groupLabel}>Workspace</div>
+            <div className="flex flex-col gap-3 rounded-md border bg-card p-4">
+              <div className="text-sm">
+                <span className="font-medium">{PERSONAL_LABEL} project.</span>{" "}
+                <span className="text-muted-foreground">
+                  Only you can open it, and its runs use your own connections.
+                </span>
+              </div>
+              {offer.kind === "no_workspace" && (
+                <div className="text-sm text-muted-foreground">Join or create a workspace to share this project.</div>
+              )}
+              {offer.kind === "not_admin" && (
+                <div className="text-sm text-muted-foreground">
+                  Only an admin of {offer.workspace} can move a project into it.
+                </div>
+              )}
+              {offer.kind === "offer" && (
+                <>
+                  <div className="text-sm text-muted-foreground">
+                    Move it into {offer.workspace} and every member can open it. From then on it follows the
+                    workspace&apos;s rules and its runs use the workspace&apos;s connections, never yours. The
+                    workspace must already have agent model keys, the tracker this project uses and access to its
+                    repository.
+                  </div>
+                  {moveError && (
+                    <div className="text-sm" style={{ color: "var(--c-amber)" }} role="alert">
+                      {moveError.line}
+                      {moveError.missing.length > 0 && (
+                        <ul className="mt-1 list-disc pl-5">
+                          {moveError.missing.map((m) => (
+                            <li key={m}>{m}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                  <div>
+                    <Button size="sm" className="h-9" disabled={moving} onClick={() => void doMove(offer.teamId)}>
+                      {moving ? "Moving…" : `Move into ${offer.workspace}`}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      })()}
+
       {/* Danger zone */}
       <section>
-        <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent-red)" }}>
+        <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent-amber)" }}>
           Danger zone
         </div>
         <div
           className="flex items-center justify-between gap-4 rounded-md border p-4"
-          style={{ borderColor: "color-mix(in srgb, var(--accent-red) 30%, transparent)" }}
+          style={{ borderColor: "color-mix(in srgb, var(--accent-amber) 30%, transparent)" }}
         >
           <div className="text-sm text-muted-foreground">
-            Delete this project and all its work items and runs. This does not touch your PLM or repository.
+            Delete this project from Kandryn. Audit records and override decisions are kept, and nothing in your
+            repository or tracker is changed.
           </div>
-          {confirmDelete ? (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button size="sm" variant="outline" className="h-9" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-9 shrink-0"
+            style={{ borderColor: "color-mix(in srgb, var(--accent-amber) 40%, transparent)" }}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete project
+          </Button>
+        </div>
+        <Dialog open={confirmDelete} onOpenChange={(open) => (open ? setConfirmDelete(true) : closeDelete())}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Delete {project?.name}?</DialogTitle>
+              <DialogDescription>This cannot be undone.</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 text-sm">
+              <div>
+                <div className="mb-1 font-medium">Removed from Kandryn</div>
+                <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+                  {DELETE_REMOVES.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <div className="mb-1 font-medium">Kept</div>
+                <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+                  {DELETE_KEEPS.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+              <p className="text-muted-foreground">{DELETE_IN_FLIGHT_NOTE}</p>
+              <label className="block">
+                <span className="mb-1 block font-medium">Type the project's name to confirm</span>
+                <Input
+                  value={typedName}
+                  onChange={(e) => setTypedName(e.target.value)}
+                  placeholder={project?.name}
+                  autoComplete="off"
+                  disabled={deleting}
+                  aria-label="Project name"
+                />
+              </label>
+              {deleteError && (
+                <div
+                  role="alert"
+                  className="rounded-md border px-3 py-2"
+                  style={{
+                    borderColor: "color-mix(in srgb, var(--accent-amber) 40%, transparent)",
+                    background: "var(--c-amber-bg)",
+                  }}
+                >
+                  {deleteError}
+                </div>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={closeDelete} disabled={deleting}>
                 Cancel
               </Button>
-              <Button size="sm" variant="destructive" className="h-9" onClick={doDelete} disabled={deleting}>
-                {deleting ? "Deleting…" : "Confirm delete"}
+              <Button onClick={doDelete} disabled={deleting || !project || !deleteNameMatches(typedName, project.name)}>
+                {deleting ? "Deleting…" : "Delete project"}
               </Button>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 shrink-0 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => setConfirmDelete(true)}
-            >
-              Delete project
-            </Button>
-          )}
-        </div>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
       </>
       ) : null}

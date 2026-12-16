@@ -5,12 +5,10 @@ import { useTeam } from "@/context/TeamContext";
 import {
   fetchAuditLog,
   fetchAuditActions,
-  fetchTeamMembers,
   verifyAuditIntegrity,
   auditLogCsvUrl,
   type AuditLogItem,
   type AuditIntegrity,
-  type TeamMemberRow,
 } from "@/services/api";
 import { marketingUrl } from "@/lib/marketing";
 import SequenceDecisions from "@/components/settings/SequenceDecisions";
@@ -24,10 +22,18 @@ const ACTION_LABELS: Record<string, string> = {
   "member.removed": "Member removed",
   "member.role_changed": "Role changed",
   "invite.canceled": "Invite canceled",
+  "invite.resent": "Invite resent",
+  "invite.link_copied": "Invite link copied",
   "credential.set": "Credential saved",
   "credential.deleted": "Credential deleted",
   "team_credential.set": "Team credential saved",
   "team_credential.deleted": "Team credential deleted",
+  "team_credential.moved": "Connection moved to the workspace",
+  "work_item.created": "Work item created",
+  "work_item.updated": "Work item edited",
+  "work_item.pushed_to_plm": "Work item created in the tracker",
+  "work_item.closed_in_plm": "Work item closed in the tracker",
+  "work_item.broken_down": "Work item broken down",
   "agent_key_source.changed": "Agent credentials source changed",
   "workspace_agent_source.changed": "Workspace agent source changed",
   "workspace_personal_credentials.changed": "Personal credentials policy changed",
@@ -43,6 +49,8 @@ const ACTION_LABELS: Record<string, string> = {
   "run.override_committed": "Committed past coherence gate",
   "run.canceled": "Run canceled",
   "run.failed": "Run failed",
+  "run.mockup_requested": "Screen mockup requested",
+  "run.behavior_table_requested": "Behavior table requested",
   "plan.generated": "Plan generated",
   "plan.edited": "Plan edited",
   "plan.file_removed": "Plan file removed",
@@ -87,8 +95,8 @@ function categoryColor(action: string): string {
   if (action.includes("credential")) return "#d97706";
   if (action.startsWith("project") || action.startsWith("repository")) return "#0d9488";
   if (action === "run.override_committed") return "#d97706"; // amber — a gate override stands out
-  if (action.startsWith("run.")) return action === "run.failed" || action === "run.canceled" ? "#dc2626" : "#16a34a";
-  if (action.startsWith("plan.")) return action === "plan.failed" ? "#dc2626" : "#6366f1";
+  if (action.startsWith("run.")) return action === "run.failed" || action === "run.canceled" ? "var(--c-amber)" : "#16a34a";
+  if (action.startsWith("plan.")) return action === "plan.failed" ? "var(--c-amber)" : "#6366f1";
   if (action.startsWith("aegis") || action.startsWith("narratia") || action.startsWith("veria") || action.startsWith("tests")) return "#7c3aed";
   return "var(--c-ink-4)";
 }
@@ -111,15 +119,17 @@ function formatMetadata(action: string, meta: Record<string, unknown> | null): s
         ? `confidence threshold ${(meta.confidenceThreshold as { from?: unknown }).from ?? "?"} → ${(meta.confidenceThreshold as { to?: unknown }).to ?? "?"}`
         : "settings changed";
     case "member.invited":
-      return `${meta.email ?? ""} as ${meta.role ?? ""}`;
+      return meta.role ? `as ${meta.role}` : "";
     case "member.role_changed":
       return `→ ${meta.newRole ?? ""}`;
     case "member.removed":
-      return `${meta.removedUserId ?? ""}`;
+      return typeof meta.removed === "string" ? meta.removed : "";
     case "credential.set":
     case "credential.deleted":
     case "team_credential.set":
       return `key: ${meta.key ?? ""}`;
+    case "team_credential.moved":
+      return `connection: ${meta.connection ?? ""}`;
     case "project.synced":
       return `${meta.itemsSynced ?? 0} items synced`;
     case "project.created":
@@ -184,7 +194,7 @@ export default function AuditTab() {
   const [memberId, setMemberId] = useState("");
 
   const [actions, setActions] = useState<string[]>([]);
-  const [members, setMembers] = useState<TeamMemberRow[]>([]);
+  const [people, setPeople] = useState<{ key: string; name: string }[]>([]);
 
   const [items, setItems] = useState<AuditLogItem[]>([]);
   const [before, setBefore] = useState<string | undefined>();
@@ -204,9 +214,9 @@ export default function AuditTab() {
 
   useEffect(() => {
     fetchAuditActions().then((r) => setActions(r.actions)).catch(() => {});
-    if (teamId != null) fetchTeamMembers(teamId).then(setMembers).catch(() => {});
-    if (teamId != null) runVerify();
-  }, [teamId]);
+    // The chain check covers the whole workspace, so it is an admin's (TA-8).
+    if (teamId != null && isAdmin) runVerify();
+  }, [teamId, isAdmin]);
 
   const load = async (reset = false) => {
     setLoading(true);
@@ -214,11 +224,13 @@ export default function AuditTab() {
       const res = await fetchAuditLog({
         days,
         action: action || undefined,
-        userId: memberId || undefined,
+        person: memberId || undefined,
         before: reset ? undefined : before,
         limit: 50,
+        mine: !isAdmin,
       });
       setItems((prev) => (reset ? res.items : [...prev, ...res.items]));
+      setPeople(res.people ?? []);
       setHasMore(res.hasMore);
       setBefore(res.nextBefore ?? undefined);
     } catch {
@@ -232,14 +244,22 @@ export default function AuditTab() {
   useEffect(() => {
     load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [days, action, memberId]);
+  }, [days, action, memberId, isAdmin]);
 
-  if (!team || !isAdmin) return null;
+  // Members see the entries about their own personal projects; admins see the
+  // workspace and its shared projects as well (TA-8). The server decides.
+  if (!team) return null;
 
   const ranges = team.plan === "enterprise" ? [7, 30, 90, 365] : [7, 30, 90];
 
   return (
     <div>
+      {!isAdmin && (
+        <p className="mb-3 text-[13px] text-muted-foreground">
+          Activity on your personal projects. An admin of {team.name} sees the workspace&apos;s activity.
+        </p>
+      )}
+      {isAdmin && (
       <nav style={{ display: "flex", gap: 6, marginBottom: 12 }}>
         <button
           type="button"
@@ -256,7 +276,8 @@ export default function AuditTab() {
           Decisions
         </button>
       </nav>
-      {view === "decisions" ? <SequenceDecisions /> : null}
+      )}
+      {isAdmin && view === "decisions" ? <SequenceDecisions /> : null}
       <div style={{ display: view === "log" ? undefined : "none" }}>
       <style>{`
         .al-pill { font-size: var(--fs-sm); font-weight: 500; padding: 4px 11px; border-radius: 6px;
@@ -286,18 +307,19 @@ export default function AuditTab() {
         </div>
       )}
 
-      {/* Tamper-evidence (governance item 7) */}
+      {/* Tamper-evidence (governance item 7): the whole chain, admins only */}
+      {isAdmin && (
       <div
         className="mb-4 flex items-center gap-3 rounded"
         style={{
-          border: `1px solid ${integrity && !integrity.ok ? "var(--c-red)" : "var(--c-border)"}`,
-          background: integrity && !integrity.ok ? "var(--c-red-bg)" : "var(--c-surface)",
+          border: `1px solid ${integrity && !integrity.ok ? "var(--c-amber)" : "var(--c-border)"}`,
+          background: integrity && !integrity.ok ? "var(--c-amber-bg)" : "var(--c-surface)",
           padding: "8px 12px",
           fontSize: "var(--fs-sm)",
         }}
       >
         {integrity && !integrity.ok ? (
-          <ShieldAlert size={15} style={{ color: "var(--c-red)", flexShrink: 0 }} />
+          <ShieldAlert size={15} style={{ color: "var(--c-amber)", flexShrink: 0 }} />
         ) : (
           <ShieldCheck size={15} style={{ color: integrity ? "var(--c-green)" : "var(--c-ink-4)", flexShrink: 0 }} />
         )}
@@ -317,6 +339,7 @@ export default function AuditTab() {
           {verifying ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />} Re-check
         </button>
       </div>
+      )}
 
       {/* Filter bar */}
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
@@ -333,13 +356,15 @@ export default function AuditTab() {
             <option key={a} value={a}>{actionLabel(a)}</option>
           ))}
         </select>
+        {isAdmin && (
         <select className="al-select" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
           <option value="">All members</option>
-          {members.map((m) => (
-            <option key={m.id} value={m.userId}>{m.userId.slice(0, 14)}</option>
+          {people.map((m) => (
+            <option key={m.key} value={m.key}>{m.name}</option>
           ))}
         </select>
-        <button className="al-export" style={{ marginLeft: "auto" }} onClick={() => window.open(auditLogCsvUrl(days), "_blank")}>
+        )}
+        <button className="al-export" style={{ marginLeft: "auto" }} onClick={() => window.open(auditLogCsvUrl(days, !isAdmin), "_blank")}>
           <Download size={13} /> Export CSV
         </button>
       </div>
@@ -373,8 +398,8 @@ export default function AuditTab() {
               <div style={{ ...cell, ...mono }} title={it.createdAt}>
                 {format(new Date(it.createdAt), "MMM dd · HH:mm")}
               </div>
-              <div style={{ ...cell, fontSize: 12, color: "var(--c-ink-2)" }} title={it.userId}>
-                {it.userId.length > 16 ? `${it.userId.slice(0, 16)}…` : it.userId}
+              <div style={{ ...cell, fontSize: 12, color: "var(--c-ink-2)" }} title={it.actor}>
+                {it.actor}
               </div>
               <div style={{ ...cell, display: "flex", alignItems: "center", gap: 7 }}>
                 <span style={{ width: 7, height: 7, borderRadius: "50%", background: categoryColor(it.action), flexShrink: 0 }} />

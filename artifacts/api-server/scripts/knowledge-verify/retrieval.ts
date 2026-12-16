@@ -47,7 +47,7 @@ async function source(userId: string, projectId: number, title: string, over: Re
   return s;
 }
 
-async function chunk(s: { id: number; userId: string; projectId: number }, seq: number, heading: string | null, text: string) {
+async function chunk(s: { id: number; userId: string; projectId: number | null }, seq: number, heading: string | null, text: string) {
   await db.insert(knowledgeChunksTable).values({
     sourceId: s.id,
     userId: s.userId,

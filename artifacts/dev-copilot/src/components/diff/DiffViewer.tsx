@@ -59,8 +59,8 @@ function coherenceTabBadge(s: RunSuggestion): ReactNode {
         letterSpacing: "0.04em",
         padding: "1px 5px",
         borderRadius: 2,
-        background: failed ? "var(--c-red-bg)" : "var(--c-amber-bg)",
-        color: failed ? "var(--c-red)" : "var(--c-amber)",
+        background: "var(--c-amber-bg)",
+        color: "var(--c-amber)",
       }}
     >
       COHERENCE{n ? ` ${n}` : ""}
@@ -73,8 +73,8 @@ function CoherenceFindings({ s }: { s: RunSuggestion }): ReactNode {
   const findings = s.coherenceFindings ?? [];
   if (findings.length === 0 || s.coherenceStatus === "passed" || !s.coherenceStatus) return null;
   const failed = s.coherenceStatus === "failed";
-  const accent = failed ? "var(--c-red)" : "var(--c-amber)";
-  const bg = failed ? "var(--c-red-bg)" : "var(--c-amber-bg)";
+  const accent = "var(--c-amber)";
+  const bg = "var(--c-amber-bg)";
   return (
     <div style={{ marginTop: 10, border: `1px solid ${accent}`, background: bg, borderRadius: 6, padding: "10px 14px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
@@ -86,7 +86,7 @@ function CoherenceFindings({ s }: { s: RunSuggestion }): ReactNode {
       <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>
         {findings.map((f, i) => (
           <li key={i} style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-2)", lineHeight: 1.5 }}>
-            <span style={{ fontFamily: "var(--mono)", fontWeight: 700, color: f.severity === "error" ? "var(--c-red)" : "var(--c-amber)", marginRight: 6 }}>
+            <span style={{ fontFamily: "var(--mono)", fontWeight: 700, color: "var(--c-amber)", marginRight: 6 }}>
               {f.severity}
             </span>
             {f.message}
@@ -378,8 +378,15 @@ export interface DiffViewerProps {
   suggestions: RunSuggestion[];
   committedId: number | null;
   committingId: number | null;
-  /** Set by the parent when a commit failed because the branch moved (1.5). */
+  /** Set by the parent when a commit was refused because a file it edits changed (1.5). */
   staleMessage?: string | null;
+  /** What to do about it, from the server (failureCopy). */
+  staleAction?: string | null;
+  /** The file the refused commit stopped on. */
+  stalePath?: string | null;
+  /** Regenerate the change from the current plan; offered in place of Re-run when given. */
+  onRegenerate?: () => void;
+  regenerating?: boolean;
   /** `override` forces a commit past a failed coherence check (Phase 3). */
   onCommit: (s: RunSuggestion, override?: boolean) => void;
   onReRun?: () => void;
@@ -387,6 +394,8 @@ export interface DiffViewerProps {
   prUrl?: string | null;
   onReview?: () => void;
   reviewing?: boolean;
+  /** Someone else holds the review (TA-5): the button stays still and disabled. */
+  reviewHeld?: boolean;
   /** Renders the collapsible Synthesia score breakdown for the selected suggestion. */
   renderScoreAnalysis?: (s: RunSuggestion) => ReactNode;
   /** Plan file paths, in plan order — drives pending tabs for planned-but-absent files (§3.4). */
@@ -407,6 +416,11 @@ export interface DiffViewerProps {
   failures?: AgentFailureView[];
   /** Ranking failed: its sentence and action, shown on an unscored change. */
   rankFailure?: FailureCopy | null;
+  /**
+   * The viewer may not commit (TA-1: a workspace member reading someone
+   * else's run). The suggestions read as before; the commit bar offers nothing.
+   */
+  readOnly?: boolean;
 }
 
 export function DiffViewer({
@@ -414,17 +428,23 @@ export function DiffViewer({
   committedId,
   committingId,
   staleMessage,
+  staleAction,
+  stalePath,
+  onRegenerate,
+  regenerating,
   onCommit,
   onReRun,
   rerunning,
   prUrl,
   onReview,
   reviewing,
+  reviewHeld,
   renderScoreAnalysis,
   plannedPaths,
   onSelect,
   failures = [],
   rankFailure = null,
+  readOnly = false,
 }: DiffViewerProps) {
   const isCommitted = committedId != null;
 
@@ -487,7 +507,7 @@ export function DiffViewer({
   useEffect(() => {
     setOverride(false);
   }, [suggestion?.id]);
-  const canCommit = !isCommitted && selValid && committingId == null && (!coherenceFailed || override);
+  const canCommit = !readOnly && !isCommitted && selValid && committingId == null && (!coherenceFailed || override);
 
   const copyPath = async () => {
     if (!file) return;
@@ -679,7 +699,7 @@ export function DiffViewer({
                     whiteSpace: "nowrap",
                   }}
                 >
-                  <OpIcon size={12} style={{ color: bad ? "var(--c-red)" : f.op === "delete" ? "var(--c-diff-del-border)" : "var(--c-diff-add-border)" }} />
+                  <OpIcon size={12} style={{ color: bad ? "var(--c-amber)" : f.op === "delete" ? "var(--c-diff-del-border)" : "var(--c-diff-add-border)" }} />
                   <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", color: active ? "var(--c-ink)" : "var(--c-ink-3)" }}>{baseName(f.filePath)}</span>
                   <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-add-border)" }}>+{f.linesAdded}</span>
                   <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-del-border)" }}>−{f.linesRemoved}</span>
@@ -763,7 +783,15 @@ export function DiffViewer({
       {staleMessage && (
         <div style={{ marginTop: 12, border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", borderRadius: 6, padding: "10px 14px" }}>
           <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5 }}>{staleMessage}</div>
-          {onReRun && (
+          {stalePath && (
+            <div style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-ink-2)", marginTop: 4, wordBreak: "break-all" }}>{stalePath}</div>
+          )}
+          {staleAction && <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 4 }}>{staleAction}</div>}
+          {onRegenerate ? (
+            <button className="bm-ghost" onClick={onRegenerate} disabled={regenerating} style={{ marginTop: 8 }}>
+              {regenerating ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Regenerate
+            </button>
+          ) : onReRun && (
             <button className="bm-ghost" onClick={onReRun} disabled={rerunning} style={{ marginTop: 8 }}>
               {rerunning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Re-run this item
             </button>
@@ -783,7 +811,7 @@ export function DiffViewer({
                 <ExternalLink size={12} />View PR →
               </button>
               {onReview && (
-                <button className="bm-ghost" onClick={onReview} disabled={reviewing}>
+                <button className="bm-ghost" onClick={onReview} disabled={reviewing || reviewHeld}>
                   {reviewing ? <><Loader2 size={12} className="animate-spin" />Running Veria…</> : <><ShieldCheck size={12} />Run Veria</>}
                 </button>
               )}
@@ -794,19 +822,21 @@ export function DiffViewer({
         ) : (
           <>
             {!selValid && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "var(--fs-xs)", color: "var(--c-red)" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>
                 <AlertTriangle size={12} />{allInvalid ? "No suggestion could be applied to the repository." : "This suggestion could not be applied and can't be committed."}
               </span>
             )}
-            {selValid && coherenceFailed && (
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)", color: "var(--c-red)", cursor: "pointer" }}>
+            {selValid && coherenceFailed && !readOnly && (
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--fs-xs)", color: "var(--c-amber)", cursor: "pointer" }}>
                 <input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />
                 Commit despite failed coherence check
               </label>
             )}
-            <button className="bm-primary" onClick={() => onCommit(suggestion, override)} disabled={!canCommit} style={{ marginLeft: "auto" }}>
-              {committingId === suggestion.id ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}Commit
-            </button>
+            {!readOnly && (
+              <button className="bm-primary" onClick={() => onCommit(suggestion, override)} disabled={!canCommit} style={{ marginLeft: "auto" }}>
+                {committingId === suggestion.id ? <Loader2 size={12} className="animate-spin" /> : <GitCommit size={12} />}Commit
+              </button>
+            )}
           </>
         )}
       </div>

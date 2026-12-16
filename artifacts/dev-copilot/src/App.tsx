@@ -18,13 +18,10 @@ import { Logo } from "@/components/Logo";
 import { RepoProvider } from "@/context/RepoContext";
 import { ConfigProvider, useConfig } from "@/context/ConfigContext";
 import { TeamProvider } from "@/context/TeamContext";
-import WorkspacePage from "@/pages/WorkspacePage";
 import Dashboard from "@/pages/dashboard";
 import Repositories from "@/pages/repositories";
 import RepositoryDetail from "@/pages/repository-detail";
-import Tasks from "@/pages/tasks";
-import TaskDetail from "@/pages/task-detail";
-import NewTask from "@/pages/new-task";
+import LegacyTask from "@/pages/legacy-task";
 import NotFound from "@/pages/not-found";
 import { marketingUrl } from "@/lib/marketing";
 import HistoryPage from "@/pages/HistoryPage";
@@ -40,8 +37,10 @@ import RunReportPage from "@/pages/run-report";
 import ReportsPage from "@/pages/ReportsPage";
 import HelpPage from "@/pages/HelpPage";
 import AcceptInvitePage from "@/pages/AcceptInvitePage";
+import InviteLandingPage from "@/pages/InviteLandingPage";
 import TeamSetupPage from "@/pages/TeamSetupPage";
-import { fetchMyTeam } from "@/services/api";
+import { fetchMyTeam, fetchPendingInvites } from "@/services/api";
+import { afterAuthUrl, INVITE_RETURN_KEY, inviteRouteView, noWorkspaceDestination, signUpUrlFor } from "@/lib/inviteFlow";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -77,7 +76,7 @@ function getClerkAppearance(_isDark: boolean) {
       colorInputText: "#141618",
       colorPrimary: "#1a56db",
       colorNeutral: "#141618",
-      colorDanger: "#c0392b",
+      colorDanger: "#92500a", // --c-amber; Clerk needs a literal colour, and the app uses no red
       borderRadius: "4px",
       fontFamily: "Archivo, Inter, sans-serif",
       fontSize: "15px",
@@ -121,8 +120,26 @@ function LoadingScreen() {
   );
 }
 
+function readInviteReturn(): string | null {
+  try {
+    return sessionStorage.getItem(INVITE_RETURN_KEY);
+  } catch {
+    return null;
+  }
+}
+
 function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const clerkAppearance = getClerkAppearance(false);
+  // Where to go once through. An invite link survives sign-in, sign-up and an
+  // email verification step; everything else lands on the dashboard as before.
+  const after = afterAuthUrl(window.location.search, readInviteReturn(), window.location.origin, basePath);
+  if (after.invite) {
+    try {
+      sessionStorage.setItem(INVITE_RETURN_KEY, after.url);
+    } catch {
+      /* storage blocked: the query string still carries it */
+    }
+  }
   return (
     <div
       style={{
@@ -163,9 +180,11 @@ function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             {mode === "sign-in" ? "Sign in" : "Create your account"}
           </h1>
           <p style={{ color: "#3c4553", fontSize: 14, lineHeight: 1.5, margin: "8px 0 22px" }}>
-            {mode === "sign-in"
-              ? "Access your AI delivery workspace."
-              : "Set up your Kandryn workspace."}
+            {after.invite
+              ? "You come back to your invite once you are through."
+              : mode === "sign-in"
+                ? "Access your AI delivery workspace."
+                : "Set up your Kandryn workspace."}
           </p>
 
           {mode === "sign-in" ? (
@@ -174,7 +193,8 @@ function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
               path={`${basePath}/sign-in`}
               appearance={clerkAppearance}
               signUpUrl={`${basePath}/sign-up`}
-              forceRedirectUrl={`${basePath}/dashboard`}
+              forceRedirectUrl={after.url}
+              signUpForceRedirectUrl={after.url}
             />
           ) : (
             <SignUp
@@ -182,11 +202,29 @@ function AuthPage({ mode }: { mode: "sign-in" | "sign-up" }) {
               path={`${basePath}/sign-up`}
               appearance={clerkAppearance}
               signInUrl={`${basePath}/sign-in`}
-              forceRedirectUrl={`${basePath}/dashboard`}
+              forceRedirectUrl={after.url}
+              signInForceRedirectUrl={after.url}
             />
           )}
 
-          {mode === "sign-in" && (
+          {mode === "sign-in" && after.invite && (
+            <p
+              style={{
+                color: "#74808f",
+                fontSize: 13,
+                marginTop: 20,
+                paddingTop: 18,
+                borderTop: "1px solid #d4dbe5",
+              }}
+            >
+              Invited to a workspace and new to Kandryn?{" "}
+              <a href={signUpUrlFor(after.url, basePath)} style={{ color: "#1a4fd6", fontWeight: 700, textDecoration: "none" }}>
+                Create your account
+              </a>
+            </p>
+          )}
+
+          {mode === "sign-in" && !after.invite && (
             <p
               style={{
                 color: "#74808f",
@@ -234,6 +272,20 @@ function RootRoute() {
 }
 
 /** Wraps any route that requires authentication */
+/**
+ * The invite link. Signed in: straight to the accept page. Signed out with a
+ * token: the landing page, which needs no sign-in. Signed out with no token:
+ * sign in, as before (the pending-invites list is per account).
+ */
+function InviteRoute() {
+  const { isSignedIn, isLoaded } = useAuth();
+  const view = inviteRouteView({ isLoaded, isSignedIn }, useSearch());
+  if (view === "loading") return <LoadingScreen />;
+  if (view === "landing") return <InviteLandingPage />;
+  if (view === "sign-in") return <RedirectToSignIn />;
+  return <AcceptInvitePage />;
+}
+
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { isSignedIn, isLoaded } = useAuth();
   if (!isLoaded) return <LoadingScreen />;
@@ -275,9 +327,11 @@ function useGitHubSync() {
 }
 
 /**
- * After sign-in, if the user has no team yet, send them to the workspace-setup
- * onboarding. /setup and /invite are matched as separate routes above, so this
- * only runs on in-shell pages.
+ * After sign-in, if the user has no team yet: to their pending invites when
+ * there are any (an invited teammate must see the invite, never the
+ * create-workspace page first), else to the workspace-setup onboarding.
+ * /setup and /invite are matched as separate routes above, so this only runs
+ * on in-shell pages.
  */
 function useEnsureTeam() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -287,8 +341,12 @@ function useEnsureTeam() {
     if (!isLoaded || !isSignedIn || checked.current) return;
     checked.current = true;
     fetchMyTeam()
-      .then((r) => {
-        if (r.team === null) navigate("/setup");
+      .then(async (r) => {
+        if (r.team !== null) return;
+        const pending = await fetchPendingInvites()
+          .then((p) => p.invites.length)
+          .catch(() => null);
+        navigate(noWorkspaceDestination(pending));
       })
       .catch(() => {
         // Non-fatal — teams API not reachable; stay on the current page.
@@ -319,13 +377,15 @@ function ProtectedApp() {
           <Route path="/p/:projectId/repositories/:id" component={RepositoryDetail} />
           <Route path="/runs/:runId/report" component={RunReportPage} />
           <Route path="/runs/:runId" component={RunDetailPage} />
-          <Route path="/workspace/:taskId" component={WorkspacePage} />
+          {/* The old single-task flow is closed (TA-8): its screens redirect,
+              and a task stays readable on its own read-only page. */}
+          <Route path="/workspace/:taskId">{() => <Redirect to="/dashboard" replace />}</Route>
           <Route path="/dashboard" component={Dashboard} />
           <Route path="/repositories" component={Repositories} />
           <Route path="/repositories/:id" component={RepositoryDetail} />
-          <Route path="/tasks" component={Tasks} />
-          <Route path="/tasks/new" component={NewTask} />
-          <Route path="/tasks/:id" component={TaskDetail} />
+          <Route path="/tasks">{() => <Redirect to="/dashboard" replace />}</Route>
+          <Route path="/tasks/new">{() => <Redirect to="/dashboard" replace />}</Route>
+          <Route path="/tasks/:id" component={LegacyTask} />
           <Route path="/history" component={HistoryPage} />
           <Route path="/reports" component={ReportsPage} />
           <Route path="/reports/:tab" component={ReportsPage} />
@@ -353,7 +413,7 @@ function Router() {
         <Route path="/sign-up/:rest*" component={() => <AuthPage mode="sign-up" />} />
         {/* Team onboarding + invite — signed-in but rendered OUTSIDE the AppShell. */}
         <Route path="/setup" component={() => <RequireAuth><TeamSetupPage /></RequireAuth>} />
-        <Route path="/invite" component={() => <RequireAuth><AcceptInvitePage /></RequireAuth>} />
+        <Route path="/invite" component={InviteRoute} />
         <Route component={ProtectedApp} />
       </Switch>
     </>

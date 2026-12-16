@@ -2,8 +2,8 @@
 // claim semantics three callers race for.
 // Needs DATABASE_URL — see README.md (this script truncates its tables).
 import express from "express";
-import { db, projectsTable, uiStyleProfilesTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { db, projectsTable, teamMembersTable, teamsTable, uiStyleProfilesTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
 import {
   CLAIM_STALE_MS,
   claimProfile,
@@ -52,6 +52,7 @@ const call = async (method: string, path: string, body?: unknown) => {
 async function reset() {
   await db.delete(uiStyleProfilesTable);
   await db.delete(projectsTable);
+  await db.delete(teamsTable).where(eq(teamsTable.name, "uistyle-verify"));
 }
 
 const project = async (userId: string, key: string) => {
@@ -157,7 +158,10 @@ async function main() {
   t("15e. PATCH on another user's project -> 404", foreignPatch.status === 404, String(foreignPatch.status));
 
   // A team member who can SEE a team project but not administer it gets 403
-  // on write — visible, but not theirs to change.
+  // on write — visible, but not theirs to change. Membership is read from
+  // team_members for the PROJECT's workspace (TA-1), so the fixture writes it.
+  const [team] = await db.insert(teamsTable).values({ name: "uistyle-verify", ownerUserId: "u3" }).returning();
+  await db.insert(teamMembersTable).values({ teamId: team.id, userId: "u1", role: "member" });
   const [teamProject] = await db
     .insert(projectsTable)
     .values({
@@ -165,12 +169,12 @@ async function main() {
       name: "Team",
       plmProvider: "jira",
       plmProjectKey: "TEAM",
-      teamId: 1,
+      teamId: team.id,
       visibility: "team",
     })
     .returning();
   await ensureProfileRow("u3", teamProject.id, null);
-  CURRENT = { userId: "u1", teamId: 1, teamRole: "member" };
+  CURRENT = { userId: "u1", teamId: team.id, teamRole: "member" };
   const memberRead = await call("GET", `/projects/${teamProject.id}/ui-style`);
   t(
     "a team member may read the profile and is told they cannot edit",
@@ -180,7 +184,11 @@ async function main() {
   const memberWrite = await call("PATCH", `/projects/${teamProject.id}/ui-style`, { enabled: false });
   t("15f. a non-admin member -> 403 on write", memberWrite.status === 403, String(memberWrite.status));
 
-  CURRENT = { userId: "u1", teamId: 1, teamRole: "admin" };
+  await db
+    .update(teamMembersTable)
+    .set({ role: "admin" })
+    .where(and(eq(teamMembersTable.teamId, team.id), eq(teamMembersTable.userId, "u1")));
+  CURRENT = { userId: "u1", teamId: team.id, teamRole: "admin" };
   const adminRead = await call("GET", `/projects/${teamProject.id}/ui-style`);
   t("a team admin may edit", adminRead.body?.canEdit === true, JSON.stringify(adminRead.body));
 

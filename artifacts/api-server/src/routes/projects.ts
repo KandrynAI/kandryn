@@ -1,9 +1,8 @@
 import { Router, type IRouter } from "express";
 import { and, eq, isNull, inArray, or, sql } from "drizzle-orm";
-import { db, projectsTable, repositoriesTable, tasksTable, runsTable } from "@workspace/db";
+import { db, projectsTable, repositoriesTable, tasksTable, runsTable, teamMembersTable } from "@workspace/db";
 import { z } from "zod/v4";
 import { listPlmProjects, validatePlmProject, PlmError, normalizeJiraDomain } from "../services/plmProjects.js";
-import { getConfigs } from "../services/configService.js";
 import { isCustomFieldId, pickCriteriaFields } from "../services/acceptanceCriteria.js";
 import { syncProject } from "../services/syncService.js";
 import { getProjectRepository } from "../services/repoResolver.js";
@@ -11,17 +10,27 @@ import { createPlmWorkItem } from "../services/plmWrite.js";
 import * as audit from "../services/auditService.js";
 import { ensureProfileRow } from "../services/uiStyleService.js";
 import { isGraphifyConfigured, triggerRepoIndex } from "../services/graphifyService.js";
-import { resolveGitCreds } from "../services/gitToken.js";
+import { resolveProjectCredential } from "../services/projectCredentials.js";
 import {
   DEFAULT_SETUP_CHOICE,
   REPO_SETUP_CHOICES,
   needsDispatch,
   wantsIndex,
 } from "../../../../shared/types/repoSetup.js";
-import { canAdminister } from "../services/resourceAdmin.js";
+import { requireProjectAdmin, requireWorkspaceAdmin } from "../services/settingsAccess.js";
+import { deleteProject } from "../services/projectDelete.js";
+import { describeFailure, type FailureCode } from "../services/failureCopy.js";
+import { requireProjectWork } from "../services/projectWork.js";
 import { ensureUserHasTeam } from "../services/teamService.js";
+import { activeViewCondition, projectAccess, readableProjectCondition, repositoryAccess } from "../services/access.js";
+import { administersProject, decideProjectAccess, isShared, projectCapabilities } from "../services/accessCore.js";
+import { displayName } from "../services/runClaims.js";
+import { boardOverlaps, type BoardItemOverlaps } from "../services/overlapService.js";
+import { refuseLegacyWrite } from "../services/legacyTasks.js";
+import { moveProjectToWorkspace } from "../services/projectMove.js";
 
 const router: IRouter = Router();
+
 
 const CreateProjectBody = z.object({
   name: z.string().min(1, "Project name is required").max(160),
@@ -59,125 +68,57 @@ const UpdateProjectBody = z.object({
 });
 
 const IdParam = z.object({ id: z.coerce.number().int().positive() });
+const DeleteProjectBody = z.object({ confirmName: z.string().max(300) });
 
-/**
- * Idempotent backfill of legacy tasks into projects (spec §2.5). Groups a
- * user's project-less tasks by repository, binds one "Migrated" project per
- * repo, and attaches the tasks. Tasks with no repository can't bind (skipped).
- * Safe to re-run: existing migrated projects are reused; only still-orphan
- * tasks are attached.
- */
-async function backfillUserProjects(userId: string) {
-  const orphans = await db
-    .select()
-    .from(tasksTable)
-    .where(and(eq(tasksTable.userId, userId), isNull(tasksTable.projectId)));
-
-  const byRepo = new Map<number, typeof orphans>();
-  let skipped = 0;
-  for (const t of orphans) {
-    if (t.repositoryId == null) {
-      skipped++;
-      continue;
-    }
-    const list = byRepo.get(t.repositoryId) ?? [];
-    list.push(t);
-    byRepo.set(t.repositoryId, list);
-  }
-
-  let created = 0;
-  let attached = 0;
-  for (const [repoId, tasksForRepo] of byRepo) {
-    const source = tasksForRepo.find((t) => t.source === "azure-devops")?.source;
-    const plmProvider: "jira" | "azure-devops" = source === "azure-devops" ? "azure-devops" : "jira";
-
-    const [repo] = await db
-      .select()
-      .from(repositoriesTable)
-      .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
-
-    // Reuse the project that already owns this repo (repositories.project_id, 0020).
-    let proj:
-      | typeof projectsTable.$inferSelect
-      | undefined = undefined;
-    if (repo?.projectId != null) {
-      [proj] = await db
-        .select()
-        .from(projectsTable)
-        .where(and(eq(projectsTable.id, repo.projectId), isNull(projectsTable.plmProjectKey)));
-    }
-
-    if (!proj) {
-      // Backfill is the second path that creates projects, and it set no team
-      // at all — so a migrated project was team-less even for a user who had a
-      // team. Same guarantee as POST /projects.
-      const team = await ensureUserHasTeam(userId);
-      [proj] = await db
-        .insert(projectsTable)
-        .values({
-          userId,
-          name: repo ? `Migrated: ${repo.name}` : "Migrated project",
-          plmProvider,
-          plmProjectKey: null,
-          plmProjectName: null,
-          teamId: team.id,
-          visibility: "team",
-        })
-        .returning();
-      // Bind via project_id — projects.repository_id is deprecated (0020).
-      await db
-        .update(repositoriesTable)
-        .set({ projectId: proj.id })
-        .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
-      created++;
-    }
-
-    const updated = await db
-      .update(tasksTable)
-      .set({ projectId: proj.id })
-      .where(
-        and(
-          eq(tasksTable.userId, userId),
-          eq(tasksTable.repositoryId, repoId),
-          isNull(tasksTable.projectId),
-        ),
-      )
-      .returning({ id: tasksTable.id });
-    attached += updated.length;
-  }
-
-  return { created, attached, skipped };
+function sendFailure(res: import("express").Response, status: number, code: FailureCode): void {
+  const failure = describeFailure(code);
+  res.status(status).json({ error: failure.sentence, failure });
 }
 
+
 // --- List with counts -------------------------------------------------------
+/**
+ * A project as it leaves the server (TA-8): the creator's user id stays here,
+ * because no page needs it as a handle, and `personal` says whether it is an
+ * unshared project, which every list labels "Personal".
+ */
+function publicProject<T extends { userId: string; teamId: number | null; visibility: string }>(p: T) {
+  const { userId: _creator, ...rest } = p;
+  return { ...rest, personal: !isShared(p) };
+}
+
 router.get("/projects", async (req, res): Promise<void> => {
-  // Own projects plus any team-visible project of the caller's team (0017).
+  // The projects the caller may read (TA-1), in their active workspace's view
+  // (TA-8): its shared projects and the caller's own personal ones. Each is
+  // readable by the same rule `projectAccess` applies, so the list never
+  // offers a project that then answers "not found".
   const projects = await db
     .select()
     .from(projectsTable)
-    .where(
-      or(
-        eq(projectsTable.userId, req.userId),
-        and(eq(projectsTable.teamId, req.teamId ?? -1), eq(projectsTable.visibility, "team")),
-      ),
-    )
+    .where(and(readableProjectCondition(req.userId), activeViewCondition(req.userId, req.teamId ?? null)))
     .orderBy(projectsTable.createdAt);
+  const ids = projects.map((p) => p.id);
 
-  const itemCounts = await db
-    .select({
-      projectId: tasksTable.projectId,
-      status: tasksTable.status,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(tasksTable)
-    .where(eq(tasksTable.userId, req.userId))
-    .groupBy(tasksTable.projectId, tasksTable.status);
+  // Counts are the project's, whoever synced the items or started the runs.
+  const itemCounts = ids.length
+    ? await db
+        .select({
+          projectId: tasksTable.projectId,
+          status: tasksTable.status,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(tasksTable)
+        .where(inArray(tasksTable.projectId, ids))
+        .groupBy(tasksTable.projectId, tasksTable.status)
+    : [];
 
-  const runCounts = await db
-    .select({ projectId: runsTable.projectId, count: sql<number>`count(*)::int` })
-    .from(runsTable)
-    .where(and(eq(runsTable.userId, req.userId), inArray(runsTable.status, ["queued", "running"])))
-    .groupBy(runsTable.projectId);
+  const runCounts = ids.length
+    ? await db
+        .select({ projectId: runsTable.projectId, count: sql<number>`count(*)::int` })
+        .from(runsTable)
+        .where(and(inArray(runsTable.projectId, ids), inArray(runsTable.status, ["queued", "running"])))
+        .groupBy(runsTable.projectId)
+    : [];
 
   const openBy = new Map<number, number>();
   const reviewBy = new Map<number, number>();
@@ -191,9 +132,25 @@ router.get("/projects", async (req, res): Promise<void> => {
     if (r.projectId != null) runningBy.set(r.projectId, r.count);
   }
 
+  // The caller's role in each workspace, so each project's capabilities come
+  // from ITS workspace (TA-3), the rule the detail route applies.
+  const memberships = await db
+    .select({ teamId: teamMembersTable.teamId, role: teamMembersTable.role })
+    .from(teamMembersTable)
+    .where(eq(teamMembersTable.userId, req.userId));
+  const roleIn = new Map(memberships.map((m) => [m.teamId, m.role]));
   res.json(
     projects.map((p) => ({
-      ...p,
+      ...publicProject(p),
+      // Same capabilities as the detail route; the list only offers projects
+      // the caller may read, so decideProjectAccess answers for each.
+      capabilities: projectCapabilities(
+        decideProjectAccess(p, req.userId, p.teamId != null ? (roleIn.get(p.teamId) ?? null) : null) ?? {
+          isCreator: false,
+          shared: true,
+          role: "member",
+        },
+      ),
       counts: {
         open: openBy.get(p.id) ?? 0,
         running: runningBy.get(p.id) ?? 0,
@@ -212,6 +169,9 @@ router.post("/projects", async (req, res): Promise<void> => {
   }
   const { name, plmProvider, plmProjectKey, repositoryId } = parsed.data;
   const setup = parsed.data.setup ?? DEFAULT_SETUP_CHOICE;
+  // A project is created shared in the caller's workspace and binds that
+  // workspace's tracker and repository, so creating one is a workspace setting (TA-3).
+  if (!(await requireWorkspaceAdmin(req.userId, res, req.teamId ?? null))) return;
 
   // Duplicate-binding guard (unique on user_id, plm_provider, plm_project_key).
   // Catch it here with a friendly 409 instead of letting the unique index throw
@@ -227,12 +187,31 @@ router.post("/projects", async (req, res): Promise<void> => {
       ),
     )
     .limit(1);
-  if (existing) {
+  // One project per tracker project in a workspace (TA-7): a project belongs
+  // to its workspace, so another admin's project on the same tracker project
+  // is a duplicate too, not just the caller's own.
+  const [inWorkspace] =
+    existing || req.teamId == null
+      ? [undefined]
+      : await db
+          .select({ id: projectsTable.id })
+          .from(projectsTable)
+          .where(
+            and(
+              eq(projectsTable.teamId, req.teamId),
+              eq(projectsTable.visibility, "team"),
+              eq(projectsTable.plmProvider, plmProvider),
+              eq(projectsTable.plmProjectKey, plmProjectKey),
+            ),
+          )
+          .limit(1);
+  const duplicate = existing ?? inWorkspace;
+  if (duplicate) {
     res.status(409).json({
       error: `A project is already connected to this ${
         plmProvider === "jira" ? "Jira" : "Azure DevOps"
       } project (${plmProjectKey}). Open the existing project or delete it first.`,
-      existingProjectId: existing.id,
+      existingProjectId: duplicate.id,
     });
     return;
   }
@@ -251,10 +230,18 @@ router.post("/projects", async (req, res): Promise<void> => {
     }
   }
 
-  // PLM binding: confirm the project is visible with the user's credentials.
+  // PLM binding: confirm the project is visible with the tracker connection
+  // the new project will use (TA-3). Every project is created shared in the
+  // caller's workspace (below), so that is the workspace's connection; a
+  // caller with no workspace yet gets one created with nothing connected.
   let plmName: string | undefined;
   try {
-    const v = await validatePlmProject(req.userId, plmProvider, plmProjectKey, req.teamId ?? null);
+    const tracker = await resolveProjectCredential(
+      { id: 0, userId: req.userId, teamId: req.teamId ?? null, visibility: "team", plmProvider },
+      { kind: "tracker" },
+      { userId: req.userId },
+    );
+    const v = await validatePlmProject(tracker, plmProvider, plmProjectKey);
     if (!v.ok) {
       res.status(422).json({
         error: `Project "${plmProjectKey}" was not found in ${
@@ -266,7 +253,7 @@ router.post("/projects", async (req, res): Promise<void> => {
     plmName = v.name;
   } catch (err) {
     if (err instanceof PlmError) {
-      res.status(424).json({ error: err.message, code: err.code });
+      res.status(424).json({ error: err.message, code: err.code, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -324,14 +311,19 @@ router.post("/projects", async (req, res): Promise<void> => {
         adopted.graphBuiltAt == null &&
         isGraphifyConfigured()
       ) {
-        const creds = await resolveGitCreds(req.userId);
-        await triggerRepoIndex({
-          repoUrl: adopted.url,
-          githubToken: creds.githubToken ?? "",
-          repoId: adopted.id,
-          triggeredBy: req.userId,
-          log: req.log,
-        });
+        // The new project's own repository connection (TA-3). Without one the
+        // index is not started; the repository page offers a rebuild, which
+        // says what is missing.
+        const creds = await resolveProjectCredential(proj, { kind: "repository", provider: adopted.provider });
+        if (!creds.refusal) {
+          await triggerRepoIndex({
+            repoUrl: adopted.url,
+            githubToken: creds.githubToken ?? "",
+            repoId: adopted.id,
+            triggeredBy: req.userId,
+            log: req.log,
+          });
+        }
       }
     }
     req.log.info({ projectId: proj.id, plmProvider, plmProjectKey }, "Project created");
@@ -356,7 +348,7 @@ router.post("/projects", async (req, res): Promise<void> => {
       ipAddress: audit.getIp(req),
       userAgent: req.headers["user-agent"],
     });
-    res.status(201).json(proj);
+    res.status(201).json(publicProject(proj));
   } catch (err) {
     // Lost a race with a concurrent create. Drizzle wraps the pg error, so the
     // SQLSTATE lives on err.cause.code (not err.code).
@@ -371,11 +363,10 @@ router.post("/projects", async (req, res): Promise<void> => {
 });
 
 // --- Backfill (static path — before /:id) -----------------------------------
-router.post("/projects/backfill", async (req, res): Promise<void> => {
-  const result = await backfillUserProjects(req.userId);
-  req.log.info(result, "Project backfill complete");
-  res.json(result);
-});
+// The legacy backfill turned single tasks into shared projects. It belongs to
+// the closed single-task flow (TA-8) and refuses: it let any member create a
+// shared project, which is a workspace admin's decision.
+router.post("/projects/backfill", (_req, res): void => refuseLegacyWrite(res));
 
 // --- PLM project list (wizard helper) ---------------------------------------
 router.get("/plm/:provider/projects", async (req, res): Promise<void> => {
@@ -384,12 +375,20 @@ router.get("/plm/:provider/projects", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Unknown PLM provider" });
     return;
   }
+  // The project-creation wizard's list, read with the workspace's tracker: an admin's (TA-3).
+  if (!(await requireWorkspaceAdmin(req.userId, res, req.teamId ?? null))) return;
   try {
-    const projects = await listPlmProjects(req.userId, provider, req.teamId ?? null);
+    // The tracker a project created now would use: the caller's workspace's (TA-3).
+    const tracker = await resolveProjectCredential(
+      { id: 0, userId: req.userId, teamId: req.teamId ?? null, visibility: "team", plmProvider: provider },
+      { kind: "tracker" },
+      { userId: req.userId },
+    );
+    const projects = await listPlmProjects(tracker, provider);
     res.json(projects);
   } catch (err) {
     if (err instanceof PlmError) {
-      res.status(424).json({ error: err.message, code: err.code });
+      res.status(424).json({ error: err.message, code: err.code, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -403,15 +402,18 @@ router.get("/projects/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [proj] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!proj) {
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
     res.status(404).json({ error: "Project not found" });
     return;
   }
-  res.json(proj);
+  // The caller's role and what the server will accept from them (TA-1), so
+  // the page offers no control the server would refuse.
+  res.json({
+    ...publicProject(access.project),
+    role: access.role,
+    capabilities: projectCapabilities(access),
+  });
 });
 
 router.patch("/projects/:id", async (req, res): Promise<void> => {
@@ -425,25 +427,14 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid submission" });
     return;
   }
-  const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, params.data.id));
-  if (!project) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
-  // The creator, or a team admin of the project's team, may update it (0017).
-  if (
-    project.userId !== req.userId &&
-    !canAdminister(
-      { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
-      { ownerUserId: project.userId, teamId: project.teamId },
-    )
-  ) {
-    res.status(403).json({ error: "Only the project owner or a team admin can update this project." });
-    return;
-  }
-  // Changing the repository: it must be one the caller owns. The binding is
-  // adopted via repositories.project_id (0020); projects.repository_id is
-  // deprecated and never written.
+  // Project settings are an admin's (TA-3): an admin of the project's own
+  // workspace, or the creator of a project that is not shared.
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
+  // Changing the repository: the binding is adopted via
+  // repositories.project_id (0020); projects.repository_id is deprecated and
+  // never written.
   const { repositoryId: newRepositoryId, confidenceThreshold, jiraAcField, ...projectUpdates } = parsed.data;
   if (jiraAcField !== undefined && project.plmProvider !== "jira") {
     res.status(400).json({ error: "Only a Jira project reads acceptance criteria from a custom field." });
@@ -460,24 +451,32 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
   if (setValues.pinnedClaudeModel === "") setValues.pinnedClaudeModel = null;
   if (setValues.pinnedOpenaiModel === "") setValues.pinnedOpenaiModel = null;
   if (newRepositoryId != null) {
-    const [repo] = await db
-      .select({ id: repositoriesTable.id })
-      .from(repositoriesTable)
-      .where(and(eq(repositoriesTable.id, newRepositoryId), eq(repositoriesTable.userId, req.userId)));
-    if (!repo) {
+    // A repository the caller administers (TA-7), whoever connected it: one
+    // with no project yet that they connected, or one bound to a project of
+    // this project's own workspace. Never one from another workspace.
+    const found = await repositoryAccess(req.userId, newRepositoryId);
+    const sameWorkspace =
+      found != null &&
+      (found.access == null
+        ? true
+        : administersProject(found.access) && found.access.project.teamId === project.teamId && found.access.project.teamId != null);
+    if (!found || !sameWorkspace) {
       res.status(400).json({ error: "Repository not found" });
       return;
     }
+    // Stored under the project's creator id, because the binding resolves by
+    // it (getProjectRepository); the audit log records who made the change.
     await db
       .update(repositoriesTable)
-      .set({ projectId: project.id })
-      .where(and(eq(repositoriesTable.id, newRepositoryId), eq(repositoriesTable.userId, req.userId)));
+      .set({ projectId: project.id, userId: project.userId })
+      .where(eq(repositoriesTable.id, newRepositoryId));
   }
-  const [proj] = await db
-    .update(projectsTable)
-    .set(setValues)
-    .where(eq(projectsTable.id, project.id))
-    .returning();
+  // A PATCH that only moves the repository has nothing to set on the project
+  // row, and an UPDATE with an empty SET is an error: read the row instead.
+  const [proj] =
+    Object.keys(setValues).length > 0
+      ? await db.update(projectsTable).set(setValues).where(eq(projectsTable.id, project.id)).returning()
+      : await db.select().from(projectsTable).where(eq(projectsTable.id, project.id));
 
   // Audit a confidence-threshold change specifically (Phase Reporting §3.2) —
   // only when the PATCH actually touched it and the value moved, to avoid noise
@@ -487,7 +486,7 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
     if (from !== confidenceThreshold) {
       audit.log({
         userId: req.userId,
-        teamId: req.teamId ?? null,
+        teamId: project.teamId ?? null,
         action: "project.updated",
         entityType: "project",
         entityId: project.id,
@@ -507,7 +506,7 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
     if (key in setValues && setValues[key] !== project[key]) {
       audit.log({
         userId: req.userId,
-        teamId: req.teamId ?? null,
+        teamId: project.teamId ?? null,
         action: "project.updated",
         entityType: "project",
         entityId: project.id,
@@ -522,7 +521,7 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
   if (parsed.data.requireSecondApprover != null && parsed.data.requireSecondApprover !== project.requireSecondApprover) {
     audit.log({
       userId: req.userId,
-      teamId: req.teamId ?? null,
+      teamId: project.teamId ?? null,
       action: "project.updated",
       entityType: "project",
       entityId: project.id,
@@ -531,7 +530,7 @@ router.patch("/projects/:id", async (req, res): Promise<void> => {
       userAgent: req.headers["user-agent"],
     });
   }
-  res.json(proj);
+  res.json(publicProject(proj));
 });
 
 router.delete("/projects/:id", async (req, res): Promise<void> => {
@@ -540,35 +539,89 @@ router.delete("/projects/:id", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, params.data.id));
-  if (!project) {
-    res.status(404).json({ error: "Project not found" });
+  // Any admin of the project's workspace, whoever created it; the creator of
+  // a project that is not shared (TA-3, TA-7). Members never.
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
+  // The name typed in the dialog. The server checks it too: a disabled button
+  // is never the only protection.
+  const confirm = DeleteProjectBody.safeParse(req.body ?? {});
+  if (!confirm.success || confirm.data.confirmName.trim() !== project.name.trim()) {
+    sendFailure(res, 400, "project_name_mismatch");
     return;
   }
-  // The creator, or a team admin of the project's team, may delete it (0017).
-  if (
-    project.userId !== req.userId &&
-    !canAdminister(
-      { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
-      { ownerUserId: project.userId, teamId: project.teamId },
-    )
-  ) {
-    res.status(403).json({ error: "Only the project owner or a team admin can delete this project." });
+  const result = await deleteProject(project.id);
+  if (!result.ok) {
+    if (result.documentsRemoved > 0) {
+      req.log.warn({ projectId: project.id, documentsRemoved: result.documentsRemoved, code: result.code }, "Project delete stopped part way");
+    }
+    sendFailure(res, result.status, result.code);
     return;
   }
-  // FK cascades delete the project's work items and runs; never touches the PLM.
-  await db.delete(projectsTable).where(eq(projectsTable.id, project.id));
   audit.log({
     userId: req.userId,
-    teamId: req.teamId ?? null,
+    teamId: project.teamId ?? null,
     action: "project.deleted",
     entityType: "project",
     entityId: project.id,
-    metadata: { name: project.name },
+    metadata: {
+      name: project.name,
+      documentsRemoved: result.documentsRemoved,
+      repositoriesRemoved: result.repositoriesRemoved,
+    },
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
   res.sendStatus(204);
+});
+
+// --- Move a personal project into a workspace (TA-8) -------------------------
+// Its creator, who must be an admin of the target workspace, moves it in. The
+// workspace must already hold every connection the project needs; afterwards
+// it is an ordinary shared project. Audited under the creator.
+const MoveProjectBody = z.object({ teamId: z.number().int().positive() });
+
+router.post("/projects/:id/move-to-workspace", async (req, res): Promise<void> => {
+  const params = IdParam.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: "Invalid project id" });
+    return;
+  }
+  // A personal project is readable by its creator only, so anyone else is told
+  // it does not exist, before the body is read.
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
+    res.status(404).json({ error: "Project not found" });
+    return;
+  }
+  if (access.shared) {
+    sendFailure(res, 409, "project_move_already_shared");
+    return;
+  }
+  const body = MoveProjectBody.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ error: "Choose a workspace." });
+    return;
+  }
+  if (!(await requireWorkspaceAdmin(req.userId, res, body.data.teamId))) return;
+  const result = await moveProjectToWorkspace(access.project.id, body.data.teamId, req.userId);
+  if (!result.ok) {
+    const failure = describeFailure(result.code);
+    res.status(result.status).json({ error: failure.sentence, failure, ...(result.missing ? { missing: result.missing } : {}) });
+    return;
+  }
+  audit.log({
+    userId: req.userId,
+    teamId: body.data.teamId,
+    action: "project.moved_to_workspace",
+    entityType: "project",
+    entityId: access.project.id,
+    metadata: { name: access.project.name, fromTeamId: result.fromTeamId, toTeamId: body.data.teamId },
+    ipAddress: audit.getIp(req),
+    userAgent: req.headers["user-agent"],
+  });
+  res.json({ ok: true, teamId: body.data.teamId });
 });
 
 // --- Hierarchy sync (Phase 2) -----------------------------------------------
@@ -586,32 +639,27 @@ router.get("/projects/:id/jira-fields", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, params.data.id));
-  if (
-    !project ||
-    (project.userId !== req.userId &&
-      !canAdminister(
-        { userId: req.userId, teamId: req.teamId ?? null, teamRole: req.teamRole ?? null },
-        { ownerUserId: project.userId, teamId: project.teamId },
-      ))
-  ) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // A settings read that calls the tracker: the same admins as PATCH (TA-3).
+  const access = await requireProjectAdmin(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
   if (project.plmProvider !== "jira") {
     res.status(400).json({ error: "Only a Jira project reads acceptance criteria from a custom field." });
     return;
   }
   const current = project.jiraAcFieldId ? { id: project.jiraAcFieldId, name: project.jiraAcFieldName ?? project.jiraAcFieldId } : null;
-  const c = await getConfigs(req.userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], project.teamId);
-  if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
-    res.status(424).json({ error: "Jira is not connected. Add your Jira credentials in Settings.", current });
+  // The project's own Jira connection (TA-3), never the caller's.
+  const tracker = await resolveProjectCredential(project, { kind: "tracker" }, { userId: req.userId });
+  if (tracker.refusal || !tracker.jira) {
+    const failure = tracker.refusal!;
+    res.status(424).json({ error: failure.sentence, failure, current });
     return;
   }
+  const c = tracker.jira;
   const unreadable = "Kandryn could not read the field list from Jira. Check the Jira connection in Settings and try again.";
   try {
-    const auth = `Basic ${Buffer.from(`${c.JIRA_EMAIL}:${c.JIRA_API_TOKEN}`).toString("base64")}`;
-    const r = await fetch(`${normalizeJiraDomain(c.JIRA_DOMAIN)}/rest/api/3/field`, {
+    const auth = `Basic ${Buffer.from(`${c.email}:${c.token}`).toString("base64")}`;
+    const r = await fetch(`${normalizeJiraDomain(c.domain)}/rest/api/3/field`, {
       headers: { Authorization: auth, Accept: "application/json" },
       signal: AbortSignal.timeout(15000),
     });
@@ -633,30 +681,20 @@ router.post("/projects/:id/sync", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [proj] = await db
-    .select({ id: projectsTable.id })
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!proj) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Any member of the project's workspace (TA-4); the project's own tracker
+  // connection is used whoever presses Sync.
+  const access = await requireProjectWork(req.userId, res, params.data.id);
+  if (!access) return;
   try {
-    const summary = await syncProject(req.userId, params.data.id);
-    audit.log({
-      userId: req.userId,
-      teamId: req.teamId ?? null,
-      action: "project.synced",
-      entityType: "project",
-      entityId: params.data.id,
-      metadata: { itemsSynced: summary.created + summary.updated, ...summary },
-      ipAddress: audit.getIp(req),
-      userAgent: req.headers["user-agent"],
+    const summary = await syncProject(req.userId, access.project.id);
+    audit.outbound(req, access.project, "project.synced", { type: "project", id: access.project.id }, {
+      itemsSynced: summary.created + summary.updated,
+      ...summary,
     });
     res.json(summary);
   } catch (err) {
     if (err instanceof PlmError) {
-      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message });
+      res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
       return;
     }
     throw err;
@@ -673,20 +711,57 @@ router.get("/projects/:id/work-items", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid project id" });
     return;
   }
-  const [proj] = await db
-    .select({ id: projectsTable.id })
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!proj) {
+  const access = await projectAccess(req.userId, params.data.id);
+  if (!access) {
     res.status(404).json({ error: "Project not found" });
     return;
   }
+  // Read by project (TA-1): the board shows every item, whoever synced it.
   const items = await db
     .select()
     .from(tasksTable)
-    .where(and(eq(tasksTable.projectId, params.data.id), eq(tasksTable.userId, req.userId)))
+    .where(eq(tasksTable.projectId, access.project.id))
     .orderBy(tasksTable.createdAt);
-  res.json(items);
+  // The run in flight on each item, and who started it (TA-5), so the board
+  // can say "Running now, started by <name>" and hold Run, Schedule and Retry.
+  // Display names only; the server refuses a second run whatever the page shows.
+  const active = await db
+    .select({
+      id: runsTable.id,
+      workItemId: runsTable.workItemId,
+      status: runsTable.status,
+      userId: runsTable.userId,
+      runByUserId: runsTable.runByUserId,
+    })
+    .from(runsTable)
+    .where(and(eq(runsTable.projectId, access.project.id), inArray(runsTable.status, ["queued", "running"])));
+  const activeByItem = new Map<number, { runId: number; status: string; startedBy: string; startedByMe: boolean }>();
+  for (const r of active) {
+    if (activeByItem.has(r.workItemId)) continue;
+    const starter = r.runByUserId ?? r.userId;
+    activeByItem.set(r.workItemId, {
+      runId: r.id,
+      status: r.status,
+      startedBy: await displayName(starter),
+      startedByMe: starter === req.userId,
+    });
+  }
+  // Files this item's runs share with other runs on the same repository.
+  // Information only, from what Kandryn stores; a failure leaves the board as it was.
+  let overlaps = new Map<number, BoardItemOverlaps>();
+  try {
+    overlaps = await boardOverlaps(req.userId, access.project.id, req.teamId ?? null);
+  } catch (err) {
+    req.log.warn({ err, projectId: access.project.id }, "Board file overlap check failed");
+  }
+  res.json(
+    items.map((t) => ({
+      ...t,
+      activeRun: activeByItem.get(t.id) ?? null,
+      overlaps: overlaps.get(t.id)?.shown ?? [],
+      moreOverlaps: overlaps.get(t.id)?.more ?? 0,
+    })),
+  );
 });
 
 // --- Create a work item (Phase 4) -------------------------------------------
@@ -713,14 +788,10 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid submission" });
     return;
   }
-  const [project] = await db
-    .select()
-    .from(projectsTable)
-    .where(and(eq(projectsTable.id, params.data.id), eq(projectsTable.userId, req.userId)));
-  if (!project) {
-    res.status(404).json({ error: "Project not found" });
-    return;
-  }
+  // Any member of the project's workspace (TA-4).
+  const access = await requireProjectWork(req.userId, res, params.data.id);
+  if (!access) return;
+  const project = access.project;
 
   const { itemType, title, description, acceptanceCriteria, parentId, priority, pushToPlm } = parsed.data;
 
@@ -731,11 +802,8 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
       .select()
       .from(tasksTable)
       .where(
-        and(
-          eq(tasksTable.id, parentId),
-          eq(tasksTable.userId, req.userId),
-          eq(tasksTable.projectId, project.id),
-        ),
+        // By project, whoever synced the parent (TA-4).
+        and(eq(tasksTable.id, parentId), eq(tasksTable.projectId, project.id)),
       );
     if (!parent) {
       res.status(422).json({ error: "Parent work item not found in this project." });
@@ -750,11 +818,12 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
 
   if (pushToPlm) {
     try {
+      // The project's own tracker connection (TA-3), never the caller's
+      // active workspace's.
       const result = await createPlmWorkItem(
-        req.userId,
-        { plmProvider: project.plmProvider, plmProjectKey: project.plmProjectKey },
+        project,
         { itemType, title, description, acceptanceCriteria, parentExternalId: parent?.externalId ?? null },
-        req.teamId ?? null,
+        { userId: req.userId },
       );
       externalId = result.externalId;
       plmUrl = result.plmUrl;
@@ -762,7 +831,7 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
       source = project.plmProvider;
     } catch (err) {
       if (err instanceof PlmError) {
-        res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message });
+        res.status(err.code === "not_connected" ? 424 : 502).json({ error: err.message, ...(err.failure ? { failure: err.failure } : {}) });
         return;
       }
       throw err;
@@ -770,11 +839,13 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
   }
 
   // Mirror the item onto the project's repository (resolved via project_id, 0020).
-  const ownedRepo = await getProjectRepository(project.id, req.userId);
+  const ownedRepo = await getProjectRepository(project.id, project.userId);
   const [item] = await db
     .insert(tasksTable)
     .values({
-      userId: req.userId,
+      // The project creator's id, the owner every path reads items by (TA-4).
+      // Who created it is the audit entry below.
+      userId: project.userId,
       projectId: project.id,
       repositoryId: ownedRepo?.id ?? null,
       externalId,
@@ -794,6 +865,10 @@ router.post("/projects/:id/work-items", async (req, res): Promise<void> => {
     .returning();
 
   req.log.info({ workItemId: item.id, projectId: project.id, pushToPlm }, "Work item created");
+  audit.outbound(req, project, "work_item.created", { type: "work_item", id: item.id }, { itemType, pushToPlm });
+  if (pushToPlm) {
+    audit.outbound(req, project, "work_item.pushed_to_plm", { type: "work_item", id: item.id }, { externalId });
+  }
   res.status(201).json(item);
 });
 

@@ -22,6 +22,8 @@
  * no project yet, the link falls back to the new-project wizard.
  */
 
+import { NOBODY_RULES, ROLE_RULES, roleAnswerWords } from '../../../../shared/types/teamRoles.ts';
+
 /** Where a section's screen lives. `href` may contain the {projectId} token. */
 export interface HelpLink {
   label: string;
@@ -57,6 +59,34 @@ export interface HelpSection {
   watchFor?: string;
   /** True when the whole section is only visible to a team admin. */
   admin?: boolean;
+  /**
+   * The roles table (TA-8): rendered from shared/types/teamRoles.ts, which a
+   * server test holds to the capability rules, so the page cannot drift from
+   * the code. See `roleTableText`.
+   */
+  roleTable?: boolean;
+}
+
+/** One row of the roles table as the guide prints it. */
+export interface RoleTableRow {
+  action: string;
+  member: string;
+  admin: string;
+}
+
+/** The roles table, generated from the capability rules' table. */
+export function roleTableRows(): RoleTableRow[] {
+  return ROLE_RULES.map((r) => ({ action: r.action, member: roleAnswerWords(r.member), admin: roleAnswerWords(r.admin) }));
+}
+
+/** What nobody can do, admins included, from the same table. */
+export function nobodyCanRows(): string[] {
+  return NOBODY_RULES.map((r) => r.action);
+}
+
+/** Every string the roles table shows, for the filter and the copy checks. */
+export function roleTableText(): string[] {
+  return [...roleTableRows().flatMap((r) => [r.action, r.member, r.admin]), ...nobodyCanRows()];
 }
 
 export const HELP_INTRO =
@@ -95,11 +125,13 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro:
       "Settings has two tabs, split by who owns the decision rather than who types the value. \"Workspace\" holds what your organization decides. \"My account\" holds only what is about you.",
     steps: [
-      "\"Workspace\" is where repository access, agent credentials, trackers and documentation live. Every member can read it; only an admin can change it, and a member sees the controls disabled under one amber line.",
+      "\"Workspace\" is where repository access, agent credentials, trackers and documentation live. Every project shared with the workspace uses these and nothing else, whoever starts the work. Every member can read which are set; only an admin can change them.",
+      "An admin sees \"Connections\" at the top: each connection the workspace can hold, whether it is connected, and how many projects need it. A missing one a project needs is work that will be refused until an admin connects it.",
+      "If an admin already saved a working connection under My account, \"Move to workspace\" copies it into the workspace on the server. The credential is never shown, and the admin's own copy stays where it is.",
       "Under \"Agents\", an admin picks \"Use Kandryn Agents\" (Kandryn supplies the credentials, nothing to set up) or \"Use our own credentials\" and saves them below.",
       "Under \"Repository access\", an admin saves the credential Kandryn commits and opens pull requests with.",
-      "\"Allow members to use their own credentials\" decides whether you may override any of that with your own. Turning it off deletes nothing: saved credentials stay, they simply stop being used.",
-      "\"My account\" shows your workspace and role, and, when the policy allows it, your own credentials. Save a personal repository token there if you want commits attributed to you rather than to the workspace.",
+      "\"Allow members to use their own credentials on projects they have not shared\" applies only to such projects. A project shared with the workspace never uses a personal credential, under any setting.",
+      "\"My account\" shows your workspace and role, and your own credentials only if you have a project that is not shared. Pull requests name who asked for the change by display name.",
       "Every card shows a pill: \"Not set\" before you save, \"Configured\" after. Use \"Test connection\" where a card offers it.",
       "With no workspace, everything is yours: My account is the whole of Settings and behaves as it always has.",
     ],
@@ -149,6 +181,7 @@ export const HELP_SECTIONS: HelpSection[] = [
       "The columns are \"Open\", \"In progress\", \"Review\" and \"Done\". Blocked items sit in Open.",
       "The pills above the columns filter the board by epic.",
       "Card badges tell you the item's state at a glance: the type, the tracker key, a clock when a run is scheduled, \"Security blocked\" when a security gate is holding its pull request, and a \"Waits on\" chip naming anything that should land first.",
+      "An amber \"Shares files\" chip means this item's runs change files that another run on the same repository also changes. Hover it, or open the card, to see which run, who started it and which files.",
       "Hover a card for its actions: \"Run agents\", \"Schedule run\", and \"Break down\" on an epic or story.",
       "\"Run order\" switches the board to the dependency view, which groups open work into waves so you can see what is safe to start.",
       "Click a card to open the work item panel.",
@@ -212,6 +245,8 @@ export const HELP_SECTIONS: HelpSection[] = [
       "\"Approve & generate\" runs the agents against exactly that plan. \"Reject\" ends the run with no code. \"Edit plan\" lets you add or remove files, then \"Save & regenerate\".",
       "After generation you get one card per agent, labelled \"Raptia\" or \"Fovea\", with the top one badged \"Recommended\".",
       "\"Synthesis confidence\" shows the verdict (\"Strong\", \"Adequate\" or \"Needs work\") and the six dimensions behind it: \"Correctness\", \"Coherence\", \"Conventions\", \"AC coverage\", \"Readability\" and \"Surgical precision\".",
+      "A \"Worth checking\" note, beside the plan and again above the changes, lists other runs on this repository that change the same files: the item, who started it, whether it has an open pull request, and the shared files. It never blocks anything, and it only knows about work done through Kandryn.",
+      "If a file the change edits was changed in the repository after the run read it, Commit stops and nothing is written. Use \"Regenerate\" to build the same plan again against the latest code.",
       "Read the diff on the card you prefer, then commit it. Kandryn opens a branch for the work item and a pull request titled with a \"[Kandryn]\" prefix, and the item moves to \"Review\" on the board.",
       "Merging is yours to do in GitHub. Kandryn never merges.",
     ],
@@ -253,14 +288,13 @@ export const HELP_SECTIONS: HelpSection[] = [
     id: "audit",
     title: "The audit trail",
     where: { label: "Settings, Audit log", href: "/settings?tab=audit" },
-    admin: true,
-    intro: "Every action that changed something, in one filterable list.",
+    intro: "Every action that changed something, in one filterable list. An admin sees the workspace and its shared projects. Everyone sees the entries about their own personal projects, and nobody else sees those.",
     steps: [
       "The \"Activity\" view lists actions with who did them and when: credentials saved, boards synced, plans edited, scans run, members invited, overrides recorded.",
-      "Filter by \"All actions\" or \"All members\" to narrow it.",
-      "\"Load 50 more\" pages back through history.",
-      "The \"Decisions\" view lists run-order overrides on their own, with the reason each person gave, and exports to CSV.",
-      "The log is hash-chained, so a row cannot be altered after the fact without it showing.",
+      "Filter by \"All actions\" to narrow it. An admin can also filter by \"All members\".",
+      "\"Load 50 more\" pages back through history. \"Export CSV\" downloads the same entries you can see.",
+      "An admin also has the \"Decisions\" view, which lists run-order overrides on their own, with the reason each person gave, and exports to CSV.",
+      "The log is hash-chained, so a row cannot be altered after the fact without it showing. An admin sees the result of the check above the list.",
     ],
   },
   {
@@ -283,12 +317,24 @@ export const HELP_SECTIONS: HelpSection[] = [
     intro: "Two roles: member and admin.",
     steps: [
       "A member can do all the delivery work: sync a board, run agents, review, commit, scan, generate runbooks, and read the main Reports screen.",
-      "An admin can additionally manage members, set the shared tracker and documentation credentials, read the audit log, and open the admin and executive reports.",
+      "An admin can additionally manage members, set the shared tracker and documentation credentials, read the workspace's audit log, and open the admin and executive reports. The full list is in Roles and permissions below.",
       "\"Team members\" lists everyone with their role. An admin can change a role or remove a member.",
-      "\"Invite members\" sends an invite by email. A pending invite can be canceled.",
+      "\"Invite members\" sends an invite by email. Each invite in the list shows as Pending, Accepted or Expired, and an invite lasts seven days.",
+      "If the email could not be sent, the invite is still saved and the app says so. Use \"Copy invite link\" on a pending invite and send the link yourself, or \"Resend invite email\" to try again. Resending an expired invite gives it a new link and seven more days. A pending invite can also be canceled.",
+      "Opening the invite link shows the workspace name with two choices, \"Create your account\" and \"I already have an account\". Either way the person comes back to the invite and chooses Join. Someone already signed in goes straight to the invite.",
+      "The invite only works for the email address it was sent to, once that address is verified on the account. An invite is used once.",
+      "Once someone joins, the workspace they joined is the one they see. Someone in more than one workspace can switch from the top of the project panel. The choice is kept across sign-ins, and nothing from one workspace appears in the other.",
       "Shared credentials live on this tab because they belong to the organization: repository access, agent credentials, the tracker connection and the documentation targets for runbooks.",
       "An admin also sets how security findings are filed into the tracker, and how long the audit log is kept.",
     ],
+  },
+  {
+    id: "roles",
+    title: "Roles and permissions",
+    where: { label: "Settings, Workspace", href: "/settings?tab=workspace" },
+    intro:
+      "What a member and an admin of a workspace can do on its projects, and what nobody can do. A personal project, one created before workspaces, belongs to the person who created it and nobody else; its creator can move it into a workspace they administer from its project settings.",
+    roleTable: true,
   },
   {
     id: "troubleshooting",
@@ -304,11 +350,11 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         message: "\"Add your Agent A credentials in Settings to run Veria.\" (also Aegis, Narratia)",
         meaning: "Those three agents run on the credentials saved in the Agents group.",
-        fix: "Open Settings, Workspace, Agents, or save your own under My account when the policy allows it.",
+        fix: "An admin connects them in Settings, Workspace, Agents. A member asks an admin.",
       },
       {
-        message: "A run refused because your workspace has no agent credentials set up",
-        meaning: "Nothing could be resolved: no personal credential, and none on the workspace either.",
+        message: "\"This workspace has no agent credentials connected.\" (also repository access, the tracker or a documentation tool)",
+        meaning: "A shared project uses its workspace's connections and nothing else, and this one is missing.",
         fix: "An admin opens Settings, Workspace, Agents. A member asks an admin, since the controls are theirs.",
       },
       {
@@ -324,18 +370,18 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         message: "A message that Jira or Azure DevOps is not connected",
         meaning:
-          "The shared tracker credentials are missing. The app's wording points at \"Integrations\", which is now the Team tab in Settings.",
+          "The workspace has not connected the tracker this project uses.",
         fix: "Ask a workspace admin to fill in the tracker credentials on Settings, Workspace.",
       },
       {
         message: "\"Could not sync from the PLM.\"",
         meaning: "The tracker rejected the request, usually an expired token or a changed project key.",
-        fix: "Check the tracker credentials on the Team tab, then click \"Sync\" again.",
+        fix: "Ask a workspace admin to check the tracker credentials on Settings, Workspace, then click \"Sync\" again.",
       },
       {
         message: "A credential error quoting GitHub, such as bad credentials",
         meaning: "Your GitHub token is invalid or expired. Tokens expire by design.",
-        fix: "Replace it under My account, or ask an admin to update the workspace credential on Settings, Workspace, Repository access.",
+        fix: "Ask an admin to update the workspace credential on Settings, Workspace, Repository access.",
       },
       {
         message: "\"Repository needs reconfiguration\"",

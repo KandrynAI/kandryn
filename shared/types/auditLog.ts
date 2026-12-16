@@ -12,12 +12,16 @@ export const AUDIT_ACTIONS = [
   'member.removed',
   'member.role_changed',
   'invite.canceled',
+  'invite.resent',
+  'invite.link_copied',
 
   // Credentials
   'credential.set',
   'credential.deleted',
   'team_credential.set',
   'team_credential.deleted',
+  // An admin's own connection copied into the workspace (TA-3). Key names only.
+  'team_credential.moved',
   // Whose model credentials this user's runs spend. Unlike a credential,
   // the value is safe to record on both sides of the change.
   'agent_key_source.changed',
@@ -30,6 +34,7 @@ export const AUDIT_ACTIONS = [
   'project.created',
   'project.updated',
   'project.deleted',
+  'project.moved_to_workspace',
   'project.synced',
   'repository.connected',
   'repository.deleted',
@@ -56,6 +61,13 @@ export const AUDIT_ACTIONS = [
   // Confidence gate (Phase 4)
   'run.plan_approved',
   'run.plan_rejected',
+  // Previews requested on a run (TA-5): who asked, now that any member can.
+  'run.mockup_requested',
+  'run.behavior_table_requested',
+  // A scheduled run held at dispatch (item busy, starter left), and a decided
+  // run nobody started, released so its item is free again.
+  'run.held',
+  'run.released',
 
   // Baseline security scan (0035) — an existing codebase, no gate, no commit.
   'baseline.scan_started',
@@ -104,6 +116,16 @@ export const AUDIT_ACTIONS = [
   'jira.installation_registered',
   'jira.account_linked',
   'jira.account_unlinked',
+
+  // Outbound actions that spend a project's connection (TA-3): who asked.
+  // Recorded where nothing else names the person who acted. Run actions are
+  // owner-only until TA-5, so the run row already names them.
+  // A work item created or edited in Kandryn, naming who did it (TA-4).
+  'work_item.created',
+  'work_item.updated',
+  'work_item.pushed_to_plm',
+  'work_item.closed_in_plm',
+  'work_item.broken_down',
 
   // Tests
   'tests.generated',

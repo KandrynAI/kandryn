@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HELP_INTRO, HELP_SECTIONS, QUICK_START, type HelpSection } from "./content.ts";
+import { HELP_INTRO, HELP_SECTIONS, QUICK_START, roleTableRows, roleTableText, nobodyCanRows, type HelpSection } from "./content.ts";
+import { NOBODY_RULES, ROLE_RULES } from "../../../../shared/types/teamRoles.ts";
 
 /**
  * The guide's three rules, enforced rather than trusted.
@@ -49,6 +50,8 @@ const LABEL_ALLOWLIST: Record<string, string> = {
   "Run was never started": "Server string written by the dispatcher's stranded-run sweep.",
   "Add your Raptia and Fovea credentials in Settings, or choose Use Kandryn Agents.":
     "Server string (NO_MODEL_KEY_MESSAGE in services/modelKey.ts), returned by every path that needs a model credential.",
+  "This workspace has no agent credentials connected.":
+    "Server string (workspace_model_missing in services/failureCopy.ts), sent in the refusal body on a shared project and shown verbatim.",
 };
 
 /** Everything a reader can see, as flat strings. */
@@ -62,6 +65,7 @@ function visibleStrings(): string[] {
     if (s.watchFor) out.push(s.watchFor);
     if (s.troubles) for (const t of s.troubles) out.push(t.message, t.meaning, t.fix);
     if (s.terms) for (const t of s.terms) out.push(t.term, t.definition);
+    if (s.roleTable) out.push(...roleTableText());
   }
   return out;
 }
@@ -163,10 +167,28 @@ test("a section with a where link names the screen it opens", () => {
 });
 
 test("only sections that are genuinely admin-only carry the Admin tag", () => {
-  // Audit log is admin-gated in AuditTab.tsx; nothing else in this guide is a
-  // wholly admin screen (Reports gates two sub-views, explained in its steps).
+  // Since TA-8 nothing in this guide is a wholly admin screen: the audit log
+  // opens for members too (their personal projects' entries), and Reports
+  // gates two sub-views, explained in its steps.
   const tagged = HELP_SECTIONS.filter((s: HelpSection) => s.admin).map((s) => s.id);
-  assert.deepEqual(tagged, ["audit"]);
+  assert.deepEqual(tagged, []);
+});
+
+test("the roles page is generated from the capability rules' table, row for row", () => {
+  // The table itself is held to the code by the server test
+  // artifacts/api-server/src/services/teamRoles.test.ts: change a capability
+  // rule without the table and that test fails; change the table and this page
+  // follows, because it renders nothing else.
+  const roles = HELP_SECTIONS.filter((s) => s.roleTable);
+  assert.equal(roles.length, 1, "exactly one roles section");
+  const rows = roleTableRows();
+  assert.equal(rows.length, ROLE_RULES.length);
+  ROLE_RULES.forEach((r, i) => {
+    assert.equal(rows[i]?.action, r.action);
+    assert.ok(["Yes", "No", "Only runs they started"].includes(rows[i]!.member));
+    assert.ok(["Yes", "No", "Only runs they started"].includes(rows[i]!.admin));
+  });
+  assert.deepEqual(nobodyCanRows(), NOBODY_RULES.map((r) => r.action));
 });
 
 test("the quick start is the short path, not a second guide", () => {

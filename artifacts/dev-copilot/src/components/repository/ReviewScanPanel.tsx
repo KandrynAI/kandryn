@@ -303,7 +303,7 @@ function ReviewDetail({ scanId, repoId }: { scanId: number; repoId: number }) {
                 </div>
                 <div className="space-y-2">
                   {group.findings.map((f) => (
-                    <FindingRow key={f.id} finding={f} onAcknowledge={() => setAckTarget(f)} />
+                    <FindingRow key={f.id} finding={f} canAct={data.canReview} onAcknowledge={() => setAckTarget(f)} />
                   ))}
                 </div>
               </div>
@@ -326,9 +326,12 @@ function ReviewDetail({ scanId, repoId }: { scanId: number; repoId: number }) {
 function FindingRow({
   finding,
   onAcknowledge,
+  canAct,
 }: {
   finding: CodeReviewFinding;
   onAcknowledge: () => void;
+  /** Dismissing needs the same rule as starting a review (the server's `canReview`). */
+  canAct: boolean;
 }) {
   const dismissed = finding.status === "acknowledged";
   return (
@@ -357,7 +360,7 @@ function FindingRow({
             </p>
           )}
         </div>
-        {!dismissed && (
+        {!dismissed && canAct && (
           <Button variant="ghost" size="sm" className="shrink-0 text-xs" onClick={onAcknowledge}>
             Dismiss
           </Button>

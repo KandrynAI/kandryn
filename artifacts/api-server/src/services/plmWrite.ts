@@ -1,5 +1,5 @@
-import { getConfigs } from "./configService.js";
-import { PlmError, normalizeJiraDomain } from "./plmProjects.js";
+import { resolveProjectCredential, type CredentialActor, type CredentialProject } from "./projectCredentials.js";
+import { PlmError, normalizeJiraDomain, trackerRefusal } from "./plmProjects.js";
 import { logger } from "../lib/logger.js";
 
 /**
@@ -8,6 +8,22 @@ import { logger } from "../lib/logger.js";
  * project-scoped, standalone-fetch style as syncService.ts (the ingestion
  * adapters are bound to the config's default project and don't create).
  */
+
+/**
+ * The project a tracker write is for: the access row plus its tracker binding.
+ * The connection comes from the project (TA-3), never from the caller's user
+ * id or active workspace.
+ */
+export type PlmWriteProject = CredentialProject & { plmProvider: PlmProvider; plmProjectKey: string | null };
+
+async function trackerFor(project: PlmWriteProject, actor: CredentialActor | null) {
+  if (!project.plmProjectKey) {
+    throw new PlmError("This project has no PLM project bound.", "not_connected");
+  }
+  const tracker = await resolveProjectCredential(project, { kind: "tracker" }, actor);
+  if (tracker.refusal) throw trackerRefusal(tracker.refusal);
+  return { tracker, key: project.plmProjectKey };
+}
 
 export type CreatableType = "epic" | "story" | "task" | "bug";
 export type PlmProvider = "jira" | "azure-devops";
@@ -308,35 +324,21 @@ async function createJiraSecurityIssue(
  * parent relation.
  */
 export async function createSecurityFindingItem(
-  userId: string,
-  project: { plmProvider: PlmProvider; plmProjectKey: string | null },
+  project: PlmWriteProject,
   input: SecurityFindingInput,
-  teamId: number | null = null,
+  actor: CredentialActor | null,
 ): Promise<PlmCreateResult> {
-  if (!project.plmProjectKey) {
-    throw new PlmError("This project has no PLM project bound.", "not_connected");
-  }
+  const { tracker, key } = await trackerFor(project, actor);
   if (project.plmProvider === "jira") {
-    const c = await getConfigs(userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], teamId);
-    if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
-      throw new PlmError("Jira is not connected. Add your Jira credentials in Integrations.", "not_connected");
-    }
-    return createJiraSecurityIssue(
-      { domain: c.JIRA_DOMAIN, email: c.JIRA_EMAIL, token: c.JIRA_API_TOKEN },
-      project.plmProjectKey,
-      input,
-    );
+    return createJiraSecurityIssue(tracker.jira!, key, input);
   }
   // Azure DevOps: always a Bug, with the existing parent (hierarchy) relation.
-  const c = await getConfigs(userId, ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"], teamId);
-  if (!c.AZURE_DEVOPS_ORG || !c.AZURE_DEVOPS_PAT) {
-    throw new PlmError("Azure DevOps is not connected. Add your Azure DevOps credentials in Integrations.", "not_connected");
-  }
-  return createAdoItem(
-    { org: c.AZURE_DEVOPS_ORG, pat: c.AZURE_DEVOPS_PAT },
-    project.plmProjectKey,
-    { itemType: "bug", title: input.title, description: input.body, parentExternalId: input.parentExternalId },
-  );
+  return createAdoItem(tracker.azureDevOps!, key, {
+    itemType: "bug",
+    title: input.title,
+    description: input.body,
+    parentExternalId: input.parentExternalId,
+  });
 }
 
 // ---- Test cases (Phase 5) ---------------------------------------------------
@@ -458,63 +460,31 @@ async function createAdoTestCase(
 
 /** Create a test case in the project's PLM, linked to the parent story. */
 export async function createPlmTestCase(
-  userId: string,
-  project: { plmProvider: PlmProvider; plmProjectKey: string | null },
+  project: PlmWriteProject,
   input: PlmTestCaseInput,
-  teamId: number | null = null,
+  actor: CredentialActor | null,
 ): Promise<PlmCreateResult> {
-  if (!project.plmProjectKey) {
-    throw new PlmError("This project has no PLM project bound.", "not_connected");
-  }
+  const { tracker, key } = await trackerFor(project, actor);
   if (project.plmProvider === "jira") {
-    const c = await getConfigs(userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], teamId);
-    if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
-      throw new PlmError("Jira is not connected. Add your Jira credentials in Integrations.", "not_connected");
-    }
-    return createJiraTestCase(
-      { domain: c.JIRA_DOMAIN, email: c.JIRA_EMAIL, token: c.JIRA_API_TOKEN },
-      project.plmProjectKey,
-      input,
-    );
+    return createJiraTestCase(tracker.jira!, key, input);
   }
-  const c = await getConfigs(userId, ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"], teamId);
-  if (!c.AZURE_DEVOPS_ORG || !c.AZURE_DEVOPS_PAT) {
-    throw new PlmError("Azure DevOps is not connected. Add your Azure DevOps credentials in Integrations.", "not_connected");
-  }
-  return createAdoTestCase({ org: c.AZURE_DEVOPS_ORG, pat: c.AZURE_DEVOPS_PAT }, project.plmProjectKey, input);
+  return createAdoTestCase(tracker.azureDevOps!, key, input);
 }
 
 // ---- Public entry -----------------------------------------------------------
 
 /**
- * Create a work item in the project's bound PLM using the user's credentials.
+ * Create a work item in the project's bound PLM with the project's tracker connection.
  * Throws PlmError (not_connected / unreachable) on credential or API problems.
  */
 export async function createPlmWorkItem(
-  userId: string,
-  project: { plmProvider: PlmProvider; plmProjectKey: string | null },
+  project: PlmWriteProject,
   input: PlmCreateInput,
-  teamId: number | null = null,
+  actor: CredentialActor | null,
 ): Promise<PlmCreateResult> {
-  if (!project.plmProjectKey) {
-    throw new PlmError("This project has no PLM project bound.", "not_connected");
-  }
-
+  const { tracker, key } = await trackerFor(project, actor);
   if (project.plmProvider === "jira") {
-    const c = await getConfigs(userId, ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"], teamId);
-    if (!c.JIRA_DOMAIN || !c.JIRA_EMAIL || !c.JIRA_API_TOKEN) {
-      throw new PlmError("Jira is not connected. Add your Jira credentials in Integrations.", "not_connected");
-    }
-    return createJiraItem(
-      { domain: c.JIRA_DOMAIN, email: c.JIRA_EMAIL, token: c.JIRA_API_TOKEN },
-      project.plmProjectKey,
-      input,
-    );
+    return createJiraItem(tracker.jira!, key, input);
   }
-
-  const c = await getConfigs(userId, ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"], teamId);
-  if (!c.AZURE_DEVOPS_ORG || !c.AZURE_DEVOPS_PAT) {
-    throw new PlmError("Azure DevOps is not connected. Add your Azure DevOps credentials in Integrations.", "not_connected");
-  }
-  return createAdoItem({ org: c.AZURE_DEVOPS_ORG, pat: c.AZURE_DEVOPS_PAT }, project.plmProjectKey, input);
+  return createAdoItem(tracker.azureDevOps!, key, input);
 }
