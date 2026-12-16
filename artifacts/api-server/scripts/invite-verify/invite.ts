@@ -244,7 +244,7 @@ async function main() {
     );
     // An admin whose active workspace is another one.
     const other = await makeTeam(`${PREFIX}other-admin`, "charlie");
-    check("an admin of another workspace is refused", (await call(`${PREFIX}other-admin`, "POST", linkPath)).status === 403);
+    check("an admin of another workspace is refused", (await call(`${PREFIX}other-admin`, "POST", linkPath)).status === 404);
     check(
       "…even naming their own workspace in the path",
       (await call(`${PREFIX}other-admin`, "POST", `/teams/${other}/invites/${fresh.id}/link`)).status === 404,
@@ -257,7 +257,7 @@ async function main() {
         (resend.json?.failure as { code?: string } | null)?.code === "invite_email_failed",
     );
     check("a member cannot resend", (await call(U.newbie, "POST", resendPath)).status === 403);
-    check("another workspace's admin cannot resend", (await call(`${PREFIX}other-admin`, "POST", resendPath)).status === 403);
+    check("another workspace's admin cannot resend", (await call(`${PREFIX}other-admin`, "POST", resendPath)).status === 404);
 
     const created = await call(U.ownerA, "POST", `/teams/${teamA}/invites`, { email: "made@example.com", role: "member" });
     check(

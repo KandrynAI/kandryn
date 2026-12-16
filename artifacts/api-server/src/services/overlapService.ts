@@ -23,6 +23,7 @@ import {
   type RunStatus,
 } from "@workspace/db";
 import { readableProjectCondition } from "./access.js";
+import { governingTeamId } from "./accessCore.js";
 import { displayName } from "./runClaims.js";
 import { findOverlaps, overlapState, repoKey, STATE_ORDER, type OverlapEntry, type OverlapState } from "./overlapCore.js";
 
@@ -318,7 +319,12 @@ function repositorySnapshot(seed: { id: number; url: string | null }, now: Date)
  * For the board: per work item of `projectId`, the other runs its own runs
  * share files with, merged by run. The comparison comes from the repository's
  * snapshot; which of those runs this viewer may see is decided here, on every
- * request, by the same readable-project rule the run page uses.
+ * request, by the same readable-project rule the run page uses, narrowed to
+ * one workspace: on a shared project's board, the projects shared in that
+ * workspace; on a personal project's board (which has no workspace), the
+ * viewer's active view, the active workspace's shared projects and their own
+ * personal ones (`activeViewCondition`). A person in two workspaces never sees
+ * runs from both named on one board.
  */
 /** One board item's overlaps: the runs carried, and how many more readable runs there are. */
 export interface BoardItemOverlaps {
@@ -326,9 +332,26 @@ export interface BoardItemOverlaps {
   more: number;
 }
 
-export async function boardOverlaps(viewerId: string, projectId: number, now = new Date()): Promise<Map<number, BoardItemOverlaps>> {
-  const readable = await readableProjectIds(viewerId);
-  if (!readable.has(projectId)) return new Map();
+export async function boardOverlaps(
+  viewerId: string,
+  projectId: number,
+  activeTeamId: number | null,
+  now = new Date(),
+): Promise<Map<number, BoardItemOverlaps>> {
+  const readableRows = await db
+    .select({ id: projectsTable.id, teamId: projectsTable.teamId, visibility: projectsTable.visibility })
+    .from(projectsTable)
+    .where(readableProjectCondition(viewerId));
+  const viewed = readableRows.find((r) => r.id === projectId);
+  if (!viewed) return new Map();
+  // A readable personal project is always the viewer's own (TA-1), so a null
+  // governing workspace below means "one of the viewer's personal projects".
+  const workspace = governingTeamId(viewed);
+  const inScope = (r: (typeof readableRows)[number]): boolean => {
+    const ws = governingTeamId(r);
+    return workspace != null ? ws === workspace : ws == null || ws === activeTeamId;
+  };
+  const readable = new Set(readableRows.filter(inScope).map((r) => r.id));
   const own = await db
     .select({ id: repositoriesTable.id, url: repositoriesTable.url })
     .from(repositoriesTable)

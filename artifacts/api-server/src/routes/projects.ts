@@ -750,7 +750,7 @@ router.get("/projects/:id/work-items", async (req, res): Promise<void> => {
   // Information only, from what Kandryn stores; a failure leaves the board as it was.
   let overlaps = new Map<number, BoardItemOverlaps>();
   try {
-    overlaps = await boardOverlaps(req.userId, access.project.id);
+    overlaps = await boardOverlaps(req.userId, access.project.id, req.teamId ?? null);
   } catch (err) {
     req.log.warn({ err, projectId: access.project.id }, "Board file overlap check failed");
   }

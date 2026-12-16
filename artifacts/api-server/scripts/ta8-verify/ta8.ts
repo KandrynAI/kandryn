@@ -39,6 +39,8 @@ import express from "express";
 import pino from "pino";
 import {
   auditLogTable,
+  changePlanFilesTable,
+  changePlansTable,
   db,
   knowledgeChunksTable,
   knowledgeSourcesTable,
@@ -86,6 +88,9 @@ const json = (body: unknown, status = 200) =>
 const local = (host: string) => host === "127.0.0.1" || host === "localhost" || host === "::1";
 const failRemove = new Set<string>();
 const removed: string[] = [];
+/** Objects the fake bucket holds, by path inside the bucket. */
+const bucketObjects = new Map<string, Buffer>();
+const BUCKET_PREFIX = "/storage/v1/object/project-knowledge/";
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -112,7 +117,16 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters
       const prefixes = (JSON.parse(body) as { prefixes: string[] }).prefixes;
       if (prefixes.some((p) => failRemove.has(p))) return json({ statusCode: "500", error: "internal", message: "storage unavailable" }, 500);
       removed.push(...prefixes);
+      for (const p of prefixes) bucketObjects.delete(p);
       return json(prefixes.map((name) => ({ name })));
+    }
+    if (method === "POST" && url.pathname.startsWith("/storage/v1/object/upload/sign/project-knowledge/")) {
+      return json({ url: `${url.pathname.slice("/storage/v1".length)}?token=t8-upload` });
+    }
+    if (method === "GET" && url.pathname.startsWith(BUCKET_PREFIX)) {
+      const bytes = bucketObjects.get(decodeURIComponent(url.pathname.slice(BUCKET_PREFIX.length)));
+      if (!bytes) return json({ statusCode: "404", error: "not_found", message: "Object not found" }, 400);
+      return new Response(new Uint8Array(bytes), { status: 200, headers: { "Content-Type": "text/markdown" } });
     }
     return json({ statusCode: "404", error: "not_found", message: "not faked" }, 404);
   }
@@ -129,6 +143,8 @@ async function cleanup() {
   await db.delete(auditLogTable).where(inArray(auditLogTable.userId, ALL_IDS));
   if (tids.length) await db.delete(auditLogTable).where(inArray(auditLogTable.teamId, tids));
   await db.delete(knowledgeSourcesTable).where(sql`${knowledgeSourcesTable.storagePath} LIKE ${P + "%"}`);
+  // Documents in the pre-TA-8 path shape (section j) start with the user id, not the prefix.
+  await db.delete(knowledgeSourcesTable).where(inArray(knowledgeSourcesTable.userId, ALL_IDS));
   if (pids.length) {
     await db.delete(runsTable).where(inArray(runsTable.projectId, pids));
     await db.delete(tasksTable).where(inArray(tasksTable.projectId, pids));
@@ -174,10 +190,11 @@ async function main() {
   const { credentialScope } = await import("../../src/services/projectCredentialsCore.js");
   const { resolveProjectCredential } = await import("../../src/services/projectCredentials.js");
   const { countOrphanedDocuments, removeOrphanedDocuments } = await import("../../src/services/knowledgeOrphans.js");
-  const { removeObjectStrict } = await import("../../src/services/knowledgeStorage.js");
+  const { removeObjectStrict, buildStoragePath } = await import("../../src/services/knowledgeStorage.js");
   const { NOT_BEING_DELETED_SQL } = await import("../../src/services/projectDelete.js");
+  const { clearOverlapSnapshots } = await import("../../src/services/overlapService.js");
   const routers = await Promise.all(
-    ["projects", "repositories", "teams", "runs", "workItems", "audit", "tasks", "taskActions", "stats", "reports", "baseline"].map(
+    ["projects", "repositories", "teams", "runs", "workItems", "audit", "tasks", "taskActions", "stats", "reports", "baseline", "knowledge"].map(
       async (n) => (await import(`../../src/routes/${n}.js`)).default as express.Router,
     ),
   );
@@ -425,6 +442,109 @@ async function main() {
     check("h. a run carries no approver id", !("approvedByUserId" in ((hRun.body.run as Record<string, unknown>) ?? hRun.body)));
     const hProjects = await call(U.member, "GET", "/projects");
     check("h. the project list carries no creator id", !hProjects.text.includes(U.creator) && !hProjects.text.includes(U.member));
+
+    // ---- j. documents stored under the path used before TA-8 -----------------------------------------------
+    // Until TA-8 an upload was stored at <creator user id>/<project id>/<random>/<name> (the same
+    // buildStoragePath, given the creator's id); since TA-8 at project/<project id>/<random>/<name>.
+    // Every reader takes the path from the row, so an old document must still work end to end.
+    const SO = await seedProject("so", U.creator, teamA.id, true);
+    const SP = await seedProject("sp", U.creator, teamA.id, true);
+    const oldBody = (n: string) =>
+      Buffer.from(`# ${n}\n\nThe billing service settles invoices nightly and retries a failed settlement twice.\n`);
+    const seedOldDoc = async (projectId: number | null, pathProjectId: number, n: string) => {
+      const storagePath = buildStoragePath(U.creator, pathProjectId, `${n}.md`);
+      const bytes = oldBody(n);
+      bucketObjects.set(storagePath, bytes);
+      const [s] = await db
+        .insert(knowledgeSourcesTable)
+        .values({ userId: U.creator, projectId, docType: "architecture", title: `Old ${n}`, fileName: `${n}.md`, mimeType: "text/markdown", sizeBytes: bytes.length, storagePath, status: "ready", chunkCount: 1, contentHash: `t8-old-${n}` })
+        .returning();
+      await db.insert(knowledgeChunksTable).values({ sourceId: s.id, userId: U.creator, projectId, seq: 0, text: `old passage ${n}` });
+      return s;
+    };
+    const jOld = await seedOldDoc(SO.project.id, SO.project.id, "old-arch");
+    check("j. the seeded document uses the old path shape", jOld.storagePath.startsWith(`${U.creator}/${SO.project.id}/`) && !jOld.storagePath.startsWith("project/"), jOld.storagePath.split("/").slice(0, 2).join("/"));
+
+    // Opened: listed, ready, for a member and an admin of the project's workspace.
+    for (const who of ["member", "adminA"] as const) {
+      const jList = await call(U[who], "GET", `/projects/${SO.project.id}/knowledge`);
+      const row = ((jList.body.sources as { id: number; status: string }[] | undefined) ?? []).find((r) => r.id === jOld.id);
+      check(`j. ${who === "member" ? "a member" : "an admin"} opens the list and sees the old document ready`, jList.status === 200 && row?.status === "ready", `${jList.status} ${row?.status}`);
+    }
+    const jRename = await call(U.adminA, "PATCH", `/projects/${SO.project.id}/knowledge/${jOld.id}`, { title: "Old arch renamed" });
+    check("j. an admin can still change it", jRename.status === 200, `${jRename.status}`);
+
+    // Re-indexed: replace it with a fresh upload (the Change dialog's replace).
+    const jUp = await call(U.adminA, "POST", `/projects/${SO.project.id}/knowledge/uploads`, { fileName: "old-arch-v2.md", mimeType: "text/markdown", sizeBytes: 120, docType: "architecture", replaceSourceId: jOld.id });
+    const newId = Number(jUp.body.sourceId);
+    const [jNew] = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, newId));
+    check("j. the replacement is stored under the new path", jUp.status === 201 && jNew?.storagePath.startsWith(`project/${SO.project.id}/`) === true, `${jUp.status}`);
+    if (jNew) bucketObjects.set(jNew.storagePath, Buffer.from("# Old arch v2\n\nSettlement now runs hourly and retries three times.\n"));
+    const jDone = await call(U.adminA, "POST", `/projects/${SO.project.id}/knowledge/uploads/${newId}/complete`, { replaceSourceId: jOld.id });
+    const [jNewAfter] = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, newId));
+    const jOldAfter = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, jOld.id));
+    const jNewChunks = await db.select().from(knowledgeChunksTable).where(eq(knowledgeChunksTable.sourceId, newId));
+    check("j. re-indexing it works: the new copy is indexed", jDone.status === 200 && jNewAfter?.status === "ready" && jNewChunks.length > 0, `${jDone.status} ${jNewAfter?.status} ${jNewChunks.length}`);
+    check("j. …and the old file is removed from its old path, with its record", removed.includes(jOld.storagePath) && !bucketObjects.has(jOld.storagePath) && jOldAfter.length === 0);
+
+    // Project delete removes an old-path document, file then record.
+    const jDel = await seedOldDoc(SP.project.id, SP.project.id, "old-del");
+    const jDelRes = await call(U.adminA, "DELETE", `/projects/${SP.project.id}`, { confirmName: SP.project.name });
+    const jDelLeft = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, jDel.id));
+    check("j. project delete removes an old-path document, file and record", jDelRes.status === 204 && removed.includes(jDel.storagePath) && jDelLeft.length === 0, `${jDelRes.status}`);
+
+    // The clean-up script removes a left-behind old-path document (project deleted before TA-7).
+    const jOrphan = await seedOldDoc(null, 999_999, "old-orphan");
+    const jDry = await countOrphanedDocuments();
+    check("j. the dry run counts it", jDry.documents >= 1);
+    const jClean = await removeOrphanedDocuments({ dryRun: false, removeFile: removeObjectStrict });
+    const jOrphanLeft = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, jOrphan.id));
+    check("j. the clean-up removes an orphaned old-path document, file and record", jClean.failed === 0 && removed.includes(jOrphan.storagePath) && jOrphanLeft.length === 0, `${jClean.removed}/${jClean.failed}`);
+    const jKept = await db.select().from(knowledgeSourcesTable).where(eq(knowledgeSourcesTable.id, newId));
+    check("j. …and leaves a document that still has a project", jKept.length === 1);
+
+    // ---- k. the board's overlap note stays inside the viewed project's workspace -------------------------------
+    // KA and KA2 are shared in A, KB in B, all on the same repository. U.two is in both workspaces.
+    const KA = await seedProject("ka", U.creator, teamA.id, true);
+    const KA2 = await seedProject("ka2", U.creator, teamA.id, true);
+    const KB = await seedProject("kb", U.adminB, teamB.id, true);
+    await db.update(repositoriesTable).set({ url: KA.repo.url }).where(inArray(repositoriesTable.id, [KA2.repo.id, KB.repo.id]));
+    const plannedRun = async (p: typeof KA, starter: string, path: string) => {
+      const [run] = await db
+        .insert(runsTable)
+        .values({ userId: starter, runByUserId: starter, projectId: p.project.id, workItemId: p.items[0].id, repositoryId: p.repo.id, status: "queued", trigger: "manual" })
+        .returning();
+      const [plan] = await db.insert(changePlansTable).values({ runId: run.id, status: "ready" }).returning();
+      await db.insert(changePlanFilesTable).values({ planId: plan.id, seq: 0, op: "edit", filePath: path, rationale: "x" });
+      return run;
+    };
+    const kRunA = await plannedRun(KA, U.creator, "src/billing/settle.ts");
+    const kRunA2 = await plannedRun(KA2, U.member, "src/billing/settle.ts");
+    const kRunB = await plannedRun(KB, U.adminB, "src/billing/settle.ts");
+    clearOverlapSnapshots();
+    type BoardItem = { id: number; overlaps?: { runId: number }[]; moreOverlaps?: number };
+    const boardRuns = async (p: typeof KA) => {
+      const r = await call(U.two, "GET", `/projects/${p.project.id}/work-items`);
+      const items = (Array.isArray(r.body) ? r.body : ((r.body.items as unknown[]) ?? [])) as BoardItem[];
+      const it = items.find((i) => i.id === p.items[0].id);
+      return { status: r.status, ids: (it?.overlaps ?? []).map((o) => o.runId), more: it?.moreOverlaps ?? 0, text: r.text };
+    };
+    const kA = await boardRuns(KA);
+    check("k. on a board in workspace A, a run in another A project on the same repository is named", kA.status === 200 && kA.ids.includes(kRunA2.id), `${kA.status} ${JSON.stringify(kA.ids)}`);
+    check("k. …and the run in workspace B is not, nor counted", !kA.ids.includes(kRunB.id) && kA.more === 0 && !kA.text.includes(KB.items[0].title), JSON.stringify(kA.ids));
+    const kB = await boardRuns(KB);
+    check("k. on the board in workspace B, no run from workspace A is named", kB.status === 200 && !kB.ids.includes(kRunA.id) && !kB.ids.includes(kRunA2.id) && kB.more === 0 && !kB.text.includes(KA.items[0].title), `${kB.status} ${JSON.stringify(kB.ids)}`);
+    // A personal project has no workspace: its board follows the viewer's active workspace.
+    const KP = await seedProject("kp", U.two, null, false);
+    await db.update(repositoriesTable).set({ url: KA.repo.url }).where(eq(repositoriesTable.id, KP.repo.id));
+    await plannedRun(KP, U.two, "src/billing/settle.ts");
+    await call(U.two, "POST", "/teams/switch", { teamId: teamA.id });
+    clearOverlapSnapshots();
+    const kPA = await boardRuns(KP);
+    check("k. a personal board, with A active, names A's runs and never B's", kPA.status === 200 && kPA.ids.includes(kRunA.id) && !kPA.ids.includes(kRunB.id), `${kPA.status} ${JSON.stringify(kPA.ids)}`);
+    await call(U.two, "POST", "/teams/switch", { teamId: teamB.id });
+    const kPB = await boardRuns(KP);
+    check("k. …with B active, B's runs and never A's", kPB.ids.includes(kRunB.id) && !kPB.ids.includes(kRunA.id) && !kPB.ids.includes(kRunA2.id), JSON.stringify(kPB.ids));
   } finally {
     server.close();
     await cleanup();
