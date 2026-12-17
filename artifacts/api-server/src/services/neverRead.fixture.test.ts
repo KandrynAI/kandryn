@@ -176,6 +176,17 @@ test("GitService lists, reads and commits nothing never-read", async () => {
   await assert.rejects(git.openNeverReadFile({ reader: "forged" } as never, ".env"));
 });
 
+test("reading many files at a commit (M-2a) requests no never-read path and keeps no never-read content", async () => {
+  provider.requested.length = 0;
+  const tree = await git.fetchFileTreeAt("head");
+  for (const p of PATH_NEVER) assert.ok(!tree.paths.includes(p), p);
+  const out = await git.readManyAt(ALL_PATHS, "head");
+  for (const p of Object.keys(NEVER)) assert.deepEqual(out.files.get(p), { ok: false, reason: "never_read" }, p);
+  for (const p of Object.keys(READABLE)) assert.deepEqual(out.files.get(p), { ok: true, content: READABLE[p] }, p);
+  for (const p of PATH_NEVER) assert.ok(!provider.requested.includes(p), `requested ${p}`);
+  assertClean("readManyAt", [...out.files.values()]);
+});
+
 test("run context: keyword and graph context carry no never-read file", async () => {
   const keywords = ["patient", "dpt", "globals", "adt", "env", "kernel", "log"];
   const stack = { language: "go", frontend: "none", backend: "go" } as never;

@@ -27,8 +27,9 @@ import { and, eq } from "drizzle-orm";
 import { auditLogTable, db, teamsTable } from "@workspace/db";
 import { EDITION_IDS, isEdition, parseEdition, type Edition } from "../../../../shared/types/edition.js";
 
-/** Who the audit entry names. Not a person: Kandryn's operator, from outside the app. */
-export const OPERATOR_ACTOR = "kandryn-operator";
+/** Who the audit entry names. Not a person: Kandryn's operator, from outside the app. Reports show it as "Kandryn". */
+export { OPERATOR_ACTOR } from "../../src/services/reportPeopleCore.js";
+import { OPERATOR_ACTOR } from "../../src/services/reportPeopleCore.js";
 
 export interface SetEditionArgs {
   workspaceId: number;

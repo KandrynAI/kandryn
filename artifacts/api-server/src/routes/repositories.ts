@@ -677,6 +677,13 @@ router.post("/repositories/:repoId/graph/rebuild", async (req, res): Promise<voi
     res.status(400).json({ error: "Repository needs reconfiguration — set a valid repository URL first." });
     return;
   }
+  // An M repository is never sent to the indexing service; the routine
+  // index takes its place (M-2a).
+  if (isMProfile(repo.stackProfile)) {
+    const failure = describeFailure("graph_not_for_m");
+    res.status(409).json({ error: failure.sentence, failure });
+    return;
+  }
   if (!isGraphifyConfigured()) {
     res.status(503).json({
       error: "Graphify service is not configured. Upload a graph.json manually, or set GRAPHIFY_SERVICE_URL.",

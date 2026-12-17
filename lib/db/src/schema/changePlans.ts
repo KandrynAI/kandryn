@@ -20,7 +20,8 @@ import { runsTable } from "./runs";
 // is distinct from `edited` (a human-revised plan).
 export type PlanStatus = "planning" | "ready" | "edited" | "failed" | "awaiting_review";
 /** How the candidate file set was retrieved. Tree + stack are always included. */
-export type RetrievalMode = "graph" | "keyword";
+// `code_index` (M-2a): an M repository's candidates come from its routine index.
+export type RetrievalMode = "graph" | "keyword" | "code_index";
 
 /**
  * One candidate file surfaced by retrieval (Phase 2 PR1). Persisted on the plan
@@ -31,7 +32,7 @@ export type RetrievalMode = "graph" | "keyword";
 export interface PlanCandidateFile {
   path: string;
   symbols: string[];
-  source: "graph" | "keyword";
+  source: "graph" | "keyword" | "code_index";
   // Retrieval relevance score for this candidate (Phase 4, 0029). Graph =
   // queryGraph weighted score; keyword = keyword-match count. Kept so the
   // confidence gate's score-gap signal is auditable. Different scales per
@@ -49,7 +50,7 @@ export interface PersistedConfidenceSignals {
   scoreGap: number | null; // (s1 - s2) / s1, within-mode; null if < 2 candidates
   topScore: number | null;
   secondScore: number | null;
-  retrievalMode: "graph" | "keyword";
+  retrievalMode: RetrievalMode;
   candidateCount: number;
   countAboveFloor: number;
   floor: number;

@@ -801,7 +801,7 @@ export interface RunPlan {
   // 'awaiting_review' (Phase 4): parked by the confidence gate before generation.
   status: 'planning' | 'ready' | 'edited' | 'failed' | 'awaiting_review';
   notes: string | null;
-  retrievalMode: 'graph' | 'keyword' | null;
+  retrievalMode: 'graph' | 'keyword' | 'code_index' | null;
   graphAgeHours: number | null;
   error: string | null;
   files: RunPlanFile[];
@@ -817,7 +817,7 @@ export interface ConfidenceSignals {
   scoreGap: number | null;
   topScore: number | null;
   secondScore: number | null;
-  retrievalMode: 'graph' | 'keyword';
+  retrievalMode: 'graph' | 'keyword' | 'code_index';
   candidateCount: number;
   countAboveFloor: number;
   floor: number;
@@ -2682,6 +2682,38 @@ export function fetchDependencyFindings(repoId: number): Promise<DependencyFindi
 
 export function requestDependencyRead(repoId: number): Promise<{ status: 'queued' }> {
   return request(`/api/repositories/${repoId}/dependencies/read`, { method: 'POST' });
+}
+
+/* ------------------------------------------------------ the routine index (M-2a) */
+
+export type CodeIndexState = 'not_built' | 'building' | 'built' | 'partial' | 'failed';
+
+export interface CodeIndexSummary {
+  applicable: true;
+  state: CodeIndexState;
+  active: { done: number; total: number | null } | null;
+  index: {
+    routines: number;
+    packages: number;
+    sourceRef: string;
+    builtAt: string;
+    doNotModify: number;
+    compiled: number;
+    unresolved: number;
+    failedFiles: number;
+  } | null;
+  failure: { code: string; sentence: string; action: string; reference: string | null } | null;
+  canRebuild: boolean;
+}
+
+export type CodeIndexView = CodeIndexSummary | { applicable: false; canRebuild: false };
+
+export function fetchCodeIndex(repoId: number): Promise<CodeIndexView> {
+  return request(`/api/repositories/${repoId}/code-index`);
+}
+
+export function requestCodeIndexRebuild(repoId: number): Promise<{ status: 'queued' }> {
+  return request(`/api/repositories/${repoId}/code-index/rebuild`, { method: 'POST' });
 }
 
 /* ------------------------------------------------------ the secrets check (SD-2) */

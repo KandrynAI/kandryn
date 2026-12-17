@@ -51,3 +51,13 @@ test("a person key is opaque, stable and per workspace", () => {
   assert.doesNotMatch(a, /user_abc123/);
   assert.match(a, /^[0-9a-f]{16}$/);
 });
+
+test("the operator's audit entries show as Kandryn, never as another member (ED-1, M-2a)", async () => {
+  // Nothing is queried: the operator is answered before any lookup. The pool
+  // needs a URL to be built, never to be used here.
+  process.env.DATABASE_URL ??= "postgres://unused@127.0.0.1:1/unused";
+  const { displayName } = await import("./runClaims.js");
+  const { OPERATOR_ACTOR, OPERATOR_NAME } = await import("./reportPeopleCore.js");
+  assert.equal(OPERATOR_NAME, "Kandryn");
+  assert.equal(await displayName(OPERATOR_ACTOR), "Kandryn");
+});

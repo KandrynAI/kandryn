@@ -3,6 +3,7 @@ import { db, repositoriesTable } from "@workspace/db";
 import { credentialProjectForRepository, resolveProjectCredential } from "./projectCredentials.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { graphErrorValue } from "./graphError.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
 
 // Pure usability predicates live in a db-free module (unit-testable); re-exported
 // here so existing callers keep importing them from graphifyService.
@@ -137,6 +138,19 @@ interface TriggerIndexArgs {
   log?: { warn: (obj: unknown, msg: string) => void };
 }
 
+/**
+ * An M repository is never sent to the indexing service (M-2a): the routine
+ * index (codeIndexService) takes the graph's place. Read from the stored
+ * stack, which every connect path saves before it asks for an index.
+ */
+export async function isMRepository(repoId: number): Promise<boolean> {
+  const [row] = await db
+    .select({ stackProfile: repositoriesTable.stackProfile })
+    .from(repositoriesTable)
+    .where(eq(repositoriesTable.id, repoId));
+  return isMProfile(row?.stackProfile);
+}
+
 /** How long the handoff to the microservice is given before it is queued instead. */
 const DISPATCH_TIMEOUT_MS = 10_000;
 
@@ -158,6 +172,7 @@ export async function queueRepoIndex(
   log?: { warn: (obj: unknown, msg: string) => void },
 ): Promise<boolean> {
   if (!isGraphifyConfigured()) return false;
+  if (await isMRepository(repoId)) return false;
   try {
     await db
       .update(repositoriesTable)
@@ -206,6 +221,7 @@ export async function triggerRepoIndex({
 }: TriggerIndexArgs): Promise<boolean> {
   const graphifyUrl = process.env.GRAPHIFY_SERVICE_URL;
   if (!graphifyUrl) return false;
+  if (await isMRepository(repoId)) return false;
 
   // Claim the index: status, when it started and who asked (0021, 0047). The
   // callback resolves the status to succeeded/failed. Awaited, per the note
@@ -358,6 +374,7 @@ export async function dispatchQueuedIndexes(): Promise<number[]> {
       provider: repositoriesTable.provider,
       url: repositoriesTable.url,
       triggeredBy: repositoriesTable.graphTriggeredBy,
+      stackProfile: repositoriesTable.stackProfile,
     })
     .from(repositoriesTable)
     .where(eq(repositoriesTable.graphStatus, "queued"))
@@ -372,6 +389,14 @@ export async function dispatchQueuedIndexes(): Promise<number[]> {
       await db
         .update(repositoriesTable)
         .set({ graphStatus: "failed", graphError: graphErrorValue("graph_no_url") })
+        .where(and(eq(repositoriesTable.id, repo.id), eq(repositoriesTable.graphStatus, "queued")));
+      continue;
+    }
+    if (isMProfile(repo.stackProfile)) {
+      // Queued before it was detected as M: settle it, never send it (M-2a).
+      await db
+        .update(repositoriesTable)
+        .set({ graphStatus: "idle", graphError: null, graphStartedAt: null })
         .where(and(eq(repositoriesTable.id, repo.id), eq(repositoriesTable.graphStatus, "queued")));
       continue;
     }

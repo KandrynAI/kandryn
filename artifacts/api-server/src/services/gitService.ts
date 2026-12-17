@@ -19,6 +19,8 @@ import { neverReadContent, neverReadPath } from "../../../../shared/types/neverR
 import { countNeverRead, readablePaths } from "../../../../shared/types/neverReadLists.js";
 import { isReaderGrant, type ReaderGrant } from "./neverReadReaders.js";
 import { NeverReadError } from "./neverReadError.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
+import { boundedReadMany, githubReadMany, type ManyRead, type ReadManyResult } from "./readMany.js";
 
 export { NeverReadError, isNeverReadError } from "./neverReadError.js";
 
@@ -96,6 +98,16 @@ export interface GitProviderClient {
    * Something other than a file at the path reads as present and empty.
    */
   fetchFileWithShaAt(path: string, commitSha: string): Promise<{ content: string; sha: string } | null>;
+  /**
+   * The path list at one exact commit (M-2a). Optional: a host without it is
+   * read at the default branch through fetchFileTree.
+   */
+  fetchFileTreeAt?(commitSha: string): Promise<RepoTree>;
+  /**
+   * Many files at one exact commit in few requests (M-2a). Optional: a host
+   * without it is read one file at a time, a few at once (readMany.ts).
+   */
+  readManyAt?(paths: string[], commitSha: string): Promise<ReadManyResult>;
   createBranch(branchName: string, fromRef: string): Promise<void>;
   getDefaultBranchSha(): Promise<string>;
   getBranchSha(branchName: string): Promise<string>;
@@ -198,6 +210,33 @@ export class NeverReadFilteredClient implements GitProviderClient {
     return f;
   }
 
+  async fetchFileTreeAt(commitSha: string): Promise<RepoTree> {
+    const tree = this.inner.fetchFileTreeAt
+      ? await this.inner.fetchFileTreeAt(commitSha)
+      : await this.inner.fetchFileTree();
+    this.lastCounts = countNeverRead(tree.paths);
+    return { paths: readablePaths(tree.paths), truncated: tree.truncated };
+  }
+
+  /** Never-read paths are refused before any request; never-read content is dropped on arrival. */
+  async readManyAt(paths: string[], commitSha: string): Promise<ReadManyResult> {
+    const files = new Map<string, ManyRead>();
+    const allowed: string[] = [];
+    for (const p of new Set(paths)) {
+      if (neverReadPath(p)) files.set(p, { ok: false, reason: "never_read" });
+      else allowed.push(p);
+    }
+    const single = async (path: string) => this.inner.fetchFileWithShaAt(path, commitSha);
+    const got = this.inner.readManyAt
+      ? await this.inner.readManyAt(allowed, commitSha)
+      : await boundedReadMany(allowed, single);
+    for (const p of allowed) {
+      const r = got.files.get(p) ?? { ok: false, reason: "read_failed" };
+      files.set(p, r.ok && neverReadContent(r.content) ? { ok: false, reason: "never_read" } : r);
+    }
+    return { files, requests: got.requests };
+  }
+
   createBranch(branchName: string, fromRef: string): Promise<void> {
     return this.inner.createBranch(branchName, fromRef);
   }
@@ -257,6 +296,28 @@ class GitHubClient implements GitProviderClient {
       recursive: "1",
     });
     return githubTree(data);
+  }
+
+  async fetchFileTreeAt(commitSha: string): Promise<RepoTree> {
+    const { data } = await this.octokit.git.getTree({
+      owner: this.owner,
+      repo: this.repo,
+      tree_sha: commitSha,
+      recursive: "1",
+    });
+    return githubTree(data);
+  }
+
+  /** GITHUB_BATCH files per GraphQL query (readMany.ts). */
+  async readManyAt(paths: string[], commitSha: string): Promise<ReadManyResult> {
+    return githubReadMany(
+      (query, variables) => this.octokit.graphql(query, variables),
+      this.owner,
+      this.repo,
+      commitSha,
+      paths,
+      (path) => this.fetchFileWithShaAt(path, commitSha),
+    );
   }
 
   /** The contents and blob calls `fileRead.ts` decides over. */
@@ -744,6 +805,9 @@ export class GitService {
       .set({
         stackProfile: versions ? { ...stackProfile, versions } : stackProfile,
         neverReadSummary: this.neverReadSummary(),
+        // An M repository connected or re-detected asks for its routine index
+        // (M-2a); dispatcher step 8c decides whether it gets one.
+        ...(isMProfile(stackProfile) ? { codeIndexRequestedAt: new Date() } : {}),
       })
       .where(eq(repositoriesTable.id, this.repo.id));
 
@@ -864,6 +928,33 @@ export class GitService {
     return { context: sections.join("\n\n---\n\n"), usedGraph: true, truncated: [...truncated], filesRead: sections.length };
   }
 
+  /**
+   * The context for a chosen list of files, read in order until the budget is
+   * spent (M-2a: the routines the routine index found). Same shape as the
+   * keyword and graph contexts.
+   */
+  async fetchContextForPaths(paths: string[], maxChars = 6000): Promise<{ context: string; truncated: string[]; filesRead: number }> {
+    const sections: string[] = [];
+    const truncated: string[] = [];
+    let total = 0;
+    for (const path of paths) {
+      if (total >= maxChars) break;
+      try {
+        const content = await this.getFileContent(path);
+        if (!content) continue;
+        const room = Math.max(0, maxChars - total);
+        const shown = content.length > room ? content.slice(0, room) : content;
+        if (shown.length < content.length) truncated.push(path);
+        const header = `// ${path}\n`;
+        sections.push(header + shown);
+        total += header.length + shown.length;
+      } catch {
+        // Skip files that can't be fetched, as the other contexts do.
+      }
+    }
+    return { context: sections.join("\n\n---\n\n"), truncated, filesRead: sections.length };
+  }
+
   private async getFileContent(filePath: string): Promise<string> {
     return this.client.fetchFileContent(filePath);
   }
@@ -912,6 +1003,16 @@ export class GitService {
   /** The default branch's head commit, read now. */
   async defaultBranchHead(): Promise<string> {
     return this.client.getDefaultBranchSha();
+  }
+
+  /** The path list at one exact commit, never-read paths removed (M-2a). */
+  async fetchFileTreeAt(commitSha: string): Promise<RepoTree> {
+    return this.client.fetchFileTreeAt(commitSha);
+  }
+
+  /** Many files at one exact commit in few requests, through the never-read filter (M-2a). */
+  async readManyAt(paths: string[], commitSha: string): Promise<ReadManyResult> {
+    return this.client.readManyAt(paths, commitSha);
   }
 
   /** A file at one exact commit (null only when the path is not there). */

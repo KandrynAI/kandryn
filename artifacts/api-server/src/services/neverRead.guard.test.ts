@@ -39,11 +39,12 @@ const serverFiles = walk(SRC).filter((f) => !isTest(f));
 const read = (f: string) => readFileSync(f, "utf8");
 
 /** Provider calls that list or read repository files. */
-const PROVIDER_READ = /\.getContent\s*\(|\.getTree\s*\(|\.getBlob\s*\(|\/git\/trees\/|\/items\?|\/contents\/|raw\.githubusercontent|clone_from|git clone/;
+const PROVIDER_READ = /object\(expression|\.getContent\s*\(|\.getTree\s*\(|\.getBlob\s*\(|\/git\/trees\/|\/items\?|\/contents\/|raw\.githubusercontent|clone_from|git clone/;
 
 const GIT_LAYER: Record<string, string> = {
   "services/gitService.ts": "The provider clients. Every one is wrapped by NeverReadFilteredClient in the GitService constructor.",
   "services/fileRead.ts": "Pure decoding of a provider reply; the calls are injected by gitService.ts.",
+  "services/readMany.ts": "Batched reads (M-2a); the calls are injected by gitService.ts and every result goes back through NeverReadFilteredClient.",
   "adapters/gitService.ts": "The connect-time estimate tree; its one export returns readablePaths(...).",
 };
 

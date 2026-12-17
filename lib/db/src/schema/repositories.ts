@@ -105,6 +105,14 @@ export const repositoriesTable = pgTable(
     dependenciesClaimedAt: timestamp("dependencies_claimed_at", { withTimezone: true }),
     /** SD-1c (0069): the per-repository claim on matching its inventory. */
     dependenciesMatchClaimedAt: timestamp("dependencies_match_claimed_at", { withTimezone: true }),
+    /**
+     * The code index (0072, M-2a). requested = a build was asked for (an M
+     * repository connected or re-detected, or an admin's Rebuild); checked =
+     * when the dispatcher last compared the default branch with the latest
+     * build, at most daily. The builds and their rows are in code_index_builds.
+     */
+    codeIndexRequestedAt: timestamp("code_index_requested_at", { withTimezone: true }),
+    codeIndexCheckedAt: timestamp("code_index_checked_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

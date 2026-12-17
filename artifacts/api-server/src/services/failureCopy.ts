@@ -165,6 +165,15 @@ export type FailureCode =
   // M (MUMPS) repositories (M-1): model work refused until M generation is on.
   | "m_not_enabled"
   | "m_generation_unavailable"
+  // The M routine index (M-2a). Stored in code_index_builds.error_code.
+  | "code_index_failed"
+  | "code_index_tree_unreadable"
+  | "code_index_tree_truncated"
+  | "code_index_no_files_read"
+  | "code_index_not_enabled"
+  | "code_index_not_applicable"
+  // An M repository is indexed by the routine index, never sent to the indexing service.
+  | "graph_not_for_m"
   // An M repository has no package manifest, so the dependency check does not apply.
   | "dependency_m_no_manifest"
   // A run whose agents saw no file from the repository (M-1). Recorded, never a failure.
@@ -618,6 +627,34 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   m_generation_unavailable: {
     sentence: "M generation is not available yet.",
     action: "The stack and the files Kandryn never reads are still shown on the repository page.",
+  },
+  code_index_failed: {
+    sentence: "The routine index stopped before it finished.",
+    action: "A workspace admin can rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  code_index_tree_unreadable: {
+    sentence: "The repository's file list could not be read, so no routines were indexed.",
+    action: "A workspace admin can check the repository's connection, then rebuild the index.",
+  },
+  code_index_tree_truncated: {
+    sentence: "The repository has more files than the provider lists at once, so it could not be indexed in full.",
+    action: "Nothing was indexed. Contact support and quote the reference.",
+  },
+  code_index_no_files_read: {
+    sentence: "None of the repository's routine files could be read.",
+    action: "A workspace admin can check the repository's connection, then rebuild the index.",
+  },
+  code_index_not_enabled: {
+    sentence: "M support is not turned on for this workspace, so routines are not indexed.",
+    action: "The stack and the files Kandryn never reads are still shown on the repository page.",
+  },
+  code_index_not_applicable: {
+    sentence: "Only M repositories have a routine index.",
+    action: "Nothing needs to be done.",
+  },
+  graph_not_for_m: {
+    sentence: "An M repository is indexed by the routine index, not the repository graph.",
+    action: "Rebuild the routine index instead.",
   },
   dependency_m_no_manifest: {
     sentence: "M has no package manifest, so there is nothing to check.",

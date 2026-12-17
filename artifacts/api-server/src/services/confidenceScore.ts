@@ -15,7 +15,7 @@ export const GRAPH_FLOOR = 5; // graph queryGraph score → at least a label-sub
 export type ConfidenceSignals = PersistedConfidenceSignals;
 
 export const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
-export const modeWeight = (mode: "graph" | "keyword"): number => (mode === "graph" ? 1.0 : 0.5);
+export const modeWeight = (mode: "graph" | "keyword" | "code_index"): number => (mode === "graph" ? 1.0 : 0.5);
 
 /**
  * The scoring core: given the per-signal inputs, produce the 0–1 score, the
@@ -24,7 +24,7 @@ export const modeWeight = (mode: "graph" | "keyword"): number => (mode === "grap
  */
 export function confidenceFromSignals(input: {
   scoreGap: number | null;
-  retrievalMode: "graph" | "keyword";
+  retrievalMode: "graph" | "keyword" | "code_index";
   density: number;
   historicalPriorCount: number;
 }): {
