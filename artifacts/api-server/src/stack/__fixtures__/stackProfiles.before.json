@@ -1,0 +1,106 @@
+{
+  "node-javascript": {
+    "frontend": "react",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "javascript",
+    "testFramework": "none",
+    "packageManager": "yarn"
+  },
+  "react-typescript": {
+    "frontend": "react",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "typescript",
+    "testFramework": "jest",
+    "packageManager": "npm"
+  },
+  "angular": {
+    "frontend": "angular",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "typescript",
+    "testFramework": "jasmine",
+    "packageManager": "npm"
+  },
+  "vue": {
+    "frontend": "vue",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "javascript",
+    "testFramework": "none",
+    "packageManager": "npm"
+  },
+  "dotnet-sqlserver-xunit": {
+    "frontend": "none",
+    "backend": "dotnet",
+    "database": "sqlserver",
+    "language": "csharp",
+    "testFramework": "xunit",
+    "packageManager": "nuget"
+  },
+  "dotnet-postgres-nunit": {
+    "frontend": "none",
+    "backend": "dotnet",
+    "database": "postgresql",
+    "language": "csharp",
+    "testFramework": "nunit",
+    "packageManager": "nuget"
+  },
+  "java-maven": {
+    "frontend": "none",
+    "backend": "java-spring",
+    "database": "unknown",
+    "language": "java",
+    "testFramework": "none",
+    "packageManager": "maven"
+  },
+  "java-gradle-mysql": {
+    "frontend": "none",
+    "backend": "java-spring",
+    "database": "mysql",
+    "language": "java",
+    "testFramework": "none",
+    "packageManager": "gradle"
+  },
+  "python-pytest": {
+    "frontend": "none",
+    "backend": "python",
+    "database": "unknown",
+    "language": "python",
+    "testFramework": "none",
+    "packageManager": "pip"
+  },
+  "go": {
+    "frontend": "none",
+    "backend": "go",
+    "database": "unknown",
+    "language": "go",
+    "testFramework": "none",
+    "packageManager": "go"
+  },
+  "objective-c": {
+    "frontend": "react",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "javascript",
+    "testFramework": "none",
+    "packageManager": "npm"
+  },
+  "matlab": {
+    "frontend": "none",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "javascript",
+    "testFramework": "none",
+    "packageManager": "npm"
+  },
+  "empty": {
+    "frontend": "none",
+    "backend": "nodejs",
+    "database": "unknown",
+    "language": "javascript",
+    "testFramework": "none",
+    "packageManager": "npm"
+  }
+}

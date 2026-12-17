@@ -17,6 +17,7 @@ export const StackProfileFrontend = {
   angular: "angular",
   vue: "vue",
   none: "none",
+  unknown: "unknown",
 } as const;
 
 export type StackProfileBackend =
@@ -28,6 +29,9 @@ export const StackProfileBackend = {
   "java-spring": "java-spring",
   python: "python",
   go: "go",
+  vista: "vista",
+  m: "m",
+  unknown: "unknown",
 } as const;
 
 export type StackProfileDatabase =
@@ -52,6 +56,8 @@ export const StackProfileLanguage = {
   java: "java",
   python: "python",
   go: "go",
+  m: "m",
+  unknown: "unknown",
 } as const;
 
 export type StackProfileTestFramework =
@@ -65,7 +71,9 @@ export const StackProfileTestFramework = {
   mstest: "mstest",
   junit: "junit",
   pytest: "pytest",
+  "m-unit": "m-unit",
   none: "none",
+  unknown: "unknown",
 } as const;
 
 export type StackProfilePackageManager =
@@ -79,6 +87,8 @@ export const StackProfilePackageManager = {
   nuget: "nuget",
   pip: "pip",
   go: "go",
+  none: "none",
+  unknown: "unknown",
 } as const;
 
 export interface StackProfile {

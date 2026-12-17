@@ -30,6 +30,11 @@ router.post("/repositories/:repoId/dependencies/read", async (req, res): Promise
   const found = await requireRepositoryAdmin(req.userId, res, params.data.repoId);
   if (!found) return;
   const outcome = await requestRead(found.repo);
+  if (outcome === "not_applicable") {
+    const failure = describeFailure("dependency_m_no_manifest");
+    res.status(409).json({ error: failure.sentence, failure });
+    return;
+  }
   if (outcome === "no_url") {
     const failure = describeFailure("dependency_repository_no_url");
     res.status(400).json({ error: failure.sentence, failure });
@@ -57,6 +62,10 @@ router.get("/repositories/:repoId/dependencies", async (req, res): Promise<void>
   summary.failure = forReader(summary.failure, admin);
   // SD-1c: the counts behind the project's chip (null until a match ran),
   // and whether this caller may ask for a fresh read (the POST's own rule).
+  if (summary.status === "not_applicable") {
+    res.json({ ...summary, matches: null, canReadAgain: false });
+    return;
+  }
   res.json({ ...summary, matches: await findingCounts(found.repo), canReadAgain: admin });
 });
 
@@ -80,7 +89,7 @@ router.get("/repositories/:repoId/dependencies/findings", async (req, res): Prom
   }
   const admin = found.access == null || administersProject(found.access);
   result.inventory.failure = forReader(result.inventory.failure, admin);
-  res.json({ ...result, canReadAgain: admin });
+  res.json({ ...result, canReadAgain: admin && result.inventory.status !== "not_applicable" });
 });
 
 /**

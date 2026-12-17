@@ -48,6 +48,19 @@ const EXPECTED_OUTPUT_TOKENS = 300;
 /** Extensions worth scanning. Everything else is noise a security model cannot use. */
 const CODE_EXT =
   /\.(ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|kts|scala|cs|php|swift|m|mm|c|h|cpp|hpp|cc|sql|sh|bash|ps1|tf|yaml|yml)$/i;
+/** An M repository's scannable files are its routines (M-1); `.m` elsewhere stays in CODE_EXT as C-family source. */
+const M_CODE_EXT = /\.m$/i;
+
+/** A stored profile's language, or null. */
+export function stackLanguage(profile: unknown): string | null {
+  const l = (profile as { language?: unknown } | null | undefined)?.language;
+  return typeof l === "string" ? l : null;
+}
+
+/** The extension filter for a repository's detected language. */
+function codeExtFor(language: string | null | undefined): RegExp {
+  return language === "m" ? M_CODE_EXT : CODE_EXT;
+}
 /** Vendored or generated trees: findings there are not the team's to fix. */
 export const EXCLUDED_PATH = /(^|\/)(node_modules|vendor|dist|build|out|\.next|coverage|__snapshots__|migrations)\//i;
 
@@ -113,6 +126,8 @@ export function discoverFiles(
   graph: GraphifyGraph | null,
   treePaths: string[],
   pathPrefix: string | null = null,
+  /** The repository's detected language (stack_profile.language); "m" lists routines only (M-1). */
+  language: string | null = null,
 ): { paths: string[]; source: "graph" | "tree" } {
   if (graph?.nodes?.length) {
     const fromGraph = [
@@ -127,7 +142,7 @@ export function discoverFiles(
   }
   return {
     paths: treePaths
-      .filter((p) => CODE_EXT.test(p) && !EXCLUDED_PATH.test(p) && withinPrefix(p, pathPrefix))
+      .filter((p) => codeExtFor(language).test(p) && !EXCLUDED_PATH.test(p) && withinPrefix(p, pathPrefix))
       .sort(),
     source: "tree",
   };

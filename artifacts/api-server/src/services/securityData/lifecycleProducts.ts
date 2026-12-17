@@ -23,6 +23,11 @@ export const STACK_LIFECYCLE_PRODUCTS: Readonly<Record<string, readonly string[]
     "spring-boot",
   ],
   "backend:go": ["go"],
+  // M (MUMPS), M-1: no end-of-life product is looked up. The lifecycle source
+  // has no entry for the M implementations, and guessing one would be worse
+  // than saying nothing.
+  "backend:vista": [],
+  "backend:m": [],
   "frontend:angular": ["angular"],
   "frontend:vue": ["vue"],
   "frontend:react": ["react"],

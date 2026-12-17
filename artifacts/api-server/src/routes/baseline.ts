@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { refuseMGeneration } from "../services/mGate.js";
 import { z } from "zod/v4";
 import { db, projectsTable, repositoriesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
@@ -71,7 +72,9 @@ router.get("/repositories/:repoId/baseline/estimate", async (req, res): Promise<
     return;
   }
   try {
-    const { gate } = await loadScanTarget(params.data.repoId, actorOf(req));
+    const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
+    // M generation gate (M-1), before the role check: refused for everyone.
+    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile)) return;
     if (!gate.allowed) {
       res.status(403).json({ error: gate.reason });
       return;
@@ -118,7 +121,9 @@ router.post("/repositories/:repoId/baseline", async (req, res): Promise<void> =>
     return;
   }
   try {
-    const { gate } = await loadScanTarget(params.data.repoId, actorOf(req));
+    const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
+    // M generation gate (M-1), before the role check: refused for everyone.
+    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile)) return;
     if (!gate.allowed) {
       res.status(403).json({ error: gate.reason });
       return;

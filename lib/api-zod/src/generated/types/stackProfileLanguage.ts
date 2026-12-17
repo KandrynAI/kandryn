@@ -16,4 +16,6 @@ export const StackProfileLanguage = {
   java: "java",
   python: "python",
   go: "go",
+  m: "m",
+  unknown: "unknown",
 } as const;

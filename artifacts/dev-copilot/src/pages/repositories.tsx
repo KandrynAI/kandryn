@@ -20,6 +20,16 @@ import { SETUP_OPTIONS, initialChoice, needsEstimate, estimateLine, canConfirm }
 import { useActiveProject } from "@/context/ActiveProjectContext";
 import { projectCaps } from "@/lib/capabilities";
 import type { RepoSetupChoice } from "../../../../shared/types/repoSetup.ts";
+import { STACK_VALUES, stackLabel, type StackField } from "../../../../shared/types/stack.ts";
+
+/** The form's options for one stack field: the shared list, so the form, the API and the detector agree (M-1). */
+function stackOptions(field: StackField) {
+  return STACK_VALUES[field].map((value) => (
+    <SelectItem key={value} value={value}>
+      {stackLabel(value)}
+    </SelectItem>
+  ));
+}
 
 // The same amber the Knowledge and UI style panels use for a caution. Amber,
 // never red: nothing has failed, and the customer can still connect.
@@ -33,12 +43,12 @@ const formSchema = z.object({
   url: z.string().url("Must be a valid URL"),
   defaultBranch: z.string().min(1, "Default branch is required"),
   stackProfile: z.object({
-    frontend: z.enum(["react", "angular", "vue", "none"]),
-    backend: z.enum(["nodejs", "dotnet", "java-spring", "python"]),
-    database: z.enum(["postgresql", "sqlserver", "oracle", "mysql"]),
-    language: z.enum(["typescript", "javascript", "csharp", "java", "python"]),
-    testFramework: z.enum(["jest", "jasmine", "xunit", "junit", "pytest", "none"]),
-    packageManager: z.enum(["npm", "yarn", "maven", "gradle", "nuget", "pip"])
+    frontend: z.enum(STACK_VALUES.frontend),
+    backend: z.enum(STACK_VALUES.backend),
+    database: z.enum(STACK_VALUES.database),
+    language: z.enum(STACK_VALUES.language),
+    testFramework: z.enum(STACK_VALUES.testFramework),
+    packageManager: z.enum(STACK_VALUES.packageManager)
   })
 });
 
@@ -328,10 +338,7 @@ function CreateRepoForm({ projectId, onSuccess }: { projectId: number; onSuccess
                       <SelectTrigger className="font-mono text-xs h-8 bg-muted/50"><SelectValue /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="react">React</SelectItem>
-                      <SelectItem value="angular">Angular</SelectItem>
-                      <SelectItem value="vue">Vue</SelectItem>
-                      <SelectItem value="none">None</SelectItem>
+                      {stackOptions("frontend")}
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -349,10 +356,7 @@ function CreateRepoForm({ projectId, onSuccess }: { projectId: number; onSuccess
                       <SelectTrigger className="font-mono text-xs h-8 bg-muted/50"><SelectValue /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="nodejs">Node.js</SelectItem>
-                      <SelectItem value="dotnet">.NET</SelectItem>
-                      <SelectItem value="java-spring">Java Spring</SelectItem>
-                      <SelectItem value="python">Python</SelectItem>
+                      {stackOptions("backend")}
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -370,10 +374,7 @@ function CreateRepoForm({ projectId, onSuccess }: { projectId: number; onSuccess
                       <SelectTrigger className="font-mono text-xs h-8 bg-muted/50"><SelectValue /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="postgresql">PostgreSQL</SelectItem>
-                      <SelectItem value="sqlserver">SQL Server</SelectItem>
-                      <SelectItem value="mysql">MySQL</SelectItem>
-                      <SelectItem value="oracle">Oracle</SelectItem>
+                      {stackOptions("database")}
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -391,11 +392,7 @@ function CreateRepoForm({ projectId, onSuccess }: { projectId: number; onSuccess
                       <SelectTrigger className="font-mono text-xs h-8 bg-muted/50"><SelectValue /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="typescript">TypeScript</SelectItem>
-                      <SelectItem value="javascript">JavaScript</SelectItem>
-                      <SelectItem value="csharp">C#</SelectItem>
-                      <SelectItem value="java">Java</SelectItem>
-                      <SelectItem value="python">Python</SelectItem>
+                      {stackOptions("language")}
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -413,12 +410,7 @@ function CreateRepoForm({ projectId, onSuccess }: { projectId: number; onSuccess
                       <SelectTrigger className="font-mono text-xs h-8 bg-muted/50"><SelectValue /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="jest">Jest</SelectItem>
-                      <SelectItem value="jasmine">Jasmine</SelectItem>
-                      <SelectItem value="xunit">xUnit</SelectItem>
-                      <SelectItem value="junit">JUnit</SelectItem>
-                      <SelectItem value="pytest">PyTest</SelectItem>
-                      <SelectItem value="none">None</SelectItem>
+                      {stackOptions("testFramework")}
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -436,12 +428,7 @@ function CreateRepoForm({ projectId, onSuccess }: { projectId: number; onSuccess
                       <SelectTrigger className="font-mono text-xs h-8 bg-muted/50"><SelectValue /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="npm">npm</SelectItem>
-                      <SelectItem value="yarn">yarn</SelectItem>
-                      <SelectItem value="maven">maven</SelectItem>
-                      <SelectItem value="gradle">gradle</SelectItem>
-                      <SelectItem value="nuget">nuget</SelectItem>
-                      <SelectItem value="pip">pip</SelectItem>
+                      {stackOptions("packageManager")}
                     </SelectContent>
                   </Select>
                   <FormMessage />

@@ -25,6 +25,7 @@ export const MUTED = 'var(--text-secondary, #8fa39a)';
 export const ADVISORY_HOSTS = ['github.com', 'osv.dev'];
 
 export type PanelState =
+  | 'not_applicable'
   | 'not_read'
   | 'reading'
   | 'read_failed'
@@ -36,6 +37,8 @@ export type PanelState =
 /** What the section shows as its main state. */
 export function panelState(r: DependencyFindingsResult): PanelState {
   const inv = r.inventory;
+  // M-1: a repository with no package manifest (M) is never shown as checked.
+  if (inv.status === 'not_applicable') return 'not_applicable';
   if (!r.matched) {
     if (inv.status === 'none') return inv.requested ? 'reading' : 'not_read';
     if (inv.status === 'reading') return 'reading';
@@ -48,6 +51,8 @@ export function panelState(r: DependencyFindingsResult): PanelState {
 }
 
 export const STATE_WORDS: Record<PanelState, string> = {
+  // Shown only when the server sent no sentence of its own (failureCopy's dependency_m_no_manifest).
+  not_applicable: 'M has no package manifest, so there is nothing to check.',
   not_read: 'The dependencies of this repository have not been read yet.',
   reading: 'Reading the dependency files. This runs in the background; this page updates when it is done.',
   read_failed: 'The dependency files could not be read.',

@@ -474,6 +474,8 @@ export interface Run {
   stackDesc?: string | null;
   /** Agents that threw instead of answering (0039). Absent when all replied. */
   agentFailures?: AgentFailureView[] | null;
+  /** M-1: set when generation saw no file from the repository; an amber note, never a failure. */
+  noRepositoryFiles?: FailureCopy | null;
   /**
    * What project context this run's prompts carried (0040). Identifiers and
    * counts only — never the pack text. Null when the run carried none.
@@ -2586,7 +2588,9 @@ export type DependencyMatchState = 'affected' | 'possibly_affected' | 'not_compa
 
 export interface DependencyInventorySummary {
   repositoryId: number;
-  status: 'none' | 'reading' | 'ready' | 'partial' | 'failed';
+  status: 'none' | 'reading' | 'ready' | 'partial' | 'failed' | 'not_applicable';
+  /** Set with status not_applicable (M-1): why there is nothing to check. */
+  notApplicable?: FailureCopy;
   requested: boolean;
   snapshotId: number | null;
   commit: string | null;

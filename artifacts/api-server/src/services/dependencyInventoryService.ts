@@ -1,4 +1,5 @@
 import { and, desc, eq, sql } from "drizzle-orm";
+import { isMProfile } from "../../../../shared/types/stack.js";
 import { db, dependencySnapshotsTable, repositoriesTable, repositoryDependenciesTable } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { GitService } from "./gitService.js";
@@ -103,6 +104,8 @@ export async function dueRepositories(limit: number = BATCH): Promise<number[]> 
          ORDER BY s.created_at DESC, s.id DESC LIMIT 1
       ) latest ON true
      WHERE r.url IS NOT NULL
+       -- An M repository has no package manifest to read (M-1).
+       AND coalesce(r.stack_profile->>'language', '') <> 'm'
        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id AND NOT ${NOT_BEING_DELETED_SQL})
        AND (r.dependencies_claimed_at IS NULL
             OR r.dependencies_claimed_at < now() - make_interval(mins => ${READ_CLAIM_STALE_MINUTES}))
@@ -356,7 +359,8 @@ export type CheckedRepo = { id: number; userId: string; url: string | null };
  * Ask for a fresh read of a repository the route has already checked: the
  * caller administers its project (requireRepositoryAdmin).
  */
-export async function requestRead(repo: CheckedRepo): Promise<"queued" | "no_url"> {
+export async function requestRead(repo: CheckedRepo & { stackProfile?: unknown }): Promise<"queued" | "no_url" | "not_applicable"> {
+  if (isMProfile(repo.stackProfile)) return "not_applicable";
   if (!repo.url) return "no_url";
   await db
     .update(repositoriesTable)
@@ -365,10 +369,32 @@ export async function requestRead(repo: CheckedRepo): Promise<"queued" | "no_url
   return "queued";
 }
 
+/** The summary of a repository whose language has no package manifest (M). */
+export function notApplicableSummary(repositoryId: number): InventorySummary {
+  return {
+    repositoryId,
+    status: "not_applicable",
+    requested: false,
+    snapshotId: null,
+    commit: null,
+    readAt: null,
+    failure: null,
+    counts: [],
+    manifests: [],
+    notApplicable: describeFailure("dependency_m_no_manifest"),
+  };
+}
+
 export interface InventorySummary {
   repositoryId: number;
   /** none = never read. */
-  status: "none" | "reading" | "ready" | "partial" | "failed";
+  status: "none" | "reading" | "ready" | "partial" | "failed" | "not_applicable";
+  /**
+   * Set only with status "not_applicable" (M-1): why there is nothing to
+   * check, in failureCopy's words. The section shows this instead of an empty
+   * or zero result.
+   */
+  notApplicable?: FailureCopy;
   /** A fresh read is waiting for the dispatcher. */
   requested: boolean;
   snapshotId: number | null;
@@ -396,10 +422,17 @@ export async function inventorySummary(checked: CheckedRepo): Promise<InventoryS
   const repoId = checked.id;
   const userId = checked.userId;
   const [repo] = await db
-    .select({ id: repositoriesTable.id, requestedAt: repositoriesTable.dependenciesRequestedAt })
+    .select({
+      id: repositoriesTable.id,
+      requestedAt: repositoriesTable.dependenciesRequestedAt,
+      stackProfile: repositoriesTable.stackProfile,
+    })
     .from(repositoriesTable)
     .where(and(eq(repositoriesTable.id, repoId), eq(repositoriesTable.userId, userId)));
   if (!repo) return null;
+  // An M repository has no package manifest (M-1). Whatever an older read
+  // stored, nothing is shown as if it had been checked.
+  if (isMProfile(repo.stackProfile)) return notApplicableSummary(repoId);
   const [snap] = await db
     .select()
     .from(dependencySnapshotsTable)

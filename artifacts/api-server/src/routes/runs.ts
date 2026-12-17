@@ -73,6 +73,7 @@ import { actionBusyFailure, runActiveFailure, runScheduledSoonFailure } from "..
 import { SCHEDULED_ACTIVE_LEAD_MINUTES } from "../services/scheduledDispatchCore.js";
 import { isBeingDeleted } from "../services/projectDelete.js";
 import { namesFor } from "../services/reportPeople.js";
+import { refuseMGeneration, refuseMGenerationForRun } from "../services/mGate.js";
 
 const router: IRouter = Router();
 
@@ -183,6 +184,8 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
     res.status(400).json({ error: "No repository is connected to this project. Connect one on the board first." });
     return;
   }
+  // M generation gate (M-1): no run on an M repository until M generation is on.
+  if (await refuseMGeneration(res, project.id, runRepo.stackProfile)) return;
 
   const { refinePrompt, autoCommit, scheduledAt, parentRunId, triggerContext } = parsed.data;
 
@@ -820,6 +823,8 @@ router.post("/runs/:id/execute", async (req, res): Promise<void> => {
   // start call was refused and the approved run sat in `queued`.
   const found = await requireRunWork(req.userId, res, runId);
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
 
   if (!(await startQueuedRun(runId))) {
@@ -906,6 +911,8 @@ router.post("/runs/:id/plan/revise", async (req, res): Promise<void> => {
   }
   const found = await requireRunWork(req.userId, res, params.data.id);
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const teamId = found.access.project.teamId ?? null;
   try {
     const result = await reviseAndRegenerate(
@@ -977,6 +984,8 @@ router.post("/runs/:id/plan/regenerate", async (req, res): Promise<void> => {
   // Anyone who works on the run's project, matching /execute (TA-5).
   const found = await requireRunWork(req.userId, res, runId);
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
 
   const regen = await startQueuedRegeneration(runId);
@@ -1008,6 +1017,8 @@ router.post("/runs/:id/plan/approve", async (req, res): Promise<void> => {
   // plan rule in runService, second approver included.
   const found = await requireRunWork(req.userId, res, params.data.id);
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   try {
     const result = await approvePlan(params.data.id, {
       userId: req.userId!,
@@ -1303,6 +1314,8 @@ router.post("/runs/:runId/suggestions/:suggestionId/screen-mockup", async (req, 
   // Anyone who works on the run's project (TA-5); anyone else, 404.
   const found = await requireRunWork(req.userId, res, params.data.runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const result = await requestScreenMockup({
     runId: params.data.runId,
     suggestionId: params.data.suggestionId,
@@ -1346,6 +1359,8 @@ router.post("/runs/:runId/suggestions/:suggestionId/behavior-table", async (req,
   }
   const found = await requireRunWork(req.userId, res, params.data.runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const result = await requestBehaviorTable({
     runId: params.data.runId,
     suggestionId: params.data.suggestionId,
@@ -1379,6 +1394,8 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
   // Anyone who works on the run's project (TA-5).
   const found = await requireRunWork(req.userId, res, runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
 
   if (run.committedSuggestionId == null) {
@@ -1541,6 +1558,8 @@ router.post("/runs/:id/remediation-draft", async (req, res): Promise<void> => {
 
   const found = await requireRunWork(req.userId, res, runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
   if (run.reviewStatus !== "done" || !run.review) {
     res.status(409).json({ error: "Run Veria on this run before drafting a remediation prompt." });
@@ -1595,6 +1614,8 @@ router.post("/runs/:id/security", async (req, res): Promise<void> => {
   // refusal below, unchanged.
   const found = await requireRunWork(req.userId, res, runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
   if (run.committedSuggestionId == null) {
     res.status(409).json({ error: "Aegis requires a committed run. Commit a suggestion first." });
@@ -1929,6 +1950,8 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
   // Anyone who works on the run's project (TA-5).
   const found = await requireRunWork(req.userId, res, runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
   if (run.committedSuggestionId == null) {
     res.status(409).json({ error: "Narratia requires a committed run." });
@@ -2167,6 +2190,8 @@ router.post("/runs/:id/security/remediate", async (req, res): Promise<void> => {
   // Anyone who works on the run's project (TA-5).
   const found = await requireRunWork(req.userId, res, runId, "Run not found.");
   if (!found) return;
+  // M generation gate (M-1): before anything that could reach a model.
+  if (await refuseMGenerationForRun(res, found.run)) return;
   const { run } = found;
   if (!run.securityScan) {
     res.status(409).json({ error: "No security scan found on this run." });

@@ -226,6 +226,7 @@ const FAILURE_LABEL: Record<string, string> = {
   git_refused: "the repository host refused the automatic commit",
   model_failed: "a model provider did not return a usable answer",
   database_error: "Kandryn could not reach its database",
+  m_generation_refused: "Kandryn does not generate code for this M repository yet",
   unknown: "see the run error for detail",
 };
 
@@ -340,6 +341,7 @@ export function failureReason(err: unknown, opts: { duringCommit?: boolean } = {
     return "connection_missing";
   }
   if (code === "database_error") return "database_error";
+  if (code === "m_not_enabled" || code === "m_generation_unavailable") return "m_generation_refused";
   // Anything else thrown while writing the automatic commit is the host's answer.
   if (opts.duringCommit) return "git_refused";
   if (MODEL_FAILURE_CODES.has(code)) return "model_failed";
@@ -404,8 +406,10 @@ function template(type: RunEventType, d: Record<string, unknown>, durationMs: nu
       return `${stageLabel(d.stage)} failed${why ? ` (${why})` : ""}${took}`;
     }
     case "context.read": {
-      const what = CONTEXT_LABEL[s("kind") ?? ""] ?? "context";
       const included = n("included");
+      // M-1: the agents saw no file from the repository.
+      if (s("kind") === "repo_files" && included === 0) return "Read no file from this repository";
+      const what = CONTEXT_LABEL[s("kind") ?? ""] ?? "context";
       const available = n("available");
       if (included == null) return `Read the ${what}`;
       const of = available != null && available > included ? ` of ${available}` : "";

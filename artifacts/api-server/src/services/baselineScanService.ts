@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { stackLanguage } from "./baselineScanCore.js";
+import { mGenerationRefusal } from "./edition.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
@@ -212,7 +214,7 @@ export async function estimateForRepository(
     const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
     treePaths = await git.fetchFilePaths();
   }
-  const { paths, source } = discoverFiles(graph, treePaths, pathPrefix);
+  const { paths, source } = discoverFiles(graph, treePaths, pathPrefix, stackLanguage(repo.stackProfile));
   return { ...estimateScan(paths.length), source, pathPrefix };
 }
 
@@ -250,6 +252,9 @@ export async function startBaselineScan(
   pathPrefix: string | null = null,
 ): Promise<BaselineScan> {
   const target = await loadReadableTarget(repositoryId, actor.userId);
+  // M generation gate (M-1): a scan sends the repository's code to a model.
+  const mRefusal = await mGenerationRefusal(target.project?.id ?? target.repo.projectId, target.repo.stackProfile);
+  if (mRefusal) throw new RunError(mRefusal.sentence, 409, mRefusal);
   const gate = await canRunBaselineScan(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 
@@ -275,7 +280,7 @@ export async function startBaselineScan(
   const graph = repo.graphStatus === "succeeded" ? readableGraph(repo.graphJson as GraphifyGraph | null) : null;
   const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
   const treePaths = graph ? [] : await git.fetchFilePaths();
-  const { paths } = discoverFiles(graph, treePaths, pathPrefix);
+  const { paths } = discoverFiles(graph, treePaths, pathPrefix, stackLanguage(repo.stackProfile));
 
   if (paths.length === 0) {
     throw new RunError(

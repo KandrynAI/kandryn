@@ -22,6 +22,7 @@ import { CHANGE_PREVIEW_KIND_ORDER } from "../../../../../shared/types/changePre
 import type { StackProfile } from "../../stack/detector.js";
 import {
   BEHAVIOR_RULE,
+  behaviorRuleFor,
   DATABASE_MIGRATION_RULE_IDS,
   IGNORE_RULES,
   REAL_ENV_FILE,
@@ -173,9 +174,11 @@ export function classifyChange(
       }
 
       // Behavior last, and never for a schema change or a styling-only file.
-      if (!isSchemaChange && !STYLE_ONLY_EXT.has(f.ext) && safeMatch(BEHAVIOR_RULE.match, f)) {
+      // In an M repository a .m file is an M routine (M-1); elsewhere the general rule.
+      const behaviorRule = behaviorRuleFor(f);
+      if (!isSchemaChange && !STYLE_ONLY_EXT.has(f.ext) && safeMatch(behaviorRule.match, f)) {
         matchedAny = true;
-        push(byKind, "behavior", { path: f.path, op: f.op, rule: BEHAVIOR_RULE.id });
+        push(byKind, "behavior", { path: f.path, op: f.op, rule: behaviorRule.id });
       }
 
       if (!matchedAny) unclassified.push(f.path);

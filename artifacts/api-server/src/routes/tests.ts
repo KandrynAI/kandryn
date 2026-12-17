@@ -1,4 +1,6 @@
 import { Router, type IRouter } from "express";
+import { testFrameworkName } from "../../../../shared/types/stack.js";
+import { refuseMGeneration } from "../services/mGate.js";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import {
   db,
@@ -128,6 +130,8 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
     return;
   }
   const { workItem, repo } = ctx;
+  // M generation gate (M-1): test generation sends the change to a model.
+  if (await refuseMGeneration(res, ctx.project.id, repo?.stackProfile)) return;
 
   const committed = await latestCommittedRun(workItem.id);
   if (!committed || !committed.suggestion) {
@@ -161,7 +165,8 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
           : [],
         files: testFiles,
         suggestionExplanation: committed.suggestion.explanation,
-        framework: stack?.testFramework ?? "",
+        // "none" is no framework, never a framework name (M-1).
+        framework: testFrameworkName(stack?.testFramework) ?? "",
       },
       { anthropicApiKey: agentKey.anthropic! },
       stack,

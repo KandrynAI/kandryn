@@ -530,3 +530,22 @@ test("every kind is reachable, and always in canonical order", () => {
   ]);
   for (const k of res.kinds) assert.equal(k.detail, null);
 });
+
+test("M-1: a .m file is an M routine in an M repository and C-family source elsewhere", () => {
+  const mStack: StackProfile = {
+    frontend: "none",
+    backend: "vista",
+    database: "unknown",
+    language: "m",
+    testFramework: "none",
+    packageManager: "none",
+  };
+  const routine = "ZZA ;test routine\n ;;1.0\n Q\n";
+  const inM = classifyChange([f("Packages/X/Routines/ZZA.m", routine)], mStack);
+  assert.deepEqual(inM.kinds.map((k) => k.kind), ["behavior"]);
+  assert.equal(inM.kinds[0].files[0].rule, "behavior.m_routine");
+  const elsewhere = classifyChange([f("ios/App/AppDelegate.m", "#import <UIKit/UIKit.h>\n")], STACKS.nodejs);
+  assert.equal(elsewhere.kinds[0].files[0].rule, "behavior.source");
+  const noStack = classifyChange([f("ios/App/AppDelegate.m", "#import <UIKit/UIKit.h>\n")]);
+  assert.equal(noStack.kinds[0].files[0].rule, "behavior.source");
+});

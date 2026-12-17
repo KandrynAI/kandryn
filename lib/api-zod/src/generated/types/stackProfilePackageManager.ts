@@ -17,4 +17,6 @@ export const StackProfilePackageManager = {
   nuget: "nuget",
   pip: "pip",
   go: "go",
+  none: "none",
+  unknown: "unknown",
 } as const;

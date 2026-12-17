@@ -815,6 +815,15 @@ export default function RunDetailPage() {
           </div>
         )}
 
+        {/* M-1: the agents generated without seeing any file from the
+            repository. Recorded, not failed; the words are failureCopy's. */}
+        {run.noRepositoryFiles && (
+          <div data-testid="no-repository-files" style={{ marginBottom: 16, border: "1px solid var(--c-amber)", background: "var(--c-amber-bg)", color: "var(--c-amber)", padding: "12px 14px", borderRadius: 4, fontSize: "var(--fs-base)" }}>
+            {run.noRepositoryFiles.sentence}
+            <div style={{ marginTop: 4, fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{run.noRepositoryFiles.action}</div>
+          </div>
+        )}
+
         {/* The server replaces the raw error with a fixed sentence and an
             action (B6), so no SQL, provider text or id can reach this box. */}
         {run.error && (

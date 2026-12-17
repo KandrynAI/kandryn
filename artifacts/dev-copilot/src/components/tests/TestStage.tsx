@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { testFrameworkName } from "../../../../../shared/types/stack.ts";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -224,7 +225,7 @@ export function TestStage({
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--c-ink-4)" }}>
-                Test script{tests.testScript.framework ? ` · ${tests.testScript.framework}` : ""}
+                Test script{testFrameworkName(tests.testScript.framework) ? ` · ${testFrameworkName(tests.testScript.framework)}` : ""}
               </span>
               {canAct && <div style={{ display: "flex", gap: 6 }}>
                 <button className="bm-ghost" onClick={generate} disabled={generating || heldBy != null} title={heldBy ?? undefined}>

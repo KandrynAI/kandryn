@@ -435,6 +435,21 @@ const pkgKey = (r: { ecosystem: string; package: string; version: string }) => `
 export async function dependencyFindings(checked: CheckedRepo, now: Date = new Date()): Promise<FindingsResult | null> {
   const inventory = await inventorySummary(checked);
   if (!inventory) return null;
+  // M-1: nothing to check, and nothing shown as if it had been.
+  if (inventory.status === "not_applicable") {
+    return {
+      inventory,
+      matched: null,
+      matching: false,
+      totals: { packages: 0, affected: 0, possiblyAffected: 0, notComparable: 0, exploited: 0, malicious: 0, pastEndOfLife: 0, endingSoon: 0, notCheckedPackages: 0, notCheckedFiles: 0 },
+      findings: [],
+      findingsNotShown: 0,
+      ecosystems: [],
+      notCheckedFiles: [],
+      lifecycle: [],
+      data: { refreshedAt: null, stale: [], neverLoaded: [] },
+    };
+  }
   const userId = checked.userId;
 
   const [repo] = await db
