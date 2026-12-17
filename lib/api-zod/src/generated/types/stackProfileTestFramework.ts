@@ -17,5 +17,7 @@ export const StackProfileTestFramework = {
   mstest: "mstest",
   junit: "junit",
   pytest: "pytest",
+  "m-unit": "m-unit",
   none: "none",
+  unknown: "unknown",
 } as const;

@@ -1,4 +1,5 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { mGenerationRefusal } from "./edition.js";
 import { clerkClient } from "@clerk/express";
 import {
   db,
@@ -515,6 +516,11 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     if (!repo) throw new Error("No repository is connected to this run's project.");
     if (!repo.url) throw new Error("Repository needs reconfiguration — no URL is set. Set a valid repository URL and try again.");
 
+    // M generation gate (M-1), the backstop behind the routes: a scheduled run,
+    // a remediation or anything else that reaches here on an M repository
+    // stops before any repository read or model call.
+    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile);
+    if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
     // Record the stack this run targets (surfaced in the run info strip) and log
     // it. Persisted early so even a later failure shows which stack was used.
@@ -549,6 +555,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     let usedGraphContext = false;
     // Files the no-plan context showed only in part (0058).
     let contextTruncated: string[] = [];
+    // How many repository files reached the no-plan context (M-1).
+    let contextFilesRead = 0;
     try {
       const git = await GitService.forRepo(repo.id, {
         githubToken: creds.githubToken,
@@ -566,6 +574,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       codeContext = ctx.context;
       usedGraphContext = ctx.usedGraph;
       contextTruncated = ctx.truncated;
+      contextFilesRead = ctx.filesRead;
       emit({
         agent: "system",
         type: "context.read",
@@ -688,6 +697,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     let planSummary: PlanningSummary | undefined;
     // Planned files whose content was cut for the context budget (0058).
     let planTruncated: string[] = [];
+    // How many repository files reached the plan context (M-1).
+    let planFilesRead = 0;
     if (opts?.reusePlan) {
       // Approve path (Phase 4): generate against the already-parked plan without
       // re-planning or re-gating — the human approved this exact plan. Mark it
@@ -703,6 +714,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         const assembled = await assemblePlanContext(plan, fileReader, tree);
         planInput = { plan, context: assembled.context };
         planTruncated = assembled.truncated;
+        planFilesRead = assembled.filesRead;
         await db.update(changePlansTable).set({ status: "ready" }).where(eq(changePlansTable.id, planRow.id));
       }
     } else if (modelKeys.anthropic) {
@@ -776,6 +788,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           }
           planInput = { plan: planSummary.plan, context: assembled.context };
           planTruncated = assembled.truncated;
+          planFilesRead = assembled.filesRead;
         }
       } catch (e) {
         logger.warn({ runId, err: e }, "Run: change planning failed — proceeding without a plan");
@@ -856,6 +869,10 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       baseManifest: contextPack.manifest,
     });
     if (styleGuide) emit({ agent: "system", type: "context.read", data: { kind: "ui_style" } });
+
+    // With a plan the agents see the plan context, otherwise the keyword one.
+    // Zero files from the repository is recorded, not failed (M-1).
+    await recordRepositoryFilesRead(runId, planInput ? planFilesRead : contextFilesRead, emit);
 
     const fileList = await repoPathBlock(
       runId,
@@ -1346,6 +1363,45 @@ export async function commitFromSuggestion(
   return { commitHash, prUrl };
 }
 
+/**
+ * M-1: a run whose agents are about to generate without having seen any file
+ * from the repository is recorded, never failed. The manifest gets
+ * `repositoryFilesRead: 0` (a count, nothing else), which the run page reads
+ * as an amber note, and the timeline gets one amber entry. When files were
+ * read, a 0 left by an earlier attempt on the same run is removed; a run that
+ * never had one is not touched. Best effort: a write failure is logged and
+ * never stops the run.
+ */
+export async function recordRepositoryFilesRead(
+  runId: number,
+  filesRead: number,
+  emit: (e: Parameters<ReturnType<typeof createRunEmitter>["emit"]>[0]) => void,
+): Promise<void> {
+  try {
+    if (filesRead > 0) {
+      await db.execute(sql`
+        UPDATE runs SET context_manifest = context_manifest - 'repositoryFilesRead'
+         WHERE id = ${runId} AND context_manifest ? 'repositoryFilesRead'`);
+      return;
+    }
+    // An empty version-2 manifest when the run has none yet. The column
+    // defaults to a JSON null, not SQL NULL, so "none" is anything that is not
+    // an object; the fallback is built in SQL for the same reason.
+    await db.execute(sql`
+      UPDATE runs
+         SET context_manifest = jsonb_set(
+               (CASE WHEN jsonb_typeof(context_manifest) = 'object' THEN context_manifest ELSE jsonb_build_object(
+                 'version', 2, 'compiledAt', ${new Date().toISOString()}::text, 'budgetTokens', 0,
+                 'usedTokens', 0, 'truncated', false, 'sections', '[]'::jsonb) END),
+               '{repositoryFilesRead}', '0'::jsonb)
+       WHERE id = ${runId}`);
+    logger.warn({ runId }, "Run generating without reading any repository file");
+    emit({ agent: "system", type: "context.read", status: "warn", data: { kind: "repo_files", included: 0 } });
+  } catch (err) {
+    logger.warn({ runId, err }, "Recording that no repository file was read failed");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Plan revision + regeneration (Phase 2 PR3, §3.2)
 // ---------------------------------------------------------------------------
@@ -1373,6 +1429,9 @@ async function regenerateFromPlan(
     if (!workItem) throw new Error("Work item not found");
     const repo = await getRunRepository(run);
     if (!repo) throw new Error("No repository is connected to this run's project.");
+    // M generation gate (M-1), as in executeRun.
+    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile);
+    if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
     // The run's project's connections (TA-3), as in executeRun.
     const credProject = await credentialProjectForRun(run);
@@ -1421,6 +1480,8 @@ async function regenerateFromPlan(
       workItemText: [workItem.title, effectiveDescription, devTask.acceptanceCriteria.join(" ")].filter(Boolean).join(" "),
       baseManifest: contextPack.manifest,
     });
+    // The regeneration's own count replaces the first attempt's (M-1).
+    await recordRepositoryFilesRead(runId, assembled.filesRead, emit);
 
     const { raw, validRaw } = await generateAndPersistSuggestions({
       runId,

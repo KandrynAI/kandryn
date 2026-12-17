@@ -162,6 +162,13 @@ export type FailureCode =
   | "graph_not_configured"
   | "graph_handoff_refused"
   | "graph_handoff_unreachable"
+  // M (MUMPS) repositories (M-1): model work refused until M generation is on.
+  | "m_not_enabled"
+  | "m_generation_unavailable"
+  // An M repository has no package manifest, so the dependency check does not apply.
+  | "dependency_m_no_manifest"
+  // A run whose agents saw no file from the repository (M-1). Recorded, never a failure.
+  | "no_repository_files_read"
   | "unknown";
 
 export interface FailureCopy {
@@ -604,6 +611,22 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "The indexing service could not be reached.",
     action: "Kandryn tries again within a few minutes. If it keeps happening, contact support and quote the reference.",
   },
+  m_not_enabled: {
+    sentence: "M support is not turned on for this workspace.",
+    action: "The stack and the files Kandryn never reads are still shown on the repository page.",
+  },
+  m_generation_unavailable: {
+    sentence: "M generation is not available yet.",
+    action: "The stack and the files Kandryn never reads are still shown on the repository page.",
+  },
+  dependency_m_no_manifest: {
+    sentence: "M has no package manifest, so there is nothing to check.",
+    action: "Nothing needs to be done.",
+  },
+  no_repository_files_read: {
+    sentence: "Generated without reading any file from this repository.",
+    action: "Check each change against the repository before you commit it.",
+  },
   dependency_match_failed: {
     sentence: "Kandryn could not compare this repository's packages with the vulnerability data.",
     action: "It is tried again automatically within the hour. If it keeps failing, contact support and quote the reference.",
@@ -932,6 +955,9 @@ export function classifyRunError(error: unknown): FailureCode {
   if (msg.startsWith("Run timed out")) return "run_timed_out";
   if (msg.startsWith("Run was never started")) return "never_started";
   if (msg.startsWith("Item closed in")) return "item_closed";
+  // The M generation gate (M-1) stores its own sentence.
+  if (msg.startsWith(FAILURE_COPY.m_not_enabled.sentence)) return "m_not_enabled";
+  if (msg.startsWith(FAILURE_COPY.m_generation_unavailable.sentence)) return "m_generation_unavailable";
   if (/^No (GitHub|Azure Repos|Git)[\w ]* credentials are available/i.test(msg)) return "git_no_credentials";
   for (const code of CONNECTION_MISSING_CODES) {
     if (msg.startsWith(FAILURE_COPY[code].sentence)) return code;
@@ -990,6 +1016,7 @@ export function publicRun<T extends { error?: string | null; agentFailures?: unk
   error: string | null;
   failure: FailureCopy | null;
   agentFailures: PublicAgentFailure[] | null;
+  noRepositoryFiles: FailureCopy | null;
 } {
   // Who approved a parked plan is shown by name (TA-8, GET /runs/:id adds
   // `approvedByName`); the user id is not a handle any page needs.
@@ -1003,12 +1030,16 @@ export function publicRun<T extends { error?: string | null; agentFailures?: unk
           return { securityScan: normalizeAegisScan(rest as AegisScanResult) };
         })()
       : {};
+  // M-1: generation saw no file from the repository. An amber note, never a failure.
+  const manifest = (run as { contextManifest?: unknown }).contextManifest as { repositoryFilesRead?: unknown } | null | undefined;
+  const noRepositoryFiles = manifest?.repositoryFilesRead === 0 ? describeFailure("no_repository_files_read") : null;
   return {
     ...(withoutApprover as unknown as Omit<T, "error" | "agentFailures" | "approvedByUserId">),
     ...securityScan,
     error: failure ? failure.sentence : null,
     failure,
     agentFailures: publicAgentFailures(run.agentFailures, run.agentKeySource),
+    noRepositoryFiles,
   };
 }
 

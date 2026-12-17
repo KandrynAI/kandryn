@@ -18,6 +18,7 @@ import type {
 import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
+import { testFrameworkName } from "../../../../shared/types/stack.js";
 import { timelineAgent, type EmitInput } from "./runEventCore.js";
 import { classifyAgentFailure, throwIfDeclined, type FailureCode } from "./failureCopy.js";
 import { thinkingOffFor } from "./modelIds.js";
@@ -76,8 +77,12 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   bash: "bash",
 };
 
-function detectLanguage(filePath: string): string {
+export function detectLanguage(filePath: string, stack?: Pick<StackProfile, "language"> | null): string {
   const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  // M-1: a .m file in an M repository is an M routine. Elsewhere .m keeps the
+  // label it had before (its extension), because the extension alone cannot
+  // say whether it is Objective-C or MATLAB.
+  if (ext === "m" && stack?.language === "m") return "mumps";
   return EXT_TO_LANGUAGE[ext] ?? ext ?? "plaintext";
 }
 
@@ -938,7 +943,7 @@ export class AIOrchestrator {
           valid,
           stats: statsFor(files),
           explanation: output.explanation,
-          language: detectLanguage(primaryPath),
+          language: detectLanguage(primaryPath, stack),
           model,
         });
 
@@ -1572,7 +1577,8 @@ const TestCaseSchema = z.object({
 const TestScriptSchema = z.object({
   filePath: z.string().min(1).max(300),
   code: z.string().min(1),
-  framework: z.string().default(""),
+  // "none" or "unknown" from a model means no framework (M-1), never a name.
+  framework: z.string().default("").transform((v) => testFrameworkName(v) ?? ""),
 });
 export const TestGenSchema = z.object({
   testCases: z.array(TestCaseSchema).min(1).max(30),
@@ -1605,8 +1611,10 @@ function renderTestFiles(files: TestGenFile[]): string {
     .join("\n\n");
 }
 
-function buildTestPrompt(input: TestGenInput, stack: StackProfile | null, strict: boolean): string {
-  const fw = input.framework || stack?.testFramework || "the project's test framework";
+export function buildTestPrompt(input: TestGenInput, stack: StackProfile | null, strict: boolean): string {
+  // "none" (and "unknown") means no framework, never a framework name (M-1):
+  // the prompt used to say to write tests "using none in javascript".
+  const fw = testFrameworkName(input.framework) ?? testFrameworkName(stack?.testFramework) ?? "the project's test framework";
   const lang = stack?.language ?? "the implementation language";
   return `You are a senior QA engineer writing test cases for a code change.
 

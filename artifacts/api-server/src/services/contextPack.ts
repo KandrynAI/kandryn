@@ -95,6 +95,11 @@ export interface ContextManifest {
   sections: ContextManifestSection[];
   /** Merged in after generation's pack is compiled, not by compileContextPack. */
   uiStyle?: ContextManifestUiStyle;
+  /**
+   * M-1: written only when generation saw NO file from the repository, as 0.
+   * Absent on every other run. A count, never a path or any content.
+   */
+  repositoryFilesRead?: number;
 }
 
 export interface ContextPack {

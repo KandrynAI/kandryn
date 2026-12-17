@@ -92,7 +92,7 @@ export function DependenciesPanel({ repoId }: { repoId: number }) {
           <Package className="h-4 w-4" />
           Dependencies
         </CardTitle>
-        {data?.canReadAgain && state !== "reading" && (
+        {data?.canReadAgain && state !== "reading" && state !== "not_applicable" && (
           <Button variant="outline" size="sm" onClick={readAgain} disabled={asking || inv?.requested}>
             {inv?.requested ? "Read requested" : inv?.status === "none" ? "Read dependencies" : "Read again"}
           </Button>
@@ -115,7 +115,7 @@ export function DependenciesPanel({ repoId }: { repoId: number }) {
             {state !== "matched" && (
               <div className="flex items-start gap-2" style={{ color: state === "read_failed" || state === "match_failed" ? AMBER : undefined }}>
                 {(state === "reading" || state === "matching") && <Loader2 className="h-4 w-4 animate-spin mt-0.5" />}
-                <span>{STATE_WORDS[state]}</span>
+                <span>{state === "not_applicable" ? inv?.notApplicable?.sentence ?? STATE_WORDS[state] : STATE_WORDS[state]}</span>
               </div>
             )}
 

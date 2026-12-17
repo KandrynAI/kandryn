@@ -1,4 +1,5 @@
 import type { StackProfile } from "../stack/detector.js";
+import { testFrameworkName } from "../../../../shared/types/stack.js";
 
 const KARPATHY_RUNTIME_SECTION = `
 CODING BEHAVIOUR — follow all four rules on every suggestion:
@@ -160,9 +161,11 @@ export function buildStackAwarePrompt(stack: StackProfile | null): string {
     const instruction = dbInstructions[stack.database];
     if (instruction) parts.push(`Database (${stack.database}): ${instruction}`);
   }
-  if (stack.testFramework && stack.testFramework !== "none") {
-    const instruction = testInstructions[stack.testFramework];
-    if (instruction) parts.push(`Tests (${stack.testFramework}): ${instruction}`);
+  // "none" and "unknown" are no framework (M-1).
+  const framework = testFrameworkName(stack.testFramework);
+  if (framework) {
+    const instruction = testInstructions[framework];
+    if (instruction) parts.push(`Tests (${framework}): ${instruction}`);
   }
   if (stack.packageManager) {
     const note = packageManagerNote[stack.packageManager];

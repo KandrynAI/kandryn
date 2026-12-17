@@ -140,6 +140,8 @@ export interface AssembledContext {
   context: string;
   /** Paths whose content was truncated to fit the budget (§2.2). */
   truncated: string[];
+  /** How many repository files were read into it (M-1); zero means none at all. */
+  filesRead: number;
 }
 
 /**
@@ -162,13 +164,16 @@ export async function assemblePlanContext(
     body: string;
   }
   const items: Item[] = [];
+  let filesRead = 0;
   for (const f of plan.files) {
     if (f.op === "edit" || f.op === "delete") {
       const src = await reader(f.path).catch(() => null);
+      if (src?.content) filesRead++;
       items.push({ path: f.path, kind: "edit", header: `--- ${f.op} ${f.path} ---`, body: src?.content ?? "" });
     } else {
       const sibling = findSibling(tree, f.path);
       const src = sibling ? await reader(sibling).catch(() => null) : null;
+      if (src?.content) filesRead++;
       items.push({
         path: f.path,
         kind: "example",
@@ -208,7 +213,7 @@ export async function assemblePlanContext(
     if (!truncated.includes(largest.path)) truncated.push(largest.path);
   }
 
-  return { context: items.map((it) => `${it.header}\n${it.body}`).join("\n\n"), truncated };
+  return { context: items.map((it) => `${it.header}\n${it.body}`).join("\n\n"), truncated, filesRead };
 }
 
 /** Append a note to a plan recording that generation context was truncated (§2.2). */

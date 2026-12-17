@@ -1,4 +1,5 @@
 import type { StackVersions } from "../services/dependencies/types.js";
+import { detectM } from "./mDetect.js";
 
 export type StackProfile = {
   frontend: string;
@@ -48,6 +49,22 @@ const MAX_CONTENT_CHARS = 20_000;
  * generate code against the wrong data layer.
  */
 export async function detectStack(filePaths: string[], readFile?: ReadFile): Promise<StackProfile> {
+  // M (MUMPS) first, and only on evidence from the files themselves (M-1):
+  // a VistA repository used to read as JavaScript because nothing else matched.
+  // An M repository has no front end, no package manager and no manifest, so
+  // none of the rules below apply to it.
+  const m = await detectM(filePaths, readFile);
+  if (m.isM) {
+    return {
+      frontend: "none",
+      backend: m.vista ? "vista" : "m",
+      database: "unknown",
+      language: "m",
+      testFramework: m.mUnit ? "m-unit" : "none",
+      packageManager: "none",
+    };
+  }
+
   const has = (pattern: string) => filePaths.some((f) => f.toLowerCase().includes(pattern));
   // A Go module is named exactly go.mod; a substring test would also match "algo.mod".
   const hasGoMod = filePaths.some((f) => f === "go.mod" || f.endsWith("/go.mod"));

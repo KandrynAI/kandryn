@@ -112,6 +112,8 @@ export const RUN_FAILURE_REASONS = [
   "git_refused",
   "model_failed",
   "database_error",
+  // M-1: model work on an M repository, refused until M generation is on.
+  "m_generation_refused",
   // Written by the dispatcher, which records no other event for the run.
   "held_item_busy",
   "held_starter_left",

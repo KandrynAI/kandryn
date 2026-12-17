@@ -31,8 +31,17 @@ export const ListRepositoriesResponseItem = zod.object({
   needsReconfiguration: zod.boolean(),
   needsVerification: zod.boolean(),
   stackProfile: zod.object({
-    frontend: zod.enum(["react", "angular", "vue", "none"]),
-    backend: zod.enum(["nodejs", "dotnet", "java-spring", "python", "go"]),
+    frontend: zod.enum(["react", "angular", "vue", "none", "unknown"]),
+    backend: zod.enum([
+      "nodejs",
+      "dotnet",
+      "java-spring",
+      "python",
+      "go",
+      "vista",
+      "m",
+      "unknown",
+    ]),
     database: zod.enum([
       "postgresql",
       "sqlserver",
@@ -48,6 +57,8 @@ export const ListRepositoriesResponseItem = zod.object({
       "java",
       "python",
       "go",
+      "m",
+      "unknown",
     ]),
     testFramework: zod.enum([
       "jest",
@@ -57,7 +68,9 @@ export const ListRepositoriesResponseItem = zod.object({
       "mstest",
       "junit",
       "pytest",
+      "m-unit",
       "none",
+      "unknown",
     ]),
     packageManager: zod.enum([
       "npm",
@@ -67,6 +80,8 @@ export const ListRepositoriesResponseItem = zod.object({
       "nuget",
       "pip",
       "go",
+      "none",
+      "unknown",
     ]),
   }),
   createdAt: zod.coerce.date(),
@@ -83,8 +98,17 @@ export const CreateRepositoryBody = zod.object({
   defaultBranch: zod.string(),
   projectId: zod.number().nullish(),
   stackProfile: zod.object({
-    frontend: zod.enum(["react", "angular", "vue", "none"]),
-    backend: zod.enum(["nodejs", "dotnet", "java-spring", "python", "go"]),
+    frontend: zod.enum(["react", "angular", "vue", "none", "unknown"]),
+    backend: zod.enum([
+      "nodejs",
+      "dotnet",
+      "java-spring",
+      "python",
+      "go",
+      "vista",
+      "m",
+      "unknown",
+    ]),
     database: zod.enum([
       "postgresql",
       "sqlserver",
@@ -100,6 +124,8 @@ export const CreateRepositoryBody = zod.object({
       "java",
       "python",
       "go",
+      "m",
+      "unknown",
     ]),
     testFramework: zod.enum([
       "jest",
@@ -109,7 +135,9 @@ export const CreateRepositoryBody = zod.object({
       "mstest",
       "junit",
       "pytest",
+      "m-unit",
       "none",
+      "unknown",
     ]),
     packageManager: zod.enum([
       "npm",
@@ -119,6 +147,8 @@ export const CreateRepositoryBody = zod.object({
       "nuget",
       "pip",
       "go",
+      "none",
+      "unknown",
     ]),
   }),
 });
@@ -144,8 +174,17 @@ export const GetRepositoryResponse = zod.object({
   needsReconfiguration: zod.boolean(),
   needsVerification: zod.boolean(),
   stackProfile: zod.object({
-    frontend: zod.enum(["react", "angular", "vue", "none"]),
-    backend: zod.enum(["nodejs", "dotnet", "java-spring", "python", "go"]),
+    frontend: zod.enum(["react", "angular", "vue", "none", "unknown"]),
+    backend: zod.enum([
+      "nodejs",
+      "dotnet",
+      "java-spring",
+      "python",
+      "go",
+      "vista",
+      "m",
+      "unknown",
+    ]),
     database: zod.enum([
       "postgresql",
       "sqlserver",
@@ -161,6 +200,8 @@ export const GetRepositoryResponse = zod.object({
       "java",
       "python",
       "go",
+      "m",
+      "unknown",
     ]),
     testFramework: zod.enum([
       "jest",
@@ -170,7 +211,9 @@ export const GetRepositoryResponse = zod.object({
       "mstest",
       "junit",
       "pytest",
+      "m-unit",
       "none",
+      "unknown",
     ]),
     packageManager: zod.enum([
       "npm",
@@ -180,6 +223,8 @@ export const GetRepositoryResponse = zod.object({
       "nuget",
       "pip",
       "go",
+      "none",
+      "unknown",
     ]),
   }),
   createdAt: zod.coerce.date(),
@@ -200,8 +245,17 @@ export const UpdateRepositoryBody = zod.object({
   projectId: zod.number().nullish(),
   stackProfile: zod
     .object({
-      frontend: zod.enum(["react", "angular", "vue", "none"]),
-      backend: zod.enum(["nodejs", "dotnet", "java-spring", "python", "go"]),
+      frontend: zod.enum(["react", "angular", "vue", "none", "unknown"]),
+      backend: zod.enum([
+        "nodejs",
+        "dotnet",
+        "java-spring",
+        "python",
+        "go",
+        "vista",
+        "m",
+        "unknown",
+      ]),
       database: zod.enum([
         "postgresql",
         "sqlserver",
@@ -217,6 +271,8 @@ export const UpdateRepositoryBody = zod.object({
         "java",
         "python",
         "go",
+        "m",
+        "unknown",
       ]),
       testFramework: zod.enum([
         "jest",
@@ -226,7 +282,9 @@ export const UpdateRepositoryBody = zod.object({
         "mstest",
         "junit",
         "pytest",
+        "m-unit",
         "none",
+        "unknown",
       ]),
       packageManager: zod.enum([
         "npm",
@@ -236,6 +294,8 @@ export const UpdateRepositoryBody = zod.object({
         "nuget",
         "pip",
         "go",
+        "none",
+        "unknown",
       ]),
     })
     .optional(),
@@ -251,8 +311,17 @@ export const UpdateRepositoryResponse = zod.object({
   needsReconfiguration: zod.boolean(),
   needsVerification: zod.boolean(),
   stackProfile: zod.object({
-    frontend: zod.enum(["react", "angular", "vue", "none"]),
-    backend: zod.enum(["nodejs", "dotnet", "java-spring", "python", "go"]),
+    frontend: zod.enum(["react", "angular", "vue", "none", "unknown"]),
+    backend: zod.enum([
+      "nodejs",
+      "dotnet",
+      "java-spring",
+      "python",
+      "go",
+      "vista",
+      "m",
+      "unknown",
+    ]),
     database: zod.enum([
       "postgresql",
       "sqlserver",
@@ -268,6 +337,8 @@ export const UpdateRepositoryResponse = zod.object({
       "java",
       "python",
       "go",
+      "m",
+      "unknown",
     ]),
     testFramework: zod.enum([
       "jest",
@@ -277,7 +348,9 @@ export const UpdateRepositoryResponse = zod.object({
       "mstest",
       "junit",
       "pytest",
+      "m-unit",
       "none",
+      "unknown",
     ]),
     packageManager: zod.enum([
       "npm",
@@ -287,6 +360,8 @@ export const UpdateRepositoryResponse = zod.object({
       "nuget",
       "pip",
       "go",
+      "none",
+      "unknown",
     ]),
   }),
   createdAt: zod.coerce.date(),
@@ -307,8 +382,17 @@ export const DetectRepositoryStackParams = zod.object({
 });
 
 export const DetectRepositoryStackResponse = zod.object({
-  frontend: zod.enum(["react", "angular", "vue", "none"]),
-  backend: zod.enum(["nodejs", "dotnet", "java-spring", "python", "go"]),
+  frontend: zod.enum(["react", "angular", "vue", "none", "unknown"]),
+  backend: zod.enum([
+    "nodejs",
+    "dotnet",
+    "java-spring",
+    "python",
+    "go",
+    "vista",
+    "m",
+    "unknown",
+  ]),
   database: zod.enum([
     "postgresql",
     "sqlserver",
@@ -324,6 +408,8 @@ export const DetectRepositoryStackResponse = zod.object({
     "java",
     "python",
     "go",
+    "m",
+    "unknown",
   ]),
   testFramework: zod.enum([
     "jest",
@@ -333,7 +419,9 @@ export const DetectRepositoryStackResponse = zod.object({
     "mstest",
     "junit",
     "pytest",
+    "m-unit",
     "none",
+    "unknown",
   ]),
   packageManager: zod.enum([
     "npm",
@@ -343,6 +431,8 @@ export const DetectRepositoryStackResponse = zod.object({
     "nuget",
     "pip",
     "go",
+    "none",
+    "unknown",
   ]),
 });
 

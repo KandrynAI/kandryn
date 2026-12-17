@@ -18,10 +18,14 @@ import {
   DEFAULT_EDITION,
   editionFromSetting,
   editionHasFeature,
+  mGenerationState,
   parseEdition,
   type Edition,
   type EditionFeature,
+  type MGenerationState,
 } from "../../../../shared/types/edition.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
+import { describeFailure, type FailureCopy } from "./failureCopy.js";
 import { governingTeamId } from "./accessCore.js";
 import { logger } from "../lib/logger.js";
 
@@ -85,4 +89,31 @@ export async function projectEdition(projectId: number): Promise<Edition> {
  */
 export async function isFeatureOnForProject(projectId: number, feature: EditionFeature): Promise<boolean> {
   return editionHasFeature(await projectEdition(projectId), feature);
+}
+
+/**
+ * May model work run on an M repository in this project? (M-1) Decided from
+ * the project's own workspace (the feature) and the switch in
+ * shared/types/edition.ts. A project that does not exist, or a personal one,
+ * has no M support.
+ */
+export async function mGenerationStateForProject(projectId: number | null | undefined): Promise<MGenerationState> {
+  const on = projectId != null && (await isFeatureOnForProject(projectId, "m_language_pack"));
+  return mGenerationState(on);
+}
+
+/**
+ * The refusal for anything that would send a repository's code to a model,
+ * when that repository is M and M generation may not run; null otherwise
+ * (including every repository that is not M). The one check every such route
+ * and service makes, server side: a hidden button is not the protection.
+ */
+export async function mGenerationRefusal(
+  projectId: number | null | undefined,
+  stackProfile: unknown,
+): Promise<FailureCopy | null> {
+  if (!isMProfile(stackProfile)) return null;
+  const state = await mGenerationStateForProject(projectId);
+  if (state === "ready") return null;
+  return describeFailure(state === "not_enabled" ? "m_not_enabled" : "m_generation_unavailable");
 }

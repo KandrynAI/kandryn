@@ -10,7 +10,7 @@
 // lib/db/src/schema/teams.ts) must list exactly these editions;
 // services/edition.test.ts fails the build when the two disagree.
 
-/** Every named feature an edition can turn on. Nothing reads m_language_pack yet. */
+/** Every named feature an edition can turn on. m_language_pack is read by the M generation gate (M-1). */
 export const EDITION_FEATURES = ["m_language_pack"] as const;
 export type EditionFeature = (typeof EDITION_FEATURES)[number];
 
@@ -62,4 +62,27 @@ export function editionFromSetting(raw: string | undefined): { edition: Edition;
   if (!value) return { edition: DEFAULT_EDITION, invalid: false };
   if (isEdition(value)) return { edition: value, invalid: false };
   return { edition: DEFAULT_EDITION, invalid: true };
+}
+
+/**
+ * Is M (MUMPS) generation ready? (M-1). THE switch, off until a later prompt
+ * turns it on by changing this one line, in review, with a deploy.
+ *
+ * While it is off, nothing that would send M code to a model runs on an M
+ * repository, in any workspace. Once it is on, it runs only where the
+ * project's own workspace has the m_language_pack feature.
+ */
+export const M_GENERATION_READY: boolean = false;
+
+/**
+ * Whether model work on an M repository may run, decided from the two things
+ * that govern it: the feature on the project's workspace, and the switch.
+ * "not_enabled" is checked first, so a workspace without M support hears
+ * that, not that generation is coming.
+ */
+export type MGenerationState = "ready" | "not_enabled" | "not_ready";
+
+export function mGenerationState(featureOn: boolean, ready: boolean = M_GENERATION_READY): MGenerationState {
+  if (!featureOn) return "not_enabled";
+  return ready ? "ready" : "not_ready";
 }

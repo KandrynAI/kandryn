@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { refuseMGeneration } from "../services/mGate.js";
 import type { Response } from "express";
 import { z } from "zod/v4";
 import {
@@ -68,7 +69,9 @@ router.get("/repositories/:repoId/review/estimate", async (req, res): Promise<vo
     return;
   }
   try {
-    const { gate } = await loadReviewTarget(params.data.repoId, actorOf(req));
+    const { target, gate } = await loadReviewTarget(params.data.repoId, actorOf(req));
+    // M generation gate (M-1), before the role check: refused for everyone.
+    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile)) return;
     if (!gate.allowed) {
       res.status(403).json({ error: gate.reason });
       return;
@@ -110,7 +113,9 @@ router.post("/repositories/:repoId/review", async (req, res): Promise<void> => {
     return;
   }
   try {
-    const { gate } = await loadReviewTarget(params.data.repoId, actorOf(req));
+    const { target, gate } = await loadReviewTarget(params.data.repoId, actorOf(req));
+    // M generation gate (M-1), before the role check: refused for everyone.
+    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile)) return;
     if (!gate.allowed) {
       res.status(403).json({ error: gate.reason });
       return;

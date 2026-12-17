@@ -14,4 +14,5 @@ export const StackProfileFrontend = {
   angular: "angular",
   vue: "vue",
   none: "none",
+  unknown: "unknown",
 } as const;

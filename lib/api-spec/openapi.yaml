@@ -338,22 +338,22 @@ components:
       properties:
         frontend:
           type: string
-          enum: [react, angular, vue, none]
+          enum: [react, angular, vue, none, unknown]
         backend:
           type: string
-          enum: [nodejs, dotnet, java-spring, python, go]
+          enum: [nodejs, dotnet, java-spring, python, go, vista, m, unknown]
         database:
           type: string
           enum: [postgresql, sqlserver, oracle, mysql, sqlite, unknown]
         language:
           type: string
-          enum: [typescript, javascript, csharp, java, python, go]
+          enum: [typescript, javascript, csharp, java, python, go, m, unknown]
         testFramework:
           type: string
-          enum: [jest, jasmine, xunit, nunit, mstest, junit, pytest, none]
+          enum: [jest, jasmine, xunit, nunit, mstest, junit, pytest, m-unit, none, unknown]
         packageManager:
           type: string
-          enum: [npm, yarn, maven, gradle, nuget, pip, go]
+          enum: [npm, yarn, maven, gradle, nuget, pip, go, none, unknown]
       required:
         - frontend
         - backend

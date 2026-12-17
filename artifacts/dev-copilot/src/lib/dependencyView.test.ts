@@ -157,3 +157,27 @@ test("end-of-life lines and dates", () => {
     "node 22.4.1 reaches end of life on 30 Apr 2027.",
   );
 });
+
+test("an M repository says there is nothing to check, never an empty or zero result (M-1)", () => {
+  const r = result({
+    inventory: {
+      repositoryId: 1,
+      status: "not_applicable",
+      notApplicable: { code: "dependency_m_no_manifest", sentence: "M has no package manifest, so there is nothing to check.", action: "Nothing needs to be done." },
+      requested: false,
+      snapshotId: null,
+      commit: null,
+      readAt: null,
+      failure: null,
+      counts: [],
+      manifests: [],
+    },
+    matched: null,
+    totals: { ...totals, packages: 0 },
+  });
+  assert.equal(panelState(r), "not_applicable");
+  assert.equal(isSettling(r), false);
+  assert.equal(STATE_WORDS.not_applicable, "M has no package manifest, so there is nothing to check.");
+  // Even with a stale matched block, nothing reads as checked.
+  assert.equal(panelState({ ...r, matched: result().matched }), "not_applicable");
+});

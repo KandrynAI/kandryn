@@ -38,9 +38,34 @@ import { activeViewProjectIds, projectAccess, repositoryAccess } from "../servic
 import { repositoryCapabilities } from "../services/accessCore.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { publicNeverReadSummary, readableGraph } from "../../../../shared/types/neverReadLists.js";
+import { isMProfile, normalizeStackProfile } from "../../../../shared/types/stack.js";
+import { mGenerationStateForProject } from "../services/edition.js";
+import { describeFailure } from "../services/failureCopy.js";
 import { publicGraphError } from "../services/graphError.js";
 
 const router: IRouter = Router();
+
+/**
+ * A stored stack profile in the shape the response schema accepts (M-1): a
+ * value this code does not know, or a missing profile, reads as "unknown"
+ * rather than failing the route.
+ */
+function publicStack(raw: unknown) {
+  return normalizeStackProfile(raw) ?? normalizeStackProfile({})!;
+}
+
+/** What the repository page shows about an M repository (M-1), or null for any other. */
+async function mRepositoryView(repo: { projectId: number | null; stackProfile: unknown }) {
+  if (!isMProfile(repo.stackProfile)) return null;
+  const state = await mGenerationStateForProject(repo.projectId);
+  const failure =
+    state === "ready" ? null : describeFailure(state === "not_enabled" ? "m_not_enabled" : "m_generation_unavailable");
+  return { state, sentence: failure?.sentence ?? null };
+}
+
+function publicRepo<T extends { stackProfile?: unknown }>(row: T): T {
+  return { ...row, stackProfile: publicStack(row.stackProfile) };
+}
 
 const RepoIdParam = z.object({ repoId: z.coerce.number().int().positive() });
 
@@ -172,7 +197,7 @@ router.get("/repositories/:repoId/stack", async (req, res): Promise<void> => {
   const stackProfile = await git.connect();
 
   req.log.info({ repoId: repo.id, stackProfile }, "Stack profile saved");
-  res.json(DetectRepositoryStackResponse.parse(stackProfile));
+  res.json(DetectRepositoryStackResponse.parse(publicStack(stackProfile)));
 });
 
 router.get("/repositories", async (req, res): Promise<void> => {
@@ -206,7 +231,7 @@ router.get("/repositories", async (req, res): Promise<void> => {
     .from(repositoriesTable)
     .where(where)
     .orderBy(repositoriesTable.createdAt);
-  res.json(ListRepositoriesResponse.parse(repos));
+  res.json(ListRepositoriesResponse.parse(repos.map(publicRepo)));
 });
 
 /**
@@ -389,7 +414,7 @@ router.post("/repositories", async (req, res): Promise<void> => {
     ipAddress: audit.getIp(req),
     userAgent: req.headers["user-agent"],
   });
-  res.status(201).json(GetRepositoryResponse.parse(updated));
+  res.status(201).json(GetRepositoryResponse.parse(publicRepo(updated)));
 });
 
 router.get("/repositories/:id", async (req, res): Promise<void> => {
@@ -414,10 +439,13 @@ router.get("/repositories/:id", async (req, res): Promise<void> => {
     return;
   }
   res.json({
-    ...GetRepositoryResponse.parse(repo),
+    ...GetRepositoryResponse.parse(publicRepo(repo)),
     capabilities: repositoryCapabilities(repo, found.access, req.userId),
     // Kinds and counts of files Kandryn never reads (M-0); null shows nothing.
     neverRead: publicNeverReadSummary(repo.neverReadSummary),
+    // M-1: null unless this is an M repository; then whether model work may
+    // run here, decided by the server (the workspace's feature and the switch).
+    mRepository: await mRepositoryView(repo),
   });
 });
 
@@ -439,7 +467,7 @@ router.post("/repositories/:id/verify", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Repository not found" });
     return;
   }
-  res.json(GetRepositoryResponse.parse(repo));
+  res.json(GetRepositoryResponse.parse(publicRepo(repo)));
 });
 
 router.patch("/repositories/:id", async (req, res): Promise<void> => {
@@ -553,7 +581,7 @@ router.patch("/repositories/:id", async (req, res): Promise<void> => {
     .select()
     .from(repositoriesTable)
     .where(eq(repositoriesTable.id, repo.id));
-  res.json(UpdateRepositoryResponse.parse(updated));
+  res.json(UpdateRepositoryResponse.parse(publicRepo(updated)));
 });
 
 // ---------------------------------------------------------------------------

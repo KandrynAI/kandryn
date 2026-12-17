@@ -24,6 +24,7 @@ import { BaselineScanPanel } from "@/components/repository/BaselineScanPanel";
 import { ReviewScanPanel } from "@/components/repository/ReviewScanPanel";
 import { DependenciesPanel } from "@/components/repository/DependenciesPanel";
 import { neverReadLine } from "@/lib/neverReadView";
+import { mRepositoryLines, type MRepositoryState } from "@/lib/mRepositoryView";
 import { graphFailureText } from "@/lib/graphStatusView";
 import type { Repository as RepositoryView } from "@/services/api";
 import { SECURITY_CHECK_CONTEXT } from "../../../../shared/types/branding";
@@ -128,6 +129,7 @@ export default function RepositoryDetail() {
 
   // Kinds and counts of files Kandryn never reads (M-0); nothing at zero.
   const neverRead = neverReadLine((repo as { neverRead?: RepositoryView["neverRead"] }).neverRead);
+  const mLines = mRepositoryLines((repo as { mRepository?: MRepositoryState | null }).mRepository);
 
   return (
     <div className="flex flex-col gap-4 px-5 py-4 animate-in fade-in duration-500 pb-8">
@@ -239,6 +241,13 @@ export default function RepositoryDetail() {
               <StackDetail icon={CheckSquare} label="Tests" value={repo.stackProfile.testFramework} />
               <StackDetail icon={FileCode} label="Package Mgr" value={repo.stackProfile.packageManager} />
             </div>
+            {mLines && (
+              <div className="mt-4 border-t pt-3 text-sm text-muted-foreground" data-testid="m-repository-line">
+                {mLines.map((line, i) => (
+                  <p key={i} className={i === 0 ? "font-medium text-foreground" : undefined}>{line}</p>
+                ))}
+              </div>
+            )}
             {neverRead && (
               <div className="mt-4 border-t pt-3 text-sm text-muted-foreground" data-testid="never-read-line">
                 <p className="font-medium text-foreground">{neverRead.headline}</p>

@@ -586,6 +586,22 @@ export const BEHAVIOR_RULE: Rule = {
   match: (f) => SOURCE_EXT.has(f.ext) && !STYLE_ONLY_EXT.has(f.ext),
 };
 
+/**
+ * `.m` in an M repository (M-1): an M routine, not C-family source. The
+ * stack decides, because the extension alone cannot: elsewhere `.m` stays
+ * Objective-C source under BEHAVIOR_RULE.
+ */
+export const M_BEHAVIOR_RULE: Rule = {
+  id: "behavior.m_routine",
+  description: "An M (MUMPS) routine in an M repository",
+  match: (f) => f.ext === ".m" && f.stack?.language === "m",
+};
+
+/** The behavior rule that applies to a file: the M one in an M repository, else the general one. */
+export function behaviorRuleFor(f: RuleFile): Rule {
+  return M_BEHAVIOR_RULE.match(f) ? M_BEHAVIOR_RULE : BEHAVIOR_RULE;
+}
+
 /** Every kind's rules, in the canonical evaluation order. */
 export const RULES_BY_KIND: ReadonlyArray<{ kind: ChangePreviewKindName; rules: Rule[] }> = [
   { kind: "database", rules: DATABASE_RULES },

@@ -29,7 +29,9 @@ const GRAMMARS: Record<string, () => Promise<{ default: LanguageRegistration[] }
 
 // Extension → grammar name (a GRAMMARS key). The platform targets C#, TypeScript,
 // Java, Python; a handful of common others are included. Unknown extensions fall
-// back to plain text (return null) rather than guessing.
+// back to plain text (return null) rather than guessing. `.m` is deliberately
+// absent: in an M repository it is an M routine, elsewhere Objective-C or
+// MATLAB, and plain text is right for all three (M-1).
 const EXT_LANG: Record<string, string> = {
   cs: "csharp",
   ts: "typescript",

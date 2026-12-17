@@ -34,9 +34,13 @@ const STACK_EXTENSIONS: Record<string, string[]> = {
   "java-spring": [".java", ".xml", ".properties", ".yml", ".yaml"],
   python: [".py", ".toml", ".cfg", ".ini"],
   nodejs: [".ts", ".js", ".mts", ".mjs", ".json"],
+  // M (MUMPS) routines (M-1). Keyed by the language and by both M backends, so
+  // an M repository's context is its routines and never a guessed default.
+  m: [".m"],
+  vista: [".m"],
 };
 
-function stackExtensions(stack: StackProfile): string[] {
+export function stackExtensions(stack: StackProfile): string[] {
   const exts = new Set<string>();
   const buckets = [stack.frontend, stack.backend, stack.language];
   for (const key of buckets) {
@@ -753,7 +757,7 @@ export class GitService {
     taskId: string,
     keywords: string[],
     stack: StackProfile,
-  ): Promise<{ context: string; truncated: string[] }> {
+  ): Promise<{ context: string; truncated: string[]; filesRead: number }> {
     const allPaths = await this.client.fetchFilePaths();
     const exts = stackExtensions(stack);
 
@@ -770,17 +774,21 @@ export class GitService {
 
     if (ranked.length === 0) {
       logger.warn({ taskId, keywords }, "No matching files found for task context");
-      return { context: "", truncated: [] };
+      return { context: "", truncated: [], filesRead: 0 };
     }
 
     const CHAR_LIMIT = 8000;
     let output = "";
     const truncated: string[] = [];
+    // How many repository files reached the context (M-1): zero means the
+    // agents will generate without seeing any file from this repository.
+    let filesRead = 0;
 
     for (const { path } of ranked) {
       if (output.length >= CHAR_LIMIT) break;
       try {
         const content = await this.client.fetchFileContent(path);
+        if (content) filesRead++;
         const header = `\n// === ${path} ===\n`;
         const chunk = header + content;
         const remaining = CHAR_LIMIT - output.length;
@@ -791,7 +799,7 @@ export class GitService {
       }
     }
 
-    return { context: output.trim(), truncated };
+    return { context: output.trim(), truncated, filesRead };
   }
 
   /**
@@ -805,7 +813,7 @@ export class GitService {
     keywords: string[],
     stack: StackProfile,
     graph: GraphifyGraph | null,
-  ): Promise<{ context: string; usedGraph: boolean; truncated: string[] }> {
+  ): Promise<{ context: string; usedGraph: boolean; truncated: string[]; filesRead: number }> {
     if (!graph || !graph.nodes?.length) {
       return { ...(await this.fetchKeywordContext(taskId, keywords, stack)), usedGraph: false };
     }
@@ -842,7 +850,7 @@ export class GitService {
     if (sections.length === 0) {
       return { ...(await this.fetchKeywordContext(taskId, keywords, stack)), usedGraph: false };
     }
-    return { context: sections.join("\n\n---\n\n"), usedGraph: true, truncated: [...truncated] };
+    return { context: sections.join("\n\n---\n\n"), usedGraph: true, truncated: [...truncated], filesRead: sections.length };
   }
 
   private async getFileContent(filePath: string): Promise<string> {

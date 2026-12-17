@@ -1,4 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { stackLanguage } from "./baselineScanCore.js";
+import { mGenerationRefusal } from "./edition.js";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   db,
@@ -138,7 +140,7 @@ export async function estimateForRepository(
   // output, so it already excludes docs, config and anything unparseable, and
   // the extension filter is the fallback. Reviewing a different file set than
   // the scan would make the two incomparable for no benefit.
-  const { paths, source } = discoverFiles(graph, treePaths, pathPrefix);
+  const { paths, source } = discoverFiles(graph, treePaths, pathPrefix, stackLanguage(repo.stackProfile));
   return { ...estimateReview(paths.length), source, pathPrefix };
 }
 
@@ -154,6 +156,9 @@ export async function startReview(
   pathPrefix: string | null = null,
 ): Promise<ReviewScan> {
   const target = await loadReadableTarget(repositoryId, actor.userId);
+  // M generation gate (M-1): a scan sends the repository's code to a model.
+  const mRefusal = await mGenerationRefusal(target.project?.id ?? target.repo.projectId, target.repo.stackProfile);
+  if (mRefusal) throw new RunError(mRefusal.sentence, 409, mRefusal);
   const gate = canRunReview(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
 
@@ -179,7 +184,7 @@ export async function startReview(
   const graph = repo.graphStatus === "succeeded" ? readableGraph(repo.graphJson as GraphifyGraph | null) : null;
   const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
   const treePaths = graph ? [] : await git.fetchFilePaths();
-  const { paths } = discoverFiles(graph, treePaths, pathPrefix);
+  const { paths } = discoverFiles(graph, treePaths, pathPrefix, stackLanguage(repo.stackProfile));
 
   if (paths.length === 0) {
     throw new RunError(
