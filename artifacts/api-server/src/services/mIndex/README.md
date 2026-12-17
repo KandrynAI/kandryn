@@ -149,11 +149,16 @@ With owned packages set (`projects.vista_owned`, M pack only), only owned
 routines are scored; an outside routine comes in only as a callee of an owned
 match or a caller of a matched owned label, marked `outsideOwned`.
 
-**Catalog** (`catalog.ts`). The finder's results, then the leading packages'
-routines, until 30,000 tokens: full entry points with comments for the first
-60, labels for the next 140, name and description after. It reaches the
-planner only through `catalogPromptBlock` (`<untrusted>`, escaped);
-`catalog.guard.test.ts` holds that.
+**Catalog** (`catalog.ts`). The finder's results first, in full, from any
+package. What is left of 30,000 tokens is split 50, 30 and 20 percent across
+the three leading packages (renormalised when there are fewer), and room a
+package does not use passes to the next (M-2d). Inside a package the most
+relevant routines are shown in full (description, entry points with
+parameters and comments) and the rest as bare file names, one line per
+folder, so a whole package fits; only when even the names do not fit are the
+least relevant left out. It reaches the planner only through
+`catalogPromptBlock` (`<untrusted>`, escaped); `catalog.guard.test.ts` holds
+that.
 
 **Housekeeping.** After a build, and once per dispatcher tick, older finished
 builds are removed in batches of 2,000 rows (40,000 per call), keeping the
@@ -170,6 +175,12 @@ expected routine, title and description only:
 | c. + package first | 14 | 16 | 20 | 26 | 34 | 33 |
 | d. + owned (four packages) | 18 | 19 | 22 | 34 | 41 | 36 |
 | e. owned (own package only) | 19 | 21 | 24 | 42 | 42 | 39 |
+
+M-2d (budget split, bare names) changed only the catalog column: c 33 to 34,
+d 36 to 38, e 39 to 39. Catalog size in tokens: c 29,151 to 30,000 (median
+29,997); d 29,992 to 30,000; e 16,868 to 30,000. Two of the remaining misses
+are routines the task creates (M1-E03 `SDKIOSK1`, M1-E06 `PSOSUSL1`), so no
+catalog can hold them; the rest sit in a package outside the leading three.
 
 Row a's package columns are the packages of its top 20 in order of first
 appearance (M-2a ranked no packages). Full index: 85.9 MB with indexes

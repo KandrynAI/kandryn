@@ -169,10 +169,14 @@ async function main() {
   const indexPackage = (t: Task) => packageOfFolder.get(t.package.toLowerCase()) ?? t.package;
   const measured = [...new Set(tasks.map(indexPackage))];
 
+  const tokenRange = (xs: number[]) => {
+    const s = [...xs].sort((a, b) => a - b);
+    return s.length ? `smallest ${s[0]}, median ${s[Math.floor((s.length - 1) / 2)]}, largest ${s[s.length - 1]}` : "-";
+  };
   type Row = { n: number; t5: number; t10: number; t20: number; pkg1: number; pkg3: number; cat: number; ms: number; misses: string[]; catMisses: string[] };
   const run = (label: string, opts: (t: Task) => FindOptions, withCatalog: boolean): Row => {
     const row: Row = { n: 0, t5: 0, t10: 0, t20: 0, pkg1: 0, pkg3: 0, cat: 0, ms: 0, misses: [], catMisses: [] };
-    let catTokens = 0;
+    const catTokens: number[] = [];
     for (const t of tasks) {
       const expected = [...new Set([...(t.touches ?? []), ...(t.callers ?? [])].map((x) => x.routine).filter(Boolean))];
       if (expected.length === 0) continue;
@@ -196,17 +200,17 @@ async function main() {
       if (!all(20)) row.misses.push(`  ${t.id} (${t.group}) expected ${ranks.map((x) => `${x.e}:${x.r ?? "-"}`).join(" ")} | package ${pkgRank ?? "-"} | top: ${top} | packages: ${pk}`);
       if (withCatalog) {
         const catalog = buildRoutineCatalog(result, index);
-        catTokens += catalog.approxTokens;
-        const listed = new Set(catalog.entries.map((e) => e.name));
+        catTokens.push(catalog.approxTokens);
+        const listed = new Set([...catalog.entries.map((e) => e.name), ...catalog.names.map((n) => n.name)]);
         const missing = expected.filter((e) => !listed.has(e));
         if (missing.length === 0) row.cat++;
-        else row.catMisses.push(`  ${t.id} (${t.group}) not in catalog: ${missing.join(" ")} | package ${pkgRank ?? "-"} | catalog packages: ${catalog.packages.join("; ")} | ${catalog.entries.length} entries`);
+        else row.catMisses.push(`  ${t.id} (${t.group}) not in catalog: ${missing.join(" ")} | package ${pkgRank ?? "-"} | catalog packages: ${catalog.packages.join("; ")} | ${catalog.entries.length} in full, ${catalog.names.length} by name`);
       }
     }
     const pct = (x: number) => `${x} (${Math.round((100 * x) / Math.max(row.n, 1))}%)`;
     console.log(
       `  ${label.padEnd(44)} ${pct(row.t5).padStart(9)} ${pct(row.t10).padStart(9)} ${pct(row.t20).padStart(9)} ${pct(row.pkg1).padStart(9)} ${pct(row.pkg3).padStart(9)}` +
-        (withCatalog ? `   catalog ${pct(row.cat)}, ${Math.round(catTokens / Math.max(row.n, 1))} tokens on average` : ""),
+        (withCatalog ? `   catalog ${pct(row.cat)}, tokens ${tokenRange(catTokens)}` : ""),
     );
     return row;
   };

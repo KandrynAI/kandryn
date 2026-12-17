@@ -109,7 +109,7 @@ function many(n: number): Record<string, string> {
   return out;
 }
 
-type Fixture = { head: string; files: Record<string, string>; delayMs?: number; failPaths?: string[] };
+type Fixture = { head: string; files: Record<string, string>; onRead?: () => void; failPaths?: string[] };
 const fixtures = new Map<number, Fixture>();
 const requests = new Map<number, number>();
 
@@ -120,7 +120,7 @@ function sourceFor(repo: { id: number }): Promise<IndexSource> {
     treeAt: async () => ({ paths: Object.keys(f().files), truncated: false }),
     readManyAt: async (paths: string[]) => {
       requests.set(repo.id, (requests.get(repo.id) ?? 0) + 1);
-      if (f().delayMs) await new Promise((r) => setTimeout(r, f().delayMs));
+      f().onRead?.();
       const files = new Map<string, ManyRead>();
       for (const p of paths) {
         if (f().failPaths?.includes(p)) files.set(p, { ok: false, reason: "read_failed" });
@@ -257,15 +257,26 @@ async function main() {
 
   // --- c. stop mid-way, resume -------------------------------------------------------
   const rMany = await repo("many", pV.id, U.admin, M_PROFILE, many(svc.READ_SLICE + 120), false);
-  fixtures.get(rMany)!.delayMs = 60;
+  // Not timed: the clock jumps past the deadline the moment the first slice
+  // is read, so the build stops after exactly one slice however loaded the
+  // machine is (a 20 ms deadline used to fail under parallel suites).
+  const realNow = Date.now;
+  fixtures.get(rMany)!.onRead = () => {
+    Date.now = () => realNow() + 3_600_000;
+  };
   const qMany = await svc.queueBuild(rMany, "admin");
   const claimed = await svc.claimBuild(qMany!.buildId);
-  const first = await svc.runBuild(claimed!, Date.now() + 20, sourceFor);
+  let first: Awaited<ReturnType<typeof svc.runBuild>>;
+  try {
+    first = await svc.runBuild(claimed!, realNow() + 60_000, sourceFor);
+  } finally {
+    Date.now = realNow;
+  }
   const [mid] = await builds(rMany);
   check("c. out of time mid-way: still building, the cursor past the first slice", first === "building" && mid.status === "building" && mid.cursor === svc.READ_SLICE, JSON.stringify(mid));
   const claimRow = await db.execute<{ c: boolean }>(sql`SELECT claimed_at IS NULL AS c FROM code_index_builds WHERE id = ${mid.id}`);
   check("c. ...and its claim is released for the next tick", claimRow.rows[0].c === true);
-  fixtures.get(rMany)!.delayMs = 0;
+  fixtures.get(rMany)!.onRead = undefined;
   const resumed = await svc.dispatchCodeIndexes(far(), sourceFor);
   const [done] = await builds(rMany);
   const count = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM code_units WHERE build_id = ${done.id}`);
