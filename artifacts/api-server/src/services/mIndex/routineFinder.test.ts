@@ -10,7 +10,7 @@ import { readRoutine } from "./readRoutine.js";
 import type { MRoutine } from "./types.js";
 import { COMMENT_TEXT_MAX, capComments, storedLabelCommentsLength, unitRecord } from "./unitRecord.js";
 import { buildFinderIndex, find, findRoutines, inOwnedScope, type FinderUnit } from "./finder.js";
-import { CATALOG_TOKEN_BUDGET, buildRoutineCatalog, catalogPromptBlock } from "./catalog.js";
+import { CATALOG_TOKEN_BUDGET, buildRoutineCatalog, catalogPromptBlock, renderNames, type RoutineCatalog } from "./catalog.js";
 
 // These modules import @workspace/db, which throws at load without a URL. No
 // test here reaches the pool.
@@ -202,6 +202,80 @@ test("catalog: found routines first, fits the budget, same input gives the same 
   assert.ok(tight.approxTokens <= 300, String(tight.approxTokens));
   assert.ok(tight.entries.length < a.entries.length);
   assert.ok(tight.omitted > 0);
+});
+
+// ---- 7. the catalog's budget split (M-2d) ---------------------------------
+
+// A package whose routines are each long when shown in full, one in the
+// middle, and a small one. Written for this file.
+const WORDY = Array.from({ length: 300 }, (_, k) =>
+  unit(`WDY${k}`, {
+    package: "Wordy Hall",
+    description: `wordy hall record keeper number ${k} for the long ledger`,
+    labels: Array.from({ length: 12 }, (_, j) => `E${j}`),
+    labelComments: Array.from({ length: 12 }, (_, j) => [`E${j}`, `entry ${j} of keeper ${k} writes a ledger line`] as [string, string]),
+  }),
+);
+const MIDDLE = Array.from({ length: 40 }, (_, k) => unit(`MDL${k}`, { package: "Middle Barn", description: `barn stall ${k}` }));
+const TINY = [
+  unit("TNA", { package: "Tiny Shed", description: "shed door", path: "Packages/Tiny Shed/Routines/TNA.m" }),
+  unit("%TNB", { package: "Tiny Shed", description: "shed lock", path: "Packages/Tiny Shed/Routines/_TNB.m" }),
+  unit("TNC", { package: "Tiny Shed", description: "shed tools", path: "Packages/Tiny Shed/Extras/TNC.m" }),
+];
+const SPLIT = buildFinderIndex([...WORDY, ...MIDDLE, ...TINY, CALLER], [
+  { name: "Wordy Hall", prefixes: ["WDY"] },
+  { name: "Middle Barn", prefixes: ["MDL"] },
+  { name: "Tiny Shed", prefixes: ["TN"] },
+  { name: "Weather", prefixes: ["WX"] },
+]);
+const resultFor = (packages: string[], found: string[] = []) =>
+  ({
+    routines: found.map((name) => ({ name })),
+    packages: packages.map((name, k) => ({ name, score: 10 - k, reasons: [], owned: false })),
+    scored: [],
+  }) as never;
+const listedIn = (c: RoutineCatalog) => new Set([...c.entries.map((e) => e.name), ...c.names.map((n) => n.name)]);
+
+test("catalog split: the first package cannot take the whole budget", () => {
+  const c = buildRoutineCatalog(resultFor(["Wordy Hall", "Middle Barn", "Tiny Shed"]), SPLIT, 4000);
+  assert.ok(c.approxTokens <= 4000, String(c.approxTokens));
+  const listed = listedIn(c);
+  for (const u of [...MIDDLE, ...TINY]) assert.ok(listed.has(u.name), `${u.name} is listed`);
+  // The first package: its most relevant routines in full, and every other one by name.
+  assert.ok(c.entries.some((e) => e.package === "Wordy Hall"));
+  for (const u of WORDY) assert.ok(listed.has(u.name), `${u.name} is listed`);
+  assert.equal(c.omitted, 0);
+  assert.ok(c.text.indexOf("# Package Wordy Hall") < c.text.indexOf("# Package Middle Barn"));
+  assert.ok(c.text.indexOf("# Package Middle Barn") < c.text.indexOf("# Package Tiny Shed"));
+});
+
+test("catalog split: room a package does not use passes to the next", () => {
+  const small = buildRoutineCatalog(resultFor(["Tiny Shed", "Wordy Hall", "Middle Barn"]), SPLIT, 4000);
+  const alone = buildRoutineCatalog(resultFor(["Wordy Hall"]), SPLIT, 4000);
+  const wordyFull = (c: RoutineCatalog) => c.entries.filter((e) => e.package === "Wordy Hall").length;
+  // Wordy Hall's own share is 30% here, yet the tiny shed's unused room reaches it.
+  const shareOnly = Math.floor(4000 * 4 * 0.3);
+  const section = small.text.slice(small.text.indexOf("# Package Wordy Hall"), small.text.indexOf("# Package Middle Barn"));
+  assert.ok(section.length > shareOnly, `${section.length} > ${shareOnly}`);
+  // A single leading package gets the whole budget.
+  assert.ok(wordyFull(alone) > wordyFull(small));
+  assert.ok(alone.approxTokens <= 4000 && alone.approxTokens > 3800, String(alone.approxTokens));
+});
+
+test("catalog split: bare names are grouped by folder and name the file", () => {
+  const names = renderNames(TINY.map((u) => ({ name: u.name, path: u.path, package: u.package })));
+  assert.equal(names, "  Packages/Tiny Shed/Routines/: TNA _TNB\n  Packages/Tiny Shed/Extras/: TNC");
+  // A package too big to show in full is listed by name in such lines.
+  const c = buildRoutineCatalog(resultFor(["Wordy Hall"]), SPLIT, 1500);
+  assert.match(c.text, /Other routines in Wordy Hall \(file names, each a \.m file in the folder named\):\n {2}Packages\/Wordy Hall\/Routines\/: WDY/);
+});
+
+test("catalog split: the finder's results go first, from any package, in full", () => {
+  const c = buildRoutineCatalog(resultFor(["Wordy Hall", "Middle Barn", "Tiny Shed"], ["WXSHOW", "MDL7"]), SPLIT, 4000);
+  assert.ok(c.text.startsWith("# Found for this work item\n"));
+  assert.deepEqual(c.entries.slice(0, 2).map((e) => [e.name, e.source]), [["WXSHOW", "found"], ["MDL7", "found"]]);
+  assert.equal(c.names.filter((n) => n.name === "MDL7").length, 0, "listed once");
+  assert.ok(c.approxTokens <= 4000);
 });
 
 test("catalog: it reaches a prompt only inside the untrusted wrapper, escaped", () => {
