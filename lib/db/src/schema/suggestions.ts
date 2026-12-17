@@ -1,4 +1,5 @@
-import { pgTable, serial, text, integer, boolean, numeric, timestamp, index, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, boolean, numeric, timestamp, index, jsonb, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { runsTable } from "./runs";
@@ -159,12 +160,19 @@ export const suggestionsTable = pgTable(
     // Null on rows written before the feature — the card does not render then.
     preview: jsonb("preview").$type<PersistedChangePreview | null>(),
     previewStatus: text("preview_status").$type<PersistedPreviewStatus | null>(),
+    // M generation (0074, M-3a): what the change needs that Kandryn did not
+    // make (an option, a protocol, a remote procedure, a template or a data
+    // dictionary change), one line each, as the agent listed them. Null on
+    // every suggestion that is not for an M repository. Untrusted model text:
+    // shown as text, never as markup.
+    mNeeded: jsonb("m_needed").$type<Array<{ kind: string; text: string }> | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("suggestions_run_id_idx").on(t.runId),
     // 0007, SQL-only until 0066 declared it here so push stops dropping it.
     index("suggestions_test_cases_idx").using("gin", t.testCases),
+    check("suggestions_m_needed_chk", sql`${t.mNeeded} IS NULL OR jsonb_typeof(${t.mNeeded}) = 'array'`),
   ],
 );
 

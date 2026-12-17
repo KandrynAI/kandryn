@@ -75,14 +75,52 @@ export function editionFromSetting(raw: string | undefined): { edition: Edition;
 export const M_GENERATION_READY: boolean = false;
 
 /**
- * Whether model work on an M repository may run, decided from the two things
- * that govern it: the feature on the project's workspace, and the switch.
- * "not_enabled" is checked first, so a workspace without M support hears
- * that, not that generation is coming.
+ * Whether model work on an M repository may run, decided from three things:
+ * the feature on the project's workspace (its edition), the workspace's own
+ * operator switch "M generation" (M-3a, teams.m_generation, set only by
+ * Kandryn's operator), and the code switch above. "not_enabled" is checked
+ * first, so a workspace without M support hears that, not that generation is
+ * coming. The operator switch has no effect where the edition is not VistA.
  */
 export type MGenerationState = "ready" | "not_enabled" | "not_ready";
 
-export function mGenerationState(featureOn: boolean, ready: boolean = M_GENERATION_READY): MGenerationState {
+export function mGenerationState(
+  featureOn: boolean,
+  operatorOn: boolean = false,
+  ready: boolean = M_GENERATION_READY,
+): MGenerationState {
   if (!featureOn) return "not_enabled";
-  return ready ? "ready" : "not_ready";
+  return ready || operatorOn ? "ready" : "not_ready";
+}
+
+/**
+ * The model work Kandryn does, as the M gate names it (M-3a). Once M
+ * generation may run for a project, the actions in M_ALLOWED_ACTIONS run on
+ * its M repositories and every other one is refused with
+ * `m_action_unavailable`. Before that, all of them are refused as in M-1.
+ */
+export const M_ACTIONS = [
+  "generation",
+  "review",
+  "security_scan",
+  "runbook",
+  "remediation",
+  "test_generation",
+  "repository_security_scan",
+  "repository_code_review",
+  "screen_mockup",
+  "behavior_table",
+] as const;
+export type MAction = (typeof M_ACTIONS)[number];
+
+/**
+ * Planning, both generators and ranking are "generation" (one run). Review,
+ * the per-run security scan with the core rules, and the runbook follow a
+ * commit. Remediation (a fix drafted or started from a finding) is not in the
+ * list: it was not named as allowed, so it stays refused.
+ */
+export const M_ALLOWED_ACTIONS: readonly MAction[] = ["generation", "review", "security_scan", "runbook"];
+
+export function mActionAllowed(action: MAction): boolean {
+  return M_ALLOWED_ACTIONS.includes(action);
 }

@@ -4,6 +4,8 @@
  * overwrite the evidence the test exists to check against.
  */
 import { writeFileSync } from "node:fs";
-import { otherStackPrompts } from "../otherStackPrompts.js";
+import { fingerprint, otherStackPrompts } from "../otherStackPrompts.build.test.js";
 
-writeFileSync(new URL("./otherStackPrompts.json", import.meta.url), JSON.stringify(otherStackPrompts(), null, 1) + "\n");
+const all = otherStackPrompts();
+const out = Object.fromEntries(Object.keys(all).sort().map((k) => [k, fingerprint(all[k])]));
+writeFileSync(new URL("./otherStackPrompts.json", import.meta.url), JSON.stringify(out, null, 1) + "\n");

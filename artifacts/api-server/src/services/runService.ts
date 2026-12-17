@@ -520,7 +520,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // M generation gate (M-1), the backstop behind the routes: a scheduled run,
     // a remediation or anything else that reaches here on an M repository
     // stops before any repository read or model call.
-    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile);
+    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile, "generation");
     if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
     // Record the stack this run targets (surfaced in the run info strip) and log
@@ -1448,7 +1448,7 @@ async function regenerateFromPlan(
     const repo = await getRunRepository(run);
     if (!repo) throw new Error("No repository is connected to this run's project.");
     // M generation gate (M-1), as in executeRun.
-    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile);
+    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile, "generation");
     if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
     // The run's project's connections (TA-3), as in executeRun.

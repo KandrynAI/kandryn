@@ -66,6 +66,17 @@ export const projectsTable = pgTable(
     // M-2c). Null = not set. Only read where the project's workspace has the
     // M language pack; shape held by services/ownedPackages.ts and a CHECK.
     vistaOwned: jsonb("vista_owned").$type<{ packages: string[]; prefixes: string[] } | null>(),
+    // How M changes in this project are released (0074, M-3a): package
+    // version, the patch id the work ships under, the site and programmer text
+    // for a new routine's first line, and how test routines are named. Null =
+    // not set. Shape held by services/mGen/releaseSettings.ts and a CHECK;
+    // written only by a workspace admin through PUT /projects/:id/vista-settings.
+    vistaRelease: jsonb("vista_release").$type<{
+      packageVersion: string | null;
+      patchId: string | null;
+      siteProgrammer: string | null;
+      testNaming: "namespaced" | "zz";
+    } | null>(),
     // Set while an admin deletes the project (0068), cleared if the delete
     // fails. No run starts on a project being deleted.
     deletingAt: timestamp("deleting_at", { withTimezone: true }),
@@ -81,6 +92,7 @@ export const projectsTable = pgTable(
     // legacy rows with a null key do not collide).
     uniqueIndex("projects_user_plm_key_idx").on(t.userId, t.plmProvider, t.plmProjectKey),
     check("projects_vista_owned_chk", sql`${t.vistaOwned} IS NULL OR jsonb_typeof(${t.vistaOwned}) = 'object'`),
+    check("projects_vista_release_chk", sql`${t.vistaRelease} IS NULL OR jsonb_typeof(${t.vistaRelease}) = 'object'`),
     check(
       "projects_jira_ac_field_chk",
       sql`${t.jiraAcFieldId} IS NULL OR ${t.jiraAcFieldId} ~ '^customfield_[0-9]{1,10}$'`,

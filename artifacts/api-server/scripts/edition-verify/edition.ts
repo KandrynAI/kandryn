@@ -273,7 +273,7 @@ async function main() {
       const r = parseArgs(argv);
       check(`e. ${what} is refused without echoing it`, !r.ok && !r.message.includes("mumps") && !r.message.includes("DROP") && !r.message.includes("--force"));
     }
-    check("e. a good command line parses", JSON.stringify(parseArgs(["--workspace", "12", "--edition", "vista", "--dry-run"])) === JSON.stringify({ ok: true, args: { workspaceId: 12, edition: "vista", apply: false } }));
+    check("e. a good command line parses", JSON.stringify(parseArgs(["--workspace", "12", "--edition", "vista", "--dry-run"])) === JSON.stringify({ ok: true, args: { workspaceId: 12, edition: "vista", mGeneration: null, apply: false } }));
     check("e. refusals changed nothing", (await editionOf(teamS.id)) === "standard" && (await auditCount()) === 2);
     const printed = lines.join("\n");
     check("e. the script never prints a user id or an email", !/user_|@/.test(printed) && !Object.values(U).some((u) => printed.includes(u)), printed.split("\n").find((l) => /user_|@/.test(l)) ?? "");

@@ -2,13 +2,19 @@
  * Every prompt that describes a stack to a model, built for every stack
  * Kandryn supported before M generation (M-3a), from fixed sample inputs.
  *
- * `__fixtures__/otherStackPrompts.json` holds what these produced BEFORE M-3a
- * changed any prompt builder (captured by `captureOtherStackPrompts.ts` on the
- * code as it stood). `otherStackPrompts.test.ts` rebuilds them and compares
- * byte for byte, so a change meant for M that leaks into another stack fails
- * the build. Never regenerate the fixture to make that test pass.
+ * `__fixtures__/otherStackPrompts.json` holds the SHA-256 and length of what
+ * these produced BEFORE M-3a changed any prompt builder (captured by
+ * `captureOtherStackPrompts.ts` on the code as it stood). Hashes rather than
+ * text, because the prompts carry the security rule wording, which may live
+ * only in the rule packs. `otherStackPrompts.test.ts` rebuilds them and
+ * compares, so a change meant for M that leaks into another stack fails the
+ * build. Never regenerate the fixture to make that test pass.
+ *
+ * A `.test.ts` file with no tests in it, so the source guards (which skip
+ * tests) do not count it as a second caller of the prompt builders.
  */
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { buildPrompt, buildPlanPrompt } from "../../stack/prompts.js";
 import { buildPlannerPrompt } from "../planningService.js";
 import { OUTPUT_CONTRACT, buildScoreAnalysisPrompt, buildSynthesisPrompt } from "../aiService.js";
@@ -90,4 +96,9 @@ export function otherStackPrompts(): Record<string, string> {
     files: [{ filePath: "src/claims.ts", op: "edit", code: "export const a = 1;" }],
   });
   return out;
+}
+
+/** What the fixture stores per prompt. */
+export function fingerprint(text: string): { sha256: string; length: number } {
+  return { sha256: createHash("sha256").update(text, "utf8").digest("hex"), length: text.length };
 }
