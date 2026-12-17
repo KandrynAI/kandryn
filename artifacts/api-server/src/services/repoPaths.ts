@@ -14,6 +14,7 @@
  */
 
 import { excludedFromFileList } from "./preview/classify.js";
+import { neverReadPath } from "../../../../shared/types/neverRead.js";
 import { escapeUntrusted } from "./contextPack.js";
 
 /**
@@ -45,7 +46,9 @@ const BINARY_EXT = new Set([
   ".woff", ".woff2", ".ttf", ".otf", ".eot",
   ".mp3", ".mp4", ".mov", ".avi", ".wav", ".ogg", ".webm", ".flac",
   ".exe", ".dll", ".so", ".dylib", ".bin", ".class", ".pyc", ".o", ".a", ".lib", ".pdb",
-  ".sqlite", ".db", ".mdb", ".parquet", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt",
+  // .sqlite, .db and .mdb were listed here until M-0; they are never read now,
+  // so the one list in shared/types/neverRead.ts leaves them out instead.
+  ".parquet", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt",
 ]);
 
 /** Words too common in a title to say anything about a file name. */
@@ -75,9 +78,13 @@ function depthOf(path: string): number {
   return path.split("/").length - 1;
 }
 
-/** Whether a path is left out of the list (and out of the candidates). */
+/**
+ * Whether a path is left out of the list (and out of the candidates). A
+ * never-read path (M-0) is never offered to a model, even when a caller hands
+ * this module a list that skipped the GitService filter.
+ */
 export function isUnlistedPath(path: string): boolean {
-  return BINARY_EXT.has(extOf(path)) || excludedFromFileList(path) !== null;
+  return neverReadPath(path) !== null || BINARY_EXT.has(extOf(path)) || excludedFromFileList(path) !== null;
 }
 
 /** The words of a title worth matching a file name against. */

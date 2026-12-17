@@ -12,7 +12,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db, suggestionFilesTable } from "@workspace/db";
 import type { DiffHunk } from "../../../../shared/types/codeSuggestion.js";
-import { checkAddedLines, isEnvFile, type CheckedFile, type SecretsCheck } from "./secretsCheck.js";
+import { checkAddedLines, isNeverReadFile, type CheckedFile, type SecretsCheck } from "./secretsCheck.js";
 
 export type RunSecrets =
   | { status: "not_committed" }
@@ -26,7 +26,7 @@ export async function secretsForRun(run: { committedSuggestionId: number | null 
     .from(suggestionFilesTable)
     .where(eq(suggestionFilesTable.suggestionId, suggestionId))
     .orderBy(asc(suggestionFilesTable.seq));
-  const readable = heads.filter((h) => !isEnvFile(h.filePath) && h.op !== "delete").map((h) => h.id);
+  const readable = heads.filter((h) => !isNeverReadFile(h.filePath) && h.op !== "delete").map((h) => h.id);
   const bodies = readable.length
     ? await db
         .select({ id: suggestionFilesTable.id, content: suggestionFilesTable.content, diff: suggestionFilesTable.diff })

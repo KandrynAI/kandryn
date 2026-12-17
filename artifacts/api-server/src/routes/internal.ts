@@ -20,6 +20,8 @@ import { backfillEncryption } from "../services/configService.js";
 import { logger } from "../lib/logger.js";
 import { NOT_BEING_DELETED_SQL } from "../services/projectDelete.js";
 import { dispatchDependencyMatches } from "../services/dependencyMatchService.js";
+import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
+import { readableGraph } from "../../../../shared/types/neverReadLists.js";
 
 const router: IRouter = Router();
 
@@ -566,11 +568,14 @@ router.post("/internal/graphify-callback", async (req: Request, res: Response): 
     return;
   }
 
-  const nodeCount = Array.isArray(graph.nodes) ? graph.nodes.length : 0;
+  // Never-read files are removed before extraction in the indexing service;
+  // this drops any that a service without that step still sent (M-0).
+  const kept = readableGraph(graph as unknown as GraphifyGraph) as unknown as { nodes?: unknown[] };
+  const nodeCount = Array.isArray(kept.nodes) ? kept.nodes.length : 0;
   await db
     .update(repositoriesTable)
     .set({
-      graphJson: graph as typeof repositoriesTable.$inferInsert.graphJson,
+      graphJson: kept as typeof repositoriesTable.$inferInsert.graphJson,
       graphBuiltAt: new Date(),
       graphNodeCount: nodeCount,
       graphStatus: "succeeded",

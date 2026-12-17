@@ -155,6 +155,8 @@ export interface InventorySource {
   defaultBranchSha(): Promise<string>;
   tree(): Promise<{ paths: string[]; truncated: boolean }>;
   readFile(path: string): Promise<FileRead>;
+  /** The never-read counts of the tree just fetched (M-0); absent in tests that do not care. */
+  neverReadSummary?(): { total: number; kinds: Array<{ kind: string; count: number }>; countedAt: string } | null;
 }
 
 /**
@@ -177,6 +179,7 @@ async function gitSource(repo: ClaimedRepo): Promise<InventorySource> {
     defaultBranchSha: () => git.defaultBranchSha(),
     tree: () => git.fetchFileTree(),
     readFile: (p) => git.readFile(p),
+    neverReadSummary: () => git.neverReadSummary(),
   };
 }
 
@@ -273,6 +276,16 @@ export async function readClaimedRepository(
          SET stack_profile = stack_profile || jsonb_build_object('versions', ${JSON.stringify(versions)}::jsonb)
        WHERE id = ${repo.id} AND user_id = ${repo.userId}
          AND jsonb_typeof(stack_profile) = 'object'`);
+
+    // How many files the read did not see because they are never read (M-0):
+    // kinds and counts only, for the repository page.
+    const neverRead = source.neverReadSummary?.() ?? null;
+    if (neverRead) {
+      await db
+        .update(repositoriesTable)
+        .set({ neverReadSummary: neverRead })
+        .where(and(eq(repositoriesTable.id, repo.id), eq(repositoriesTable.userId, repo.userId)));
+    }
 
     const pruned = await pruneSnapshots(repo.id, repo.userId);
     logger.info(

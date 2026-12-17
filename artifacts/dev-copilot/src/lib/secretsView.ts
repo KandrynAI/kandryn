@@ -36,10 +36,10 @@ export type SecretsView =
     };
 
 /** One line per file the check did not read, and why. */
-function notCheckedLine(n: { filePath: string; reason: 'env_file' | 'no_diff' }): string {
-  return n.reason === 'env_file'
-    ? `Not checked: ${n.filePath}. Files named .env are never read.`
-    : `Not checked: ${n.filePath}. The change was stored without its line-by-line diff.`;
+function notCheckedLine(n: { filePath: string; reason: 'env_file' | 'never_read' | 'no_diff' }): string {
+  if (n.reason === 'env_file') return `Not checked: ${n.filePath}. Files named .env are never read.`;
+  if (n.reason === 'never_read') return `Not checked: ${n.filePath}. Kandryn never reads this kind of file.`;
+  return `Not checked: ${n.filePath}. The change was stored without its line-by-line diff.`;
 }
 
 /**

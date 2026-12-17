@@ -31,6 +31,8 @@ export const AUDIT_ACTIONS = [
   // A workspace's edition (ED-1), changed by Kandryn's operator with
   // scripts/set-edition, never from the app. Both editions are safe to record.
   'workspace.edition_changed',
+  // M-0: a registered named reader opened never-read files (name and count only).
+  'never_read.reader_used',
   'workspace_personal_credentials.changed',
 
   // Projects

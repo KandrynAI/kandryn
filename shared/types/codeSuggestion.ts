@@ -55,6 +55,11 @@ export interface ApplyDetail {
   chosenPath?: string;
   /** Path repair: the real paths offered, in the order they were offered. */
   pathCandidates?: string[];
+  /**
+   * The file is never read (M-0): its path or its text matched a never-read
+   * rule, so the change was refused for this file. The kind only, never content.
+   */
+  neverRead?: 'global_export' | 'transport' | 'database' | 'health_message' | 'environment';
 }
 
 /** A search/replace hunk for an `edit` operation (Phase 1). */

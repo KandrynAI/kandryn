@@ -153,3 +153,19 @@ test("c: an edit committed as stored is not reported as re-applied", async () =>
   assert.ok(r.ok);
   assert.deepEqual(r.reapplied, []);
 });
+
+test("M-0: a stored suggestion naming a never-read file is refused whole, before any read or write", async () => {
+  const { git, writes, readsAt } = fakeRepo({ h1: { "a.ts": "one\n" } }, ["h1"]);
+  const r = await commitAtHead(
+    git,
+    [
+      { op: "create", filePath: "src/ok.ts", content: "ok" },
+      { op: "edit", filePath: "config/.env.production", content: "X=1", hunks: [{ search: "X=0", replace: "X=1" }], sourceBlobSha: "old" },
+    ],
+    params,
+  );
+  assert.equal(r.ok === false && r.code, "commit_never_read");
+  assert.equal(r.ok === false && "path" in r && r.path, "config/.env.production");
+  assert.deepEqual(writes, []);
+  assert.deepEqual(readsAt, []);
+});

@@ -3,8 +3,9 @@
  * lines a change ADDS. Pure, so it can be tested without a database.
  *
  * What it never does, by construction:
- * - read a file whose name starts with ".env" (the caller drops those paths
- *   before any content is loaded, and `isEnvFile` is the one rule);
+ * - read a never-read file (M-0), ".env*" among them: the caller drops those
+ *   paths before any content is loaded, and shared/types/neverRead.ts is the
+ *   one rule;
  * - look at a whole file: only added lines, from the stored diff (a created
  *   file's lines are all added);
  * - keep, return or log what it matched. A result is the file, the line and
@@ -18,6 +19,7 @@
  * pattern match is "possible", never proof: the screen says so.
  */
 import type { DiffHunk } from "../../../../shared/types/codeSuggestion.js";
+import { neverReadPath } from "../../../../shared/types/neverRead.js";
 
 export type SecretKind =
   | "private_key"
@@ -35,7 +37,7 @@ export interface SecretResult {
   line: number;
 }
 
-export type NotCheckedReason = "env_file" | "no_diff";
+export type NotCheckedReason = "env_file" | "never_read" | "no_diff";
 
 export interface SecretsCheck {
   results: SecretResult[];
@@ -45,10 +47,14 @@ export interface SecretsCheck {
   notChecked: Array<{ filePath: string; reason: NotCheckedReason }>;
 }
 
-/** A file the check must never read: any name starting with ".env". */
+/** A file the check must never read: an environment file, by the one rule (M-0). */
 export function isEnvFile(path: string): boolean {
-  const name = path.split(/[\\/]/).pop() ?? path;
-  return /^\.env/i.test(name);
+  return neverReadPath(path) === "environment";
+}
+
+/** Any never-read file (M-0), environment files included. */
+export function isNeverReadFile(path: string): boolean {
+  return neverReadPath(path) !== null;
 }
 
 interface Pattern {
@@ -148,8 +154,8 @@ export function checkAddedLines(files: readonly CheckedFile[]): SecretsCheck {
   const notChecked: SecretsCheck["notChecked"] = [];
   let filesChecked = 0;
   for (const f of files) {
-    if (isEnvFile(f.filePath)) {
-      notChecked.push({ filePath: f.filePath, reason: "env_file" });
+    if (isNeverReadFile(f.filePath)) {
+      notChecked.push({ filePath: f.filePath, reason: isEnvFile(f.filePath) ? "env_file" : "never_read" });
       continue;
     }
     if (f.op === "delete") continue;

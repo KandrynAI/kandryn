@@ -8,6 +8,7 @@ import { isGraphServable } from "./graphUsability.js";
 import { extractUiStyle } from "./uiStyle/extractor.js";
 import { touchesStyling } from "./uiStyle/styleGuide.js";
 import { logger } from "../lib/logger.js";
+import { readableGraph } from "../../../../shared/types/neverReadLists.js";
 
 /**
  * The database half of the UI style profile (0042): claiming work, running an
@@ -177,7 +178,7 @@ export async function runExtraction(row: UiStyleProfile): Promise<UiStyleProfile
 
     const graph =
       isGraphServable(repo.graphStatus, repo.graphBuiltAt) && repo.graphJson
-        ? (repo.graphJson as unknown as GraphifyGraph)
+        ? readableGraph(repo.graphJson as unknown as GraphifyGraph)
         : null;
 
     const result = await extractUiStyle({

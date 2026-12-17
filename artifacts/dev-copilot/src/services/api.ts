@@ -42,6 +42,8 @@ export interface Repository {
   createdAt: string;
   /** What the viewer may do (TA-1). Present on GET /repositories/:id only. */
   capabilities?: RepositoryCapabilities;
+  /** Files Kandryn never reads, kinds and counts only (M-0). GET /repositories/:id only; null shows nothing. */
+  neverRead?: { total: number; kinds: Array<{ kind: string; count: number }> } | null;
 }
 
 export interface DiffLine {
@@ -2699,7 +2701,7 @@ export type RunSecrets =
       status: 'checked';
       results: SecretResult[];
       filesChecked: number;
-      notChecked: Array<{ filePath: string; reason: 'env_file' | 'no_diff' }>;
+      notChecked: Array<{ filePath: string; reason: 'env_file' | 'never_read' | 'no_diff' }>;
     }
   | { status: 'failed'; failure: { code: string; sentence: string; action: string }; reference: string };
 

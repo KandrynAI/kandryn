@@ -12,6 +12,7 @@ import {
   sortSources,
   uploadableCount,
   validateFile,
+  NEVER_READ_UPLOAD_MESSAGE,
   type QueueItem,
 } from "./knowledgeQueue.ts";
 
@@ -198,4 +199,13 @@ test("display helpers keep a long name identifiable", () => {
   const long = displayFileName(`${"a".repeat(60)}.docx`, 24);
   assert.ok(long.endsWith(".docx"), long);
   assert.ok(long.length <= 24, `${long.length}`);
+});
+
+test("M-0: a never-read kind is refused in the server's words, a near miss is not", () => {
+  const ctx = { queuedNames: [], existingCount: 0, acceptedSoFar: 0 };
+  for (const name of ["DPT.zwr", "patch.KID", "mumps.dat", "app.sqlite", "adt.hl7", ".env.md", "backup.bak"]) {
+    assert.equal(validateFile(f(name), ctx), NEVER_READ_UPLOAD_MESSAGE, name);
+  }
+  assert.equal(validateFile(f("Packages.csv"), ctx), null);
+  assert.equal(validateFile(f("database-design.md"), ctx), null);
 });

@@ -69,6 +69,7 @@ import type { StackProfile } from "../stack/detector.js";
 import { createRunEmitter, NULL_EMITTER, type RunEventEmitter } from "./runEvents.js";
 import { failureReason } from "./runEventCore.js";
 import { logger } from "../lib/logger.js";
+import { readableGraph } from "../../../../shared/types/neverReadLists.js";
 
 export class RunError extends Error {
   constructor(
@@ -559,7 +560,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       // keywords.
       const graph =
         repo.graphJson && isGraphServable(repo.graphStatus, repo.graphBuiltAt)
-          ? (repo.graphJson as unknown as GraphifyGraph)
+          ? readableGraph(repo.graphJson as unknown as GraphifyGraph)
           : null;
       const ctx = await git.fetchFileContextWithGraph(String(workItem.id), keywords, stack, graph);
       codeContext = ctx.context;
@@ -736,7 +737,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           stack,
           tree,
           treeTruncated: repoTree.truncated,
-          graph: repo.graphJson as unknown as GraphifyGraph | null,
+          graph: readableGraph(repo.graphJson as unknown as GraphifyGraph | null),
           graphStatus: repo.graphStatus,
           graphBuiltAt: repo.graphBuiltAt,
           contextPack: contextPack.text || null,

@@ -10,6 +10,8 @@ from pydantic import BaseModel
 import git
 import httpx
 
+from never_read import remove_never_read
+
 app = FastAPI(title="Kandryn Graphify Service")
 
 # Simple auth — Kandryn API sends this header
@@ -77,6 +79,10 @@ async def _index_and_callback(
         )
         tmpdir = tempfile.mkdtemp(prefix="bm_graph_")
         git.Repo.clone_from(auth_url, tmpdir, depth=1)
+
+        # Never-read files (M-0) leave the checkout before graphify sees it,
+        # so they are never parsed, put in the graph or sent back.
+        remove_never_read(tmpdir)
 
         # Run graphify — code only, no HTML (smaller output)
         proc = await asyncio.create_subprocess_exec(

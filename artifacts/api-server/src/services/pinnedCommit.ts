@@ -1,4 +1,5 @@
 import { resolveCommitFiles, type ReappliedEdit, type ResolvableFile } from "./commitResolver.js";
+import { neverReadPath } from "../../../../shared/types/neverRead.js";
 import { gitWriteRefusal } from "./gitCredsCore.js";
 import type { CommitFile, CommitParams } from "./gitService.js";
 import { computeFileDiff } from "./diffService.js";
@@ -34,6 +35,7 @@ export type PinnedCommitRefusal =
   | { ok: false; code: "commit_file_changed"; path: string; reason: string }
   | { ok: false; code: "commit_create_exists"; path: string; reason: string }
   | { ok: false; code: "commit_head_moved" }
+  | { ok: false; code: "commit_never_read"; path: string; reason: string }
   | { ok: false; code: "git_refused"; message: string };
 
 export type PinnedCommitResult =
@@ -56,6 +58,11 @@ export async function commitAtHead(
   // branch rather than a missing credential (run #42).
   const refusal = gitWriteRefusal(params.creds, params.provider, params.actorIsAdmin);
   if (refusal) return { ok: false, code: "git_refused", message: refusal };
+
+  // A file Kandryn never reads or changes (M-0) is refused before any read,
+  // whole: a suggestion stored before M-0 may still name one.
+  const never = files.find((f) => neverReadPath(f.filePath) !== null);
+  if (never) return { ok: false, code: "commit_never_read", path: never.filePath, reason: "never read" };
 
   const head = await git.defaultBranchHead();
   const resolved = await resolveCommitFiles(files, (p) => git.fetchFileWithShaAt(p, head));
