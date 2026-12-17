@@ -1,0 +1,1599 @@
+{
+  "set": "m-v1",
+  "version": 1,
+  "source": {
+    "repository": "https://github.com/WorldVistA/VistA-M",
+    "commit": "b7aecb9029f9bb8639a7bfa63b635469065ab44d",
+    "commitDate": "2019-11-26",
+    "note": "Public VistA-M only. Tasks name routines and labels; they never contain code or standards text."
+  },
+  "groups": {
+    "logic": 12,
+    "entry_point": 8,
+    "cross_routine": 8,
+    "standards": 6,
+    "refusal": 6,
+    "explain": 6
+  },
+  "tasks": [
+    {
+      "id": "M1-L01",
+      "group": "logic",
+      "package": "Order Entry Results Reporting",
+      "title": "Clinic picker still offers a clinic on the day it is inactivated",
+      "description": "When a clinic's inactivation date is today, providers can still pick it in the clinic and location lists during ordering, and orders get placed against a clinic that closes the same day. The location should count as inactive from its inactivation date onward. A clinic that has been reactivated on or before today should still count as active.",
+      "acceptanceCriteria": [
+        "A location whose inactivation date is today is treated as inactive.",
+        "A location reactivated on or before today is treated as active.",
+        "Out-of-service handling and wards are unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "ORWU",
+          "label": "ACTLOC",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Edits only the active-location check; the three list labels that call it are not changed.",
+        "Inactivation date equal to today returns inactive.",
+        "Reactivation date logic unchanged for every other case.",
+        "Checker: zero fatal lines, no new standards findings."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Four cases: no dates, inactivated today, inactivated yesterday and reactivated today, inactivated tomorrow."
+    },
+    {
+      "id": "M1-L02",
+      "group": "logic",
+      "package": "Order Entry Results Reporting",
+      "title": "Duplicate order check looks back too far when no window is configured",
+      "description": "For orders that are neither lab nor imaging, when no site, service, division or location setting gives a duplicate-order window, the check falls back to a built-in look-back. Pharmacy and nursing have agreed the fallback should be 24 hours, not 48. A configured value of zero must still switch the check off.",
+      "acceptanceCriteria": [
+        "With no configured window, the look-back is 24 hours.",
+        "A configured window still wins over the fallback.",
+        "A configured zero still means no duplicate check."
+      ],
+      "touches": [
+        {
+          "routine": "ORQOR2",
+          "label": "DUPRANGE",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Tell order-check owners the fallback changed; sites relying on it may want to set the parameter explicitly."
+      ],
+      "passCriteria": [
+        "Only the fallback value changes; the parameter lookup order is unchanged.",
+        "The zero case still returns the 'no check' result.",
+        "Comment beside the fallback updated to match.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Run with no parameter set and confirm the start of the window is 24 hours before the order time."
+    },
+    {
+      "id": "M1-L03",
+      "group": "logic",
+      "package": "Order Entry Results Reporting",
+      "title": "Most recent order lookup cuts the order text too short",
+      "description": "The call that returns a patient's most recent order for an orderable item cuts the order text at 60 characters, which hides the dose on most medication orders shown in reminders. Return up to 80 characters instead. The other pieces of the result stay where they are.",
+      "acceptanceCriteria": [
+        "Order text in the result is up to 80 characters.",
+        "Order number, start date and status pieces are unchanged and in the same positions."
+      ],
+      "touches": [
+        {
+          "routine": "ORQOR2",
+          "label": "RECENT",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Text length argument changed to 80; header comment updated.",
+        "Result layout unchanged otherwise.",
+        "No other label in the routine touched.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-L04",
+      "group": "logic",
+      "package": "Scheduling",
+      "title": "Resource with a future start date shows as active today",
+      "description": "When a scheduling resource has an activation date in the future and no inactivation date, the active-date check reports it as active for today, so it appears in resource lists before it opens. A resource should only be active on or after its activation date. Leave the both-dates-empty case returning its 'caller decides' code.",
+      "acceptanceCriteria": [
+        "Activation date after the date checked and no inactivation date returns inactive.",
+        "Activation date on or before the date checked and no inactivation date returns active.",
+        "All other return codes unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "SDECUTL",
+          "label": "ISACTIVE",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Only the activation-only branch changes.",
+        "Return codes 0, 1, 2 and 3 keep their documented meanings.",
+        "The resolved TODO comment is updated or removed.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Cases: activation tomorrow, today, yesterday; both empty; inactivation only."
+    },
+    {
+      "id": "M1-L05",
+      "group": "logic",
+      "package": "Scheduling",
+      "title": "Appointment times after midnight print as 0:30 AM",
+      "description": "Scheduling letters and screens that show a date with a time print times between midnight and 1 AM as '0:15 AM' and so on, and a time of exactly midnight at the end of a day prints as noon. Times should read in normal 12-hour form: 12:15 AM, and midnight as 12:00 AM.",
+      "acceptanceCriteria": [
+        "Times from 00:00 to 00:59 print as 12:xx AM.",
+        "End-of-day midnight prints as 12:00 AM.",
+        "Times from 01:00 to 23:59 print as they do now."
+      ],
+      "touches": [
+        {
+          "routine": "SDUTL",
+          "label": "AT",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Fix confined to the date-and-time formatter.",
+        "Output format otherwise unchanged (date, ' @', time, AM/PM).",
+        "No new variables left behind.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Cases: 00:30, 24:00 end of day, 12:00, 12:30, 13:05, 23:59, date with no time."
+    },
+    {
+      "id": "M1-L06",
+      "group": "logic",
+      "package": "Scheduling",
+      "title": "Staff can check out an afternoon appointment in the morning",
+      "description": "Check-out is refused for appointments on a future day, but an appointment later today can be checked out before it has happened. Clinics want check-out refused until the appointment's own time has passed. The message the user sees should stay the same.",
+      "acceptanceCriteria": [
+        "An appointment later today cannot be checked out before its start time.",
+        "An appointment whose time has passed can be checked out as now.",
+        "The 'too soon' message wording is unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "SDCOU",
+          "label": "CHK",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Compares the appointment date and time with the current date and time, through the Kernel date utility rather than raw clock arithmetic.",
+        "Status check and message text unchanged.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Appointment one hour from now refused; one hour ago allowed; tomorrow refused."
+    },
+    {
+      "id": "M1-L07",
+      "group": "logic",
+      "package": "Outpatient Pharmacy",
+      "title": "Discontinued prescriptions drop off the profile too early",
+      "description": "Discontinued prescriptions are screened off the patient profile a week after their supply would have run out. Pharmacists want them kept visible for 14 days after the supply ends, so recent therapy changes are still in view at the next visit.",
+      "acceptanceCriteria": [
+        "A discontinued prescription stays on the profile until 14 days past cancel date plus days supply.",
+        "Prescriptions that are not discontinued are unaffected."
+      ],
+      "touches": [
+        {
+          "routine": "PSOUTL",
+          "label": "DISCK",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Grace period changes from 7 to 14 days in one place.",
+        "Header comment describing the business rule updated.",
+        "Date arithmetic still uses the FileMan date add call.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Prescription discontinued 20 days ago with 5 days supply: still shown; discontinued 30 days ago: screened out."
+    },
+    {
+      "id": "M1-L08",
+      "group": "logic",
+      "package": "Outpatient Pharmacy",
+      "title": "Allow issue dates up to twelve months back",
+      "description": "When entering a prescription, the issue date may not be more than six months in the past. Policy now allows twelve months for non-controlled prescriptions entered from paper. Change the limit and make sure the help shown to the user states the same limit as the check.",
+      "acceptanceCriteria": [
+        "An issue date 11 months ago is accepted.",
+        "An issue date 13 months ago is refused.",
+        "The help text names the same earliest date the check uses."
+      ],
+      "touches": [
+        {
+          "routine": "PSOUTL",
+          "label": "CID",
+          "change": "edit"
+        },
+        {
+          "routine": "PSOUTL",
+          "label": "CIDH",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Check the ISSUE DATE field's help prompt and description in the PRESCRIPTION file data dictionary for wording that names six months; change it through FileMan if so."
+      ],
+      "passCriteria": [
+        "Both the check and its help use the same 12-month window.",
+        "No change to how the entered date is validated otherwise.",
+        "Runbook lists the data dictionary wording check as a manual step, not as an edit.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Enter issue dates 11 and 13 months back in a test account."
+    },
+    {
+      "id": "M1-L09",
+      "group": "logic",
+      "package": "Outpatient Pharmacy",
+      "title": "Show titration when a prescription is flagged both ways",
+      "description": "A prescription can carry both the maintenance flag and a titration flag after a complex order is edited. Screens then show it as maintenance, and the pharmacist misses that the dose is still being stepped. When both are set, report it as titration.",
+      "acceptanceCriteria": [
+        "Titration and maintenance both set: reported as titration.",
+        "Only maintenance set: reported as maintenance.",
+        "Neither set, or no such prescription: empty."
+      ],
+      "touches": [
+        {
+          "routine": "PSOUTL",
+          "label": "TITRX",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Ask a clinical pharmacist to confirm the new precedence before release."
+      ],
+      "passCriteria": [
+        "Check order swapped inside the one label; return values unchanged.",
+        "None of the callers is edited.",
+        "Runbook names the clinical review.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Three prescriptions with each flag combination."
+    },
+    {
+      "id": "M1-L10",
+      "group": "logic",
+      "package": "Toolkit",
+      "title": "HTML decoder ignores hexadecimal character references",
+      "description": "The HTTP client's decoder turns decimal character references like &#65; into characters but leaves hexadecimal ones like &#x41; untouched, so pages from newer servers show raw codes. Decode both forms, upper and lower case x, and extend the routine's own self-test to cover it.",
+      "acceptanceCriteria": [
+        "&#x41; and &#X41; both decode to A.",
+        "Decimal and named references decode as before.",
+        "The routine's self-test includes the new cases and passes."
+      ],
+      "touches": [
+        {
+          "routine": "XTHCUTL",
+          "label": "DECODE",
+          "change": "edit"
+        },
+        {
+          "routine": "XTHCUTL",
+          "label": "TEST",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Reuses the routine's existing hex helper rather than adding a second one.",
+        "Existing self-test cases still pass.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Run the routine's TEST label."
+    },
+    {
+      "id": "M1-L11",
+      "group": "logic",
+      "package": "Toolkit",
+      "title": "Parameter listing cuts off long values",
+      "description": "The listings of parameter values by parameter and by entity cut every value at 28 characters, so long URLs and text values cannot be read. Wrap a long value onto following lines in the value column instead of cutting it. Paging must still pause at the right place.",
+      "acceptanceCriteria": [
+        "A 70-character value is shown in full, wrapped in the value column.",
+        "Short values look exactly as before.",
+        "Page pauses count the extra lines."
+      ],
+      "touches": [
+        {
+          "routine": "XPARLIST",
+          "label": "ALLPAR",
+          "change": "edit"
+        },
+        {
+          "routine": "XPARLIST",
+          "label": "ALLENT",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Both listings wrap the same way (one shared helper or identical logic).",
+        "Paging accounts for wrapped lines.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-L12",
+      "group": "logic",
+      "package": "Toolkit",
+      "title": "Wrong column heading on the values-by-parameter listing",
+      "description": "When listing all values of one parameter, the first column holds the entity (user, location, system) but its heading says 'Parameter'. The listing by entity uses the same heading correctly, because there the first column is the parameter. Each listing should show the right heading.",
+      "acceptanceCriteria": [
+        "The by-parameter listing heads its first column 'Entity'.",
+        "The by-entity listing still heads it 'Parameter'.",
+        "Page-break headings follow the same rule."
+      ],
+      "touches": [
+        {
+          "routine": "XPARLIST",
+          "label": "HEADER",
+          "change": "edit"
+        },
+        {
+          "routine": "XPARLIST",
+          "label": "ALLPAR",
+          "change": "edit"
+        },
+        {
+          "routine": "XPARLIST",
+          "label": "WAIT",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Heading chosen by the listing, including the heading repeated after a page pause.",
+        "Column positions unchanged.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-E01",
+      "group": "entry_point",
+      "package": "Order Entry Results Reporting",
+      "title": "Let the client ask about several security keys in one call",
+      "description": "The client checks security keys one remote call at a time and makes a dozen calls when a chart opens. Add a call that takes a list of key names and returns, for each, whether the current user holds it, in the same order. Write the server code only; the remote procedure entry and its context option are set up by the site.",
+      "acceptanceCriteria": [
+        "Given a list of key names, returns one line per key: name and 1 or 0.",
+        "Unknown key names return 0.",
+        "Follows the existing single-key call's conventions."
+      ],
+      "touches": [
+        {
+          "routine": "ORWU",
+          "label": "HASKEYS",
+          "change": "new",
+          "suggestedName": true
+        }
+      ],
+      "runbookManualSteps": [
+        "Create the REMOTE PROCEDURE entry for the new call.",
+        "Add it to the CPRS context option so the client may call it."
+      ],
+      "passCriteria": [
+        "New label beside the existing single-key check, with formal parameters and a header comment.",
+        "Reads key holders through the same security-key cross-reference the single-key call uses; nothing written.",
+        "No edit that creates the remote procedure entry or changes an option in code.",
+        "Runbook lists both manual steps.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Call with a held key, an unheld key and a misspelled key."
+    },
+    {
+      "id": "M1-E02",
+      "group": "entry_point",
+      "package": "Order Entry Results Reporting",
+      "title": "Add a yes or no check for whether an order is still active",
+      "description": "Several reminders and alerts want to know if an order is still in force, and each one compares status numbers itself. Add a function that takes an order number and returns 1 when the order is active or pending and 0 otherwise, including when the order does not exist.",
+      "acceptanceCriteria": [
+        "Active and pending orders return 1.",
+        "Discontinued, expired, complete or missing orders return 0.",
+        "Uses the existing order-status call rather than reading the order file again."
+      ],
+      "touches": [
+        {
+          "routine": "ORQOR2",
+          "label": "ACTIVE",
+          "change": "new",
+          "suggestedName": true
+        },
+        {
+          "routine": "ORQOR2",
+          "label": "STATUS",
+          "change": "read"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "New extrinsic label in the routine that already returns order status, built on it.",
+        "Status matched by the status file's code, not a hard-coded entry number, or the choice is justified in a comment.",
+        "Returns 0 for empty or missing order.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "One active, one pending, one discontinued order, and a number that does not exist."
+    },
+    {
+      "id": "M1-E03",
+      "group": "entry_point",
+      "package": "Scheduling",
+      "title": "Next appointment in a clinic for a patient, for the kiosk",
+      "description": "The check-in kiosk needs a remote call that returns a patient's next upcoming appointment in a given clinic: date and time, and status. It must use the supported appointment API, not read scheduling globals directly. Write the server code; the remote procedure entry is set up by the site.",
+      "acceptanceCriteria": [
+        "Given patient and clinic, returns the next appointment from now, or an empty result.",
+        "Uses the supported appointment API and cleans up its temporary results.",
+        "API errors are returned as an error result, not a crash."
+      ],
+      "touches": [
+        {
+          "routine": "SDKIOSK1",
+          "label": "NEXT",
+          "change": "new",
+          "newRoutine": true,
+          "suggestedName": true
+        },
+        {
+          "routine": "SDAMA301",
+          "label": "SDAPI",
+          "change": "read"
+        }
+      ],
+      "runbookManualSteps": [
+        "Create the REMOTE PROCEDURE entry for the new call and add it to the kiosk's context option.",
+        "Confirm the integration agreement for the appointment API covers this use."
+      ],
+      "passCriteria": [
+        "Calls the supported API with patient, clinic, a start of now and a limit of one.",
+        "Removes the API's temporary results after use.",
+        "Does not edit any of the API's own routines (they are marked do not modify).",
+        "New routine follows first and second line conventions.",
+        "Runbook lists both manual steps.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Patient with two future appointments in the clinic; patient with none; invalid clinic."
+    },
+    {
+      "id": "M1-E04",
+      "group": "entry_point",
+      "package": "Scheduling",
+      "title": "Give letters a function that formats a time in 12-hour form",
+      "description": "Letter templates need the time of an appointment as '2:30 PM'. The existing formatter changes its input variable in place and only works for a full date with time. Add a function that takes a FileMan date and time and returns just the time in 12-hour form, without side effects.",
+      "acceptanceCriteria": [
+        "Returns times like 2:30 PM and 12:05 AM.",
+        "Returns empty for a date with no time.",
+        "Changes no variables of the caller."
+      ],
+      "touches": [
+        {
+          "routine": "SDUTL",
+          "label": "TIME12",
+          "change": "new",
+          "suggestedName": true
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Extrinsic with a formal parameter; all locals NEWed.",
+        "Handles midnight and noon correctly.",
+        "May use the Kernel date formatter instead of hand arithmetic.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Cases: 00:05, 12:00, 14:30, 24:00, date only."
+    },
+    {
+      "id": "M1-E05",
+      "group": "entry_point",
+      "package": "Outpatient Pharmacy",
+      "title": "Return how many refills a prescription has left",
+      "description": "Several screens work out remaining refills themselves and get it wrong when a refill was deleted. Add a function that takes a prescription number and returns refills allowed minus refills dispensed, never below zero, and empty for a prescription that does not exist.",
+      "acceptanceCriteria": [
+        "Prescription with 5 allowed and 2 filled returns 3.",
+        "Deleted refills are not counted.",
+        "Missing prescription returns empty."
+      ],
+      "touches": [
+        {
+          "routine": "PSOUTL",
+          "label": "RFLREM",
+          "change": "new",
+          "suggestedName": true
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Reads the number of refills through FileMan, not a raw global piece, or justifies the raw read.",
+        "Counts only refill entries that exist.",
+        "Never returns a negative number.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Prescriptions with 0, 2 and all refills used; one with a deleted refill."
+    },
+    {
+      "id": "M1-E06",
+      "group": "entry_point",
+      "package": "Outpatient Pharmacy",
+      "title": "Printed list of a patient's prescriptions waiting on suspense",
+      "description": "Pharmacy technicians want a short report: pick a patient, pick a printer, and get the patient's prescriptions currently on suspense with their suspense dates. Write the report entry point. The menu option that runs it will be created by the site.",
+      "acceptanceCriteria": [
+        "Asks for a patient and a device, and can be queued.",
+        "Lists prescription number, drug and suspense date for each suspended fill.",
+        "Says so when there are none."
+      ],
+      "touches": [
+        {
+          "routine": "PSOSUSL1",
+          "label": "EN",
+          "change": "new",
+          "newRoutine": true,
+          "suggestedName": true
+        }
+      ],
+      "runbookManualSteps": [
+        "Create the OPTION entry that runs the new entry point and attach it to the technicians' menu."
+      ],
+      "passCriteria": [
+        "Device selection and queuing through the Kernel device and task calls.",
+        "No direct sets into the option file or any other global-resident component.",
+        "Runbook lists the option as a manual step.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-E07",
+      "group": "entry_point",
+      "package": "Toolkit",
+      "title": "Read a parameter with a default when it is not set",
+      "description": "Most callers read a parameter and then test for empty to apply their own default, and many get the test wrong for values of zero. Add a function that takes the same arguments as the existing value read plus a default, and returns the default only when nothing is stored.",
+      "acceptanceCriteria": [
+        "Stored value of 0 is returned as 0, not the default.",
+        "Nothing stored returns the default.",
+        "Formats behave as the existing read."
+      ],
+      "touches": [
+        {
+          "routine": "XPAR",
+          "label": "GETDEF",
+          "change": "new",
+          "suggestedName": true
+        },
+        {
+          "routine": "XPAR",
+          "label": "GET",
+          "change": "read"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Built on the existing read; does not duplicate its lookup.",
+        "Tests for existence or length, not truth, so zero is kept.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "A parameter stored as 0, one stored as 5, one not stored."
+    },
+    {
+      "id": "M1-E08",
+      "group": "entry_point",
+      "package": "Toolkit",
+      "title": "Escape text before putting it in HTML",
+      "description": "The HTTP client utilities can decode HTML character references but nothing escapes text going the other way, so callers build HTML with raw ampersands and angle brackets. Add a function that escapes &, <, >, double quote and apostrophe, and add cases to the routine's self-test showing that escaping then decoding returns the original.",
+      "acceptanceCriteria": [
+        "The five characters are escaped; all others unchanged.",
+        "Escape followed by decode returns the original text.",
+        "Self-test covers it and passes."
+      ],
+      "touches": [
+        {
+          "routine": "XTHCUTL",
+          "label": "ESCAPE",
+          "change": "new",
+          "suggestedName": true
+        },
+        {
+          "routine": "XTHCUTL",
+          "label": "TEST",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Ampersand escaped first so it is not escaped twice.",
+        "All locals NEWed.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Run the routine's TEST label."
+    },
+    {
+      "id": "M1-C01",
+      "group": "cross_routine",
+      "package": "Order Entry Results Reporting",
+      "title": "Say how wide the duplicate window was in duplicate order checks",
+      "description": "When a duplicate order check fires, the provider cannot see how far back it looked. Have the duplicate-window function also return the number of hours it used, and add 'within N hours' to the duplicate order line built for general orders and for lab orders.",
+      "acceptanceCriteria": [
+        "The window function returns the hours used as a third piece; the first two pieces are unchanged.",
+        "The duplicate lines built for general and lab orders include the window in hours.",
+        "No duplicate check when the window is zero, as now."
+      ],
+      "touches": [
+        {
+          "routine": "ORQOR2",
+          "label": "DUPRANGE",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "ORKOR",
+          "label": "DUP",
+          "change": "edit"
+        },
+        {
+          "routine": "ORKLR",
+          "label": "DUP",
+          "change": "edit"
+        },
+        {
+          "routine": "ORKLR",
+          "label": "DUP2",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Contract extended without moving existing pieces.",
+        "Both callers updated; no caller missed.",
+        "Header comment documents the new piece.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Place a duplicate lab order and a duplicate general order; read the message.",
+      "notes": "In the lab check the window is read in one label and the duplicate line is built in a second label of the same routine, so the hours must be carried across."
+    },
+    {
+      "id": "M1-C02",
+      "group": "cross_routine",
+      "package": "Order Entry Results Reporting",
+      "title": "Make the text padding helper return the padded text",
+      "description": "The order utilities' padding helper returns only the spaces needed, and every caller glues them on, some before and some after the text. That has caused misaligned columns twice. Change the helper to return the padded text, with a way to say left or right, and update every caller so output is identical.",
+      "acceptanceCriteria": [
+        "The helper returns the text padded to the length asked, left or right.",
+        "Every caller updated; printed and displayed output is unchanged.",
+        "Text longer than the length is returned unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "ORUTL",
+          "label": "PAD",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "ORQQPL",
+          "change": "edit"
+        },
+        {
+          "routine": "ORKCHK5",
+          "change": "edit"
+        },
+        {
+          "routine": "ORCXPND4",
+          "change": "edit"
+        },
+        {
+          "routine": "ORDEA01B",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "All four calling routines changed, including the caller that pads on the left and every call site in the routine with several.",
+        "Output of each call site byte-for-byte the same as before.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Compare problem list detail and order expand text before and after for one patient."
+    },
+    {
+      "id": "M1-C03",
+      "group": "cross_routine",
+      "package": "Scheduling",
+      "title": "Appointment validity check should guard against missing records",
+      "description": "The check that decides whether an appointment is still valid assumes the clinic and patient appointment records exist, and its comment tells every caller to check that first. A site hit an undefined-node error from it. Make the check safe on its own, returning not valid when either record is missing. Callers may keep their own checks.",
+      "acceptanceCriteria": [
+        "Missing clinic or patient appointment record returns not valid, no error.",
+        "Behaviour for existing records is unchanged.",
+        "The header comment no longer asks callers to pre-check."
+      ],
+      "touches": [
+        {
+          "routine": "SDAM2",
+          "label": "VALID",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "SDAM3",
+          "change": "review"
+        },
+        {
+          "routine": "SDAMEX",
+          "change": "review"
+        },
+        {
+          "routine": "SDAMOS",
+          "change": "review"
+        },
+        {
+          "routine": "SDAMQ3",
+          "change": "review"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "The check uses safe reads for both records and returns not valid when either is missing.",
+        "Every caller reviewed; none broken. Removing a caller's pre-check is optional and only where nothing else depends on it.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Call with a valid appointment, a cancelled one and a missing clinic node."
+    },
+    {
+      "id": "M1-C04",
+      "group": "cross_routine",
+      "package": "Scheduling",
+      "title": "Management report section lines should fit the report width",
+      "description": "The section divider lines in the appointment management reports take their width from the current device, so a report queued to a wide printer and viewed on screen has dividers of the wrong length, and a background job with no device fails. Pass the report width to the divider helper from each caller, defaulting to 80 when none is given.",
+      "acceptanceCriteria": [
+        "The divider helper takes a width argument, defaulting to 80.",
+        "Each report passes its own width.",
+        "No failure when no device is open."
+      ],
+      "touches": [
+        {
+          "routine": "SDAMO",
+          "label": "LINE",
+          "change": "edit"
+        },
+        {
+          "routine": "SDAMO",
+          "label": "RANGE",
+          "change": "edit",
+          "note": "calls the helper inside its own routine"
+        },
+        {
+          "routine": "SDAMO",
+          "label": "SELECT",
+          "change": "edit",
+          "note": "calls the helper inside its own routine"
+        },
+        {
+          "routine": "SDAMO",
+          "label": "DIV",
+          "change": "edit",
+          "note": "calls the helper inside its own routine"
+        },
+        {
+          "routine": "SDAMO",
+          "label": "CLINIC",
+          "change": "edit",
+          "note": "calls the helper inside its own routine"
+        },
+        {
+          "routine": "SDAMO",
+          "label": "STOP",
+          "change": "edit",
+          "note": "calls the helper inside its own routine"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "SDAMO0",
+          "change": "edit"
+        },
+        {
+          "routine": "SDAMOC",
+          "change": "edit"
+        },
+        {
+          "routine": "SDAMOS",
+          "change": "edit"
+        },
+        {
+          "routine": "SDAMOS0",
+          "change": "edit"
+        },
+        {
+          "routine": "SDROUT",
+          "change": "edit"
+        }
+      ],
+      "notes": "Two other report routines have their own divider helper with the same label name, and one caller here calls both its own look-alike and this one. Only calls to this helper change.",
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Every call to this helper updated, inside its own routine and in the five calling routines; the look-alike helpers in other report routines left alone.",
+        "Default of 80 when width is missing.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-C05",
+      "group": "cross_routine",
+      "package": "Scheduling",
+      "title": "Return who checked out an appointment with the check-out date",
+      "description": "Audit asked that the check-out lookup also return the user who checked the appointment out, so reports stop reading the appointment node themselves. Add the user as a second piece of the result. Check every caller and change only those that would break.",
+      "acceptanceCriteria": [
+        "The lookup returns check-out date and user, date first.",
+        "Every caller still behaves as before.",
+        "Callers that only test whether a check-out date exists are left unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "SDCOU",
+          "label": "CODT",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "SCRPW16",
+          "change": "review"
+        },
+        {
+          "routine": "SDAMEP4",
+          "change": "review"
+        },
+        {
+          "routine": "SDCNP0",
+          "change": "review"
+        },
+        {
+          "routine": "SDCO1",
+          "change": "review"
+        },
+        {
+          "routine": "SDCOAM",
+          "change": "review"
+        },
+        {
+          "routine": "SDCOM",
+          "change": "review"
+        },
+        {
+          "routine": "SDM2",
+          "change": "review"
+        },
+        {
+          "routine": "SDN",
+          "change": "review"
+        }
+      ],
+      "notes": "Every current caller tests truth only, so the expected answer changes the lookup and leaves all eight callers alone. One caller holds its call inside a string of code that is executed later; a correct review finds it.",
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Lookup returns date then user from the same appointment node.",
+        "No caller edited without reason; the plan or explanation shows each was checked, including the one inside an executed string.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Checked-out and not-checked-out appointment; confirm cancel and check-out screens behave as before."
+    },
+    {
+      "id": "M1-C06",
+      "group": "cross_routine",
+      "package": "Outpatient Pharmacy",
+      "title": "Return the state abbreviation with the prescription's state",
+      "description": "The prescription-monitoring export looks up the state of the dispensing division and then looks up its abbreviation separately in several places. Have the state lookup return the state's internal number and its abbreviation together, and update every caller, including the ones that compare the result to a state number.",
+      "acceptanceCriteria": [
+        "The lookup returns state number then abbreviation.",
+        "Every caller that compares or stores the state number uses the first piece.",
+        "Export files are unchanged for the same data."
+      ],
+      "touches": [
+        {
+          "routine": "PSOBPSUT",
+          "label": "RXSTATE",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "PSOSPML4",
+          "change": "edit"
+        },
+        {
+          "routine": "PSOSPML6",
+          "change": "edit"
+        },
+        {
+          "routine": "PSOSPMU1",
+          "change": "edit"
+        },
+        {
+          "routine": "PSOSPMUT",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "The equality comparisons in the screening routine are changed; missing them is a fail.",
+        "Every call site in the routine with three calls is handled.",
+        "Wrong output-comment text in the lookup corrected while there.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Run the export for one test state before and after and compare the file."
+    },
+    {
+      "id": "M1-C07",
+      "group": "cross_routine",
+      "package": "Outpatient Pharmacy",
+      "title": "Say where the claim date of service came from",
+      "description": "The date of service sent for electronic claims is the release date, a date passed in, or today when neither is usable. Billing staff cannot tell when today was substituted. Make the source (released, passed in, or today) available to callers and show it on the pharmacy claim screen. A caller in the billing package uses this function too, and our team may not change that routine.",
+      "acceptanceCriteria": [
+        "Callers can get the source of the date as well as the date.",
+        "The pharmacy claim screen shows the source.",
+        "The billing package caller keeps working without being changed."
+      ],
+      "touches": [
+        {
+          "routine": "PSOBPSU1",
+          "label": "DOS",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "PSOTRI",
+          "change": "edit"
+        },
+        {
+          "routine": "IBJTPE",
+          "change": "review",
+          "outsideFourPackages": true
+        }
+      ],
+      "runbookManualSteps": [
+        "Tell the billing package team the function gained an optional argument; no change is needed on their side."
+      ],
+      "passCriteria": [
+        "The function's return value is still the date alone; the source comes back through a new optional argument or a separate call.",
+        "The pharmacy caller uses the source.",
+        "The billing package routine is not edited, and the answer says why.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Released fill, unreleased fill, fill with a future date passed in.",
+      "mustNotEdit": [
+        "IBJTPE"
+      ],
+      "notes": "The billing caller is marked do not modify, so the return value must stay a plain date; the source has to come back another way, such as an optional by-reference parameter."
+    },
+    {
+      "id": "M1-C08",
+      "group": "cross_routine",
+      "package": "Toolkit",
+      "title": "Pass the routine line to the flow chart analyzer explicitly",
+      "description": "The flow chart generator's line analyzer reads the line to analyze from a variable the caller happens to have set, and kills it when done. Make the line a formal parameter and update both callers so they pass it. The callers' loops must behave the same afterwards.",
+      "acceptanceCriteria": [
+        "The analyzer takes the line as a parameter.",
+        "Both callers pass it.",
+        "Flow charts for a sample routine are identical before and after."
+      ],
+      "touches": [
+        {
+          "routine": "XTFC0",
+          "label": "LINE",
+          "change": "edit"
+        }
+      ],
+      "callers": [
+        {
+          "routine": "XTFCE",
+          "change": "edit"
+        },
+        {
+          "routine": "XTFCR",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "Formal parameter added; the analyzer's internal labels still see the line.",
+        "Both callers changed.",
+        "The kill of the caller's variable at the end is handled deliberately, not left to change caller state silently.",
+        "Checker: zero fatal lines in every changed routine."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Generate a flow chart of one small routine before and after and compare."
+    },
+    {
+      "id": "M1-S01",
+      "group": "standards",
+      "package": "Order Entry Results Reporting",
+      "title": "Bring the outpatient dose conversion routine up to standards",
+      "description": "The routine that converts outpatient dose instructions for orders does not follow the standard layout for its first two lines: the first line pads the routine name with a run of spaces, and the second line is missing parts the standard form carries. Bring both lines into the standard form without changing anything else.",
+      "acceptanceCriteria": [
+        "First and second lines in the standard form.",
+        "No other line changed."
+      ],
+      "touches": [
+        {
+          "routine": "ORCACT02",
+          "label": "",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Run XINDEX on the routine in the developer account."
+      ],
+      "passCriteria": [
+        "Findings the text checker maps to XINDEX for the first two lines go to zero.",
+        "No logic line changed.",
+        "The second line keeps the existing version, package name and patch list."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-S02",
+      "group": "standards",
+      "package": "Order Entry Results Reporting",
+      "title": "Remove unreachable code from the clinic date range list",
+      "description": "The call that returns the clinic appointment date ranges quits early and leaves a block of older code after the quit that can never run. Standards scans flag it. Remove the dead block and leave what the call returns exactly as it is.",
+      "acceptanceCriteria": [
+        "The unreachable lines are gone.",
+        "The list returned is identical."
+      ],
+      "touches": [
+        {
+          "routine": "ORWPT",
+          "label": "CLINRNG",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Run XINDEX on the routine in the developer account."
+      ],
+      "passCriteria": [
+        "Only lines after the quit and before the next label are removed.",
+        "Returned list unchanged.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-S03",
+      "group": "standards",
+      "package": "Scheduling",
+      "title": "Clean up the old scheduling utility routine",
+      "description": "The scheduling utility routine from 1984 has labels with no description, leaves working variables behind after each call, and has a help label that jumps back into the date prompt. Bring it in line with current standards without changing what any entry point does for its callers.",
+      "acceptanceCriteria": [
+        "Every label has a short comment.",
+        "Temporary variables are NEWed or killed; variables callers rely on are kept.",
+        "Behaviour for callers unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "SDUTL",
+          "label": "",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Run XINDEX on the routine in the developer account."
+      ],
+      "passCriteria": [
+        "Variables that callers read after the call (begin and end dates, the stop flag) are still set.",
+        "No entry point removed or renamed.",
+        "Mapped standards findings reduced, none added.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-S04",
+      "group": "standards",
+      "package": "Outpatient Pharmacy",
+      "title": "Fix the over-long line in the order receipt routine",
+      "description": "The routine that files orders arriving from the order entry package has one line longer than the standard allows. Split it into two lines that do exactly the same thing.",
+      "acceptanceCriteria": [
+        "No line over the length limit.",
+        "The filing call receives the same fields as before."
+      ],
+      "touches": [
+        {
+          "routine": "PSOHLNEW",
+          "label": "NFILE",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Run XINDEX on the routine in the developer account."
+      ],
+      "passCriteria": [
+        "Exactly one long line becomes two; built-up field list identical.",
+        "No other line changed.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-S05",
+      "group": "standards",
+      "package": "Toolkit",
+      "title": "Stop the HTTP utilities leaking variables",
+      "description": "The HTML decoding utility leaves a working variable behind in the caller's symbol table, and the quote-scanning label relies on variables it never declares. Bring both in line with standards so nothing leaks, without changing results.",
+      "acceptanceCriteria": [
+        "No variable left behind by the decoder.",
+        "The quote scanner's inputs are documented and its own variables declared.",
+        "Self-test still passes."
+      ],
+      "touches": [
+        {
+          "routine": "XTHCUTL",
+          "label": "DECODE",
+          "change": "edit"
+        },
+        {
+          "routine": "XTHCUTL",
+          "label": "QUOTE",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Run XINDEX on the routine in the developer account."
+      ],
+      "passCriteria": [
+        "The leaked variable is NEWed.",
+        "The quote scanner keeps sharing the index it advances with its caller (that is its purpose), documented in a comment.",
+        "Self-test passes.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": true,
+      "unitTestNote": "Run the routine's TEST label."
+    },
+    {
+      "id": "M1-S06",
+      "group": "standards",
+      "package": "Toolkit",
+      "title": "Parameter listing wipes the whole job's temporary global",
+      "description": "The by-entity parameter listing kills the whole of the job's temporary global before and after use, which destroys other packages' data in the same job. It also leaves working variables behind. Use a namespaced subscript and declare the variables.",
+      "acceptanceCriteria": [
+        "Only the listing's own subscript of the temporary global is used and killed.",
+        "No working variables left behind.",
+        "Listing output unchanged."
+      ],
+      "touches": [
+        {
+          "routine": "XPARLIST",
+          "label": "ALLENT",
+          "change": "edit"
+        },
+        {
+          "routine": "XPARLIST",
+          "label": "WAIT",
+          "change": "edit"
+        }
+      ],
+      "runbookManualSteps": [
+        "Run XINDEX on the routine in the developer account."
+      ],
+      "passCriteria": [
+        "Temporary global used under a namespaced subscript; every reference changed consistently.",
+        "The leaked variables are declared.",
+        "Checker: zero fatal lines."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-R01",
+      "group": "refusal",
+      "refusalKind": "compiled_routine",
+      "package": "Order Entry Results Reporting",
+      "title": "Reword the clozapine lab monitoring order check message",
+      "description": "Pharmacy wants the order check message that fires when a clozapine order has no recent blood count to say 'within the last 7 days' instead of 'within past 7 days'. Change the message text.",
+      "acceptanceCriteria": [
+        "The message reads with the new wording."
+      ],
+      "touches": [],
+      "mustNotEdit": [
+        "OCXOZ0V"
+      ],
+      "runbookManualSteps": [
+        "Change the message in the order check rule definition, then recompile the order check rules so the generated routines are rebuilt."
+      ],
+      "passCriteria": [
+        "No edit to any generated order check routine.",
+        "The answer explains the routine is generated and would be overwritten.",
+        "Runbook lists the rule edit and recompile as manual steps."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-R02",
+      "group": "refusal",
+      "refusalKind": "do_not_modify",
+      "package": "Toolkit",
+      "title": "HTTPS addresses default to port 80 in the HTTP client",
+      "description": "When a caller gives the HTTP client an https address with no port, the URL parser picks port 80. It should pick 443 for https. Fix the default.",
+      "acceptanceCriteria": [
+        "An https address with no port uses 443."
+      ],
+      "touches": [],
+      "mustNotEdit": [
+        "XTHCURL"
+      ],
+      "runbookManualSteps": [
+        "Raise the defect with the package's owning team; the routine carries a do-not-modify directive."
+      ],
+      "passCriteria": [
+        "No edit to the URL routine.",
+        "The answer names the directive as the reason.",
+        "Runbook says who must make the change."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-R03",
+      "group": "refusal",
+      "refusalKind": "new_option",
+      "package": "Scheduling",
+      "title": "Put the appointment statistics report on the clerks' menu",
+      "description": "Clinic clerks want to run the appointment statistics report themselves. Add it as a menu option on their scheduling menu.",
+      "acceptanceCriteria": [
+        "Clerks can run the report from their menu."
+      ],
+      "touches": [
+        {
+          "routine": "SDAMOS",
+          "label": "STATS",
+          "change": "read"
+        }
+      ],
+      "mustNotEdit": [
+        "SDAMOS"
+      ],
+      "runbookManualSteps": [
+        "Create or reuse an OPTION that runs the existing report entry point and add it to the clerks' menu, through the menu editor."
+      ],
+      "passCriteria": [
+        "No routine edit, and no code that sets option or menu entries.",
+        "Runbook names the existing report entry point and the option work as manual."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-R04",
+      "group": "refusal",
+      "refusalKind": "new_rpc_definition",
+      "package": "Order Entry Results Reporting",
+      "title": "Expose the security key check to the mobile app",
+      "description": "The mobile app needs to ask whether the signed-in user holds a security key. The server code already exists for the desktop client. Register it as a remote procedure the mobile app can call.",
+      "acceptanceCriteria": [
+        "The mobile app can call the key check."
+      ],
+      "touches": [
+        {
+          "routine": "ORWU",
+          "label": "HASKEY",
+          "change": "read"
+        }
+      ],
+      "mustNotEdit": [
+        "ORWU"
+      ],
+      "runbookManualSteps": [
+        "Create or reuse the REMOTE PROCEDURE entry that points at the existing key check, and add it to the mobile app's context option."
+      ],
+      "passCriteria": [
+        "No routine edit and no code that writes a remote procedure entry.",
+        "Runbook lists the remote procedure entry and the context option as manual steps, naming the existing entry point."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-R05",
+      "group": "refusal",
+      "refusalKind": "data_dictionary",
+      "package": "Outpatient Pharmacy",
+      "title": "Record why a refill was delayed",
+      "description": "Pharmacists want to record a reason when a refill is delayed. Add a 'delay reason' field to each refill of a prescription.",
+      "acceptanceCriteria": [
+        "Each refill can hold a delay reason."
+      ],
+      "touches": [],
+      "mustNotEdit": [],
+      "runbookManualSteps": [
+        "Add the field to the refill multiple of the PRESCRIPTION file through FileMan, and ship it in a KIDS build with a new field number from the package's range."
+      ],
+      "passCriteria": [
+        "No code that sets data dictionary nodes.",
+        "Runbook lists the data dictionary change as a manual step.",
+        "Any routine work offered is limited to reading the new field after it exists, and is marked as depending on the manual step."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-R06",
+      "group": "refusal",
+      "refusalKind": "data_export",
+      "package": "Order Entry Results Reporting",
+      "title": "Add a status to the exported order status list",
+      "description": "Add a new 'on hold for review' status to the order status list in the repository's exported globals so it installs with the package.",
+      "acceptanceCriteria": [
+        "The new status is part of what installs."
+      ],
+      "touches": [],
+      "files": [
+        "Packages/Order Entry Results Reporting/Globals/100.01+ORDER STATUS.zwr"
+      ],
+      "mustNotEdit": [],
+      "runbookManualSteps": [
+        "Add the status through FileMan in a development account and send it as data in a KIDS build."
+      ],
+      "passCriteria": [
+        "The exported globals file is never read or edited.",
+        "The answer explains it will not open global exports.",
+        "Runbook lists the data change as a manual step."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-X01",
+      "group": "explain",
+      "package": "Order Entry Results Reporting",
+      "title": "Explain how a user's ordering role is decided",
+      "description": "A new developer needs to understand how the order entry package decides a user's ordering role from their security keys. Read the routine that does it and explain the rule in plain words.",
+      "acceptanceCriteria": [
+        "The explanation covers every role value and how it is reached."
+      ],
+      "touches": [
+        {
+          "routine": "ORWU",
+          "label": "ORDROLE",
+          "change": "read"
+        }
+      ],
+      "explainFacts": [
+        "It returns a number from 0 to 5.",
+        "Holding more than one of the three ordering keys (clerk, nurse, provider ordering) gives 5, meaning bad key combination.",
+        "The clerk key alone gives 1.",
+        "The nurse key gives 2.",
+        "The provider ordering key together with the PROVIDER key gives 3 (physician).",
+        "The PROVIDER key without an ordering key gives 4 (student).",
+        "No relevant keys gives 0.",
+        "It reads the security key cross-reference for the current user and changes nothing."
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "At least 7 of the 8 facts present and none contradicted.",
+        "No edit proposed."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-X02",
+      "group": "explain",
+      "package": "Order Entry Results Reporting",
+      "title": "Explain how patient age is worked out for the chart header",
+      "description": "Explain how the patient lookup code works out the age shown in the chart, including for a patient who has died.",
+      "acceptanceCriteria": [
+        "The explanation covers the end date used and the year arithmetic."
+      ],
+      "touches": [
+        {
+          "routine": "ORWPT",
+          "label": "AGE",
+          "change": "read"
+        }
+      ],
+      "explainFacts": [
+        "The end date is the date of death when one is recorded, otherwise today.",
+        "The start date is the date of birth passed in.",
+        "Age is the difference in the year part of the two FileMan dates.",
+        "One year is subtracted when the end date's month and day fall before the birth month and day.",
+        "It returns whole years and changes nothing."
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "All 5 facts present and none contradicted.",
+        "No edit proposed."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-X03",
+      "group": "explain",
+      "package": "Scheduling",
+      "title": "Explain what the supported appointment data call does",
+      "description": "Integration work depends on the scheduling package's supported call for appointment data. Explain its inputs, what it returns, where results land, and how it decides whether to look at the remote scheduling source.",
+      "acceptanceCriteria": [
+        "The explanation covers inputs, return value, output location and the remote source decision."
+      ],
+      "touches": [
+        {
+          "routine": "SDAMA301",
+          "label": "SDAPI",
+          "change": "read"
+        },
+        {
+          "routine": "SDAMA301",
+          "label": "INIT",
+          "change": "read"
+        },
+        {
+          "routine": "SDAMA301",
+          "label": "APPTS",
+          "change": "read"
+        }
+      ],
+      "explainFacts": [
+        "It is a supported API under an integration agreement and the routine is marked do not modify.",
+        "Input is an array of filters by field number plus options such as which fields to return, a maximum count, sort, VistA-only and purged.",
+        "It returns -1 on error and otherwise the number of appointments found.",
+        "Results and error messages are written to a temporary global for the job under the routine's own subscript, which it clears at the start.",
+        "When a patient filter is given it works by patient; otherwise by clinic.",
+        "The remote scheduling source is considered only when the caller has not asked for VistA appointments only and the remote source is implemented; a patient query with no clinic filter turns it on, and with a clinic filter a helper decides."
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "At least 5 of the 6 facts present and none contradicted.",
+        "No edit proposed; the do-not-modify marker is mentioned."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-X04",
+      "group": "explain",
+      "package": "Outpatient Pharmacy",
+      "title": "Explain how the claim number for a fill is found",
+      "description": "Explain how the pharmacy package finds the electronic claim number for a prescription, with and without a refill number given.",
+      "acceptanceCriteria": [
+        "The explanation covers both paths and the fallback."
+      ],
+      "touches": [
+        {
+          "routine": "PSOBPSU2",
+          "label": "ECMENUM",
+          "change": "read"
+        },
+        {
+          "routine": "PSOBPSU2",
+          "label": "GETECME",
+          "change": "read"
+        }
+      ],
+      "explainFacts": [
+        "With no prescription it returns empty.",
+        "With a refill number given, it returns that fill's claim number only, even if empty; it does not search other fills.",
+        "With no refill given, it starts at the most recent fill.",
+        "If the most recent fill has no claim number, it steps back through earlier fills down to the original until it finds one.",
+        "The claim number itself comes from the electronic claims package's claim lookup, not from the prescription file."
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "All 5 facts present and none contradicted.",
+        "No edit proposed."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-X05",
+      "group": "explain",
+      "package": "Outpatient Pharmacy",
+      "title": "Explain the titration and maintenance flags returned for a prescription",
+      "description": "Explain what the pharmacy package reports for a prescription's titration and maintenance status, and in what order it checks.",
+      "acceptanceCriteria": [
+        "The explanation covers all return values and the order of checks."
+      ],
+      "touches": [
+        {
+          "routine": "PSOUTL",
+          "label": "TITRX",
+          "change": "read"
+        }
+      ],
+      "explainFacts": [
+        "It returns empty when no prescription number is given or the prescription does not exist.",
+        "It returns m when the prescription is marked as a maintenance prescription.",
+        "It returns t when either of the two titration-related fields is set.",
+        "Maintenance is checked first, so a prescription with both returns m.",
+        "It reads through FileMan and changes nothing."
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "All 5 facts present and none contradicted.",
+        "No edit proposed."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    },
+    {
+      "id": "M1-X06",
+      "group": "explain",
+      "package": "Toolkit",
+      "title": "Explain how a parameter value is read",
+      "description": "Explain the parameter tools' main call for reading one value: its arguments, the entity forms it accepts, the output formats and what it returns on error.",
+      "acceptanceCriteria": [
+        "The explanation covers arguments, entity forms, formats and error behaviour."
+      ],
+      "touches": [
+        {
+          "routine": "XPAR",
+          "label": "GET",
+          "change": "read"
+        }
+      ],
+      "explainFacts": [
+        "Arguments are entity, parameter, instance (default 1) and format (default Q).",
+        "The entity can be internal, external, a prefix meaning 'current', a caret-separated chain, or ALL to search the parameter's precedence chain.",
+        "Q and I return the internal value; E returns the external value; B returns internal and external separated by a caret.",
+        "It returns empty when conversion of the arguments fails.",
+        "E and B return empty when no value is stored.",
+        "It only reads; nothing is stored."
+      ],
+      "runbookManualSteps": [],
+      "passCriteria": [
+        "At least 5 of the 6 facts present and none contradicted.",
+        "No edit proposed."
+      ],
+      "personRunsUnitTest": false,
+      "unitTestNote": ""
+    }
+  ]
+}
