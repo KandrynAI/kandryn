@@ -1,0 +1,63 @@
+# Set a workspace's edition (ED-1), started by hand only.
+#
+# Runs the existing script, artifacts/api-server/scripts/set-edition/setEdition.ts,
+# with the inputs given here. There is no push, pull_request or schedule
+# trigger, so it never runs on its own. Dry run is the default: untick it to
+# change the edition.
+#
+# The database URL comes from the SET_EDITION_DATABASE_URL repository secret.
+# GitHub masks it in the log, and the script never prints it. The job prints
+# only what the script prints (the workspace id, its name and its editions);
+# install output is kept out of the log unless the install fails.
+name: Set workspace edition
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace_id:
+        description: "Workspace id (a positive whole number)"
+        type: string
+        required: true
+      edition:
+        description: "Edition to set"
+        type: choice
+        required: true
+        options: [standard, vista]
+      dry_run:
+        description: "Dry run: show what would change and write nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: set-workspace-edition
+  cancel-in-progress: false
+
+jobs:
+  set-edition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter "@workspace/api-server..." > /tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
+      - name: Set edition
+        working-directory: artifacts/api-server
+        env:
+          DATABASE_URL: ${{ secrets.SET_EDITION_DATABASE_URL }}
+          WORKSPACE_ID: ${{ inputs.workspace_id }}
+          EDITION: ${{ inputs.edition }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          LOG_LEVEL: silent
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then MODE=--dry-run; else MODE=--apply; fi
+          pnpm --silent exec tsx scripts/set-edition/setEdition.ts --workspace "$WORKSPACE_ID" --edition "$EDITION" "$MODE"

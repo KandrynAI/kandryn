@@ -29,6 +29,7 @@ import {
 } from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
+import { CODE_INDEX_CONTEXT_FILES, candidatesFromFinder, findRoutinesForRun } from "./codeIndexRetrieval.js";
 import { decidesPlan, worksOnProject } from "./accessCore.js";
 import { projectAccess, projectActorFor } from "./access.js";
 import { claimRunAction, displayName, releaseRunAction } from "./runClaims.js";
@@ -550,6 +551,9 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       ? `${workItem.description ?? ""}\n\nRefinement request: ${run.refinePrompt}`
       : workItem.description;
     const keywords = extractKeywords(workItem.title, effectiveDescription);
+    // The routine index's answer for an M repository (M-2a); null for every
+    // other stack, which then takes exactly the path it takes today.
+    const foundRoutines = await findRoutinesForRun(repo, { title: workItem.title, description: effectiveDescription });
 
     let codeContext = "";
     let usedGraphContext = false;
@@ -570,7 +574,15 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         repo.graphJson && isGraphServable(repo.graphStatus, repo.graphBuiltAt)
           ? readableGraph(repo.graphJson as unknown as GraphifyGraph)
           : null;
-      const ctx = await git.fetchFileContextWithGraph(String(workItem.id), keywords, stack, graph);
+      // An M repository with a routine index reads the routines it found
+      // (M-2a); every other repository takes exactly the path it took before.
+      const ctx =
+        foundRoutines && foundRoutines.length > 0
+          ? {
+              ...(await git.fetchContextForPaths(foundRoutines.slice(0, CODE_INDEX_CONTEXT_FILES).map((f) => f.path))),
+              usedGraph: false,
+            }
+          : await git.fetchFileContextWithGraph(String(workItem.id), keywords, stack, graph);
       codeContext = ctx.context;
       usedGraphContext = ctx.usedGraph;
       contextTruncated = ctx.truncated;
@@ -578,7 +590,10 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       emit({
         agent: "system",
         type: "context.read",
-        data: { kind: "repo_graph", retrievalMode: ctx.usedGraph ? "graph" : "keyword" },
+        data: {
+          kind: "repo_graph",
+          retrievalMode: foundRoutines && foundRoutines.length > 0 ? "code_index" : ctx.usedGraph ? "graph" : "keyword",
+        },
       });
     } catch (e) {
       // A run that cannot READ its repository is not a run with less context,
@@ -754,6 +769,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           graphBuiltAt: repo.graphBuiltAt,
           contextPack: contextPack.text || null,
           anthropicApiKey: modelKeys.anthropic,
+          codeIndexCandidates: foundRoutines ? candidatesFromFinder(foundRoutines) : null,
         });
         logger.info({ runId, ...planSummary, plan: undefined }, "Change plan produced");
 

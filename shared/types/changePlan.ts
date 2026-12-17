@@ -6,7 +6,8 @@ export type ChangePlanOp = "create" | "edit" | "delete";
 // `awaiting_review` (Phase 4): the confidence gate parked this plan below the
 // project threshold — awaits a human decision before generation.
 export type PlanStatus = "planning" | "ready" | "edited" | "failed" | "awaiting_review";
-export type RetrievalMode = "graph" | "keyword";
+// `code_index` (M-2a): an M repository's candidates come from its routine index.
+export type RetrievalMode = "graph" | "keyword" | "code_index";
 
 /** One planned file. No code — path, operation, intent. */
 export interface PlannedFile {
@@ -29,7 +30,7 @@ export interface ChangePlan {
 export interface PlanCandidateFile {
   path: string;
   symbols: string[];
-  source: "graph" | "keyword";
+  source: "graph" | "keyword" | "code_index";
   /** Retrieval relevance score (Phase 4) — graph weighted score / keyword match
    *  count. Feeds the confidence gate's score-gap signal. Within-mode only. */
   score?: number;

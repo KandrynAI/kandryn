@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { BaselineScanPanel } from "@/components/repository/BaselineScanPanel";
 import { ReviewScanPanel } from "@/components/repository/ReviewScanPanel";
 import { DependenciesPanel } from "@/components/repository/DependenciesPanel";
+import { CodeIndexPanel } from "@/components/repository/CodeIndexPanel";
 import { neverReadLine } from "@/lib/neverReadView";
 import { mRepositoryLines, type MRepositoryState } from "@/lib/mRepositoryView";
 import { graphFailureText } from "@/lib/graphStatusView";
@@ -336,7 +337,9 @@ export default function RepositoryDetail() {
 
       {repo.url && <AegisSetupNotice repoId={id} provider={repo.provider} url={repo.url} />}
 
-      <GraphifySection repoId={id} canUpload={caps.edit} canRebuild={caps.rebuildGraph} />
+      {/* An M repository is never sent to the indexing service: its routine
+          index takes the graph's place (M-2a). */}
+      {mLines ? <CodeIndexPanel repoId={id} /> : <GraphifySection repoId={id} canUpload={caps.edit} canRebuild={caps.rebuildGraph} />}
 
       <DependenciesPanel repoId={id} />
       <BaselineScanPanel repoId={id} />

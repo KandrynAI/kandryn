@@ -35,10 +35,12 @@ function files(dir: string): string[] {
 }
 
 const SERVER = files(SRC).map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }));
-/** Scripts other than the operator script, its own data checks and M-1's, which seed a VistA workspace. */
+/** Scripts other than the operator script, its own data checks, M-1's and M-2a's, which seed a VistA workspace. */
 const SCRIPTS = files(join(ROOT, "scripts"))
   .map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }))
-  .filter((f) => !f.path.startsWith("scripts/set-edition/") && !f.path.startsWith("scripts/edition-verify/") && !f.path.startsWith("scripts/m1-verify/"));
+  .filter((f) => !f.path.startsWith("scripts/set-edition/") && !f.path.startsWith("scripts/edition-verify/") && !f.path.startsWith("scripts/m1-verify/")
+    // M-2a: the data suite and the measurement script set up VistA workspaces in a throwaway database, as m1-verify does.
+    && !f.path.startsWith("scripts/codeindex-verify/") && !f.path.startsWith("scripts/code-index/"));
 
 /** The text from `start` to the bracket that closes the first `(` at or after it. */
 function balanced(text: string, start: number): string {

@@ -12,6 +12,14 @@
  */
 import { createHash } from "node:crypto";
 
+/**
+ * The actor Kandryn's own operator writes audit entries as (the operator script
+ * in scripts/, ED-1). Not a person, so it is never looked up: reports show it as
+ * OPERATOR_NAME, never as "Another member".
+ */
+export const OPERATOR_ACTOR = "kandryn-operator";
+export const OPERATOR_NAME = "Kandryn";
+
 /** A key whose value is a user id. `userId`, `removedUserId`, `overriddenBy`... */
 export function isPersonKey(key: string): boolean {
   return key === "userId" || /UserId$/.test(key) || /_user_id$/.test(key) || PERSON_KEYS.has(key);

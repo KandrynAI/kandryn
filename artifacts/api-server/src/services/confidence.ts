@@ -53,7 +53,7 @@ export async function gatherPriorAcceptedCount(projectId: number, filePaths: str
  */
 export async function computePlanConfidence(input: {
   candidates: PlanCandidateFile[];
-  retrievalMode: "graph" | "keyword";
+  retrievalMode: "graph" | "keyword" | "code_index";
   planFilePaths: string[];
   projectId: number;
 }): Promise<{ score: number; signals: ConfidenceSignals }> {

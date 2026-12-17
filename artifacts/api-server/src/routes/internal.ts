@@ -10,6 +10,7 @@ import { runJiraRetention } from "../services/jiraExt/installations.js";
 import { dispatchQueuedIndexes } from "../services/graphifyService.js";
 import { dispatchPendingSetups } from "../services/repoSetup.js";
 import { dispatchDependencyReads } from "../services/dependencyInventoryService.js";
+import { dispatchCodeIndexes } from "../services/codeIndexService.js";
 import { dispatchQueuedExtractions } from "../services/domainExtractService.js";
 import { CHECK_BUDGET_MS, readModelReport, runModelCheck } from "../services/modelUpdate.js";
 import { readSecurityDataReport, runSecurityDataStep } from "../services/securityData/job.js";
@@ -60,6 +61,8 @@ const SECURITY_DATA_DEADLINE_MS = 240_000;
 const DEPENDENCY_MATCH_DEADLINE_MS = 270_000;
 /** Step 8b starts no dependency read after this point in the tick. */
 const DEPENDENCY_DEADLINE_MS = 120_000;
+/** Step 8c reads no more routine files after this point in the tick. */
+const CODE_INDEX_DEADLINE_MS = 170_000;
 
 /**
  * Constant-time-ish bearer check against CRON_SECRET. Vercel Cron sends
@@ -356,6 +359,24 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     }
   }
 
+  // 8c. Build routine indexes (M-2a).
+  //
+  // Only M repositories whose project's workspace has the M language pack:
+  // queued on connect or re-detect, by an admin's Rebuild, or by the daily
+  // check that the default branch has moved. A build carries a cursor, so one
+  // that runs past CODE_INDEX_DEADLINE_MS stops between batches and the next
+  // tick resumes it; one claim per build, so two ticks never build one
+  // repository.
+  let codeIndex: Awaited<ReturnType<typeof dispatchCodeIndexes>> | null = null;
+  if (Date.now() - tickStarted < CODE_INDEX_DEADLINE_MS) {
+    try {
+      codeIndex = await dispatchCodeIndexes(tickStarted + CODE_INDEX_DEADLINE_MS);
+      if (codeIndex.queued + codeIndex.worked > 0) logger.info({ codeIndex }, "routine index tick");
+    } catch (err) {
+      logger.warn({ err }, "Routine index tick failed");
+    }
+  }
+
   // 9. Run one queued domain extraction (0052, PR 2b).
   //
   // One per tick, and last. An extraction is a single large model call on the
@@ -444,6 +465,8 @@ async function dispatchHandler(req: Request, res: Response): Promise<void> {
     indexesStarted: indexesStarted.length,
     setupsActed: setupsActed.length,
     dependencyReads: dependencyReads.length,
+    codeIndexesQueued: codeIndex?.queued ?? 0,
+    codeIndexesWorked: codeIndex?.worked ?? 0,
     dependencyMatches,
     modelsChanged: modelCheck?.changes ?? 0,
     securityDataLoaded: securityData?.loaded.length ?? 0,

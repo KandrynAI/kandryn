@@ -17,6 +17,7 @@
  * be taken over: five minutes, the limit the post-commit claims already use,
  * and for a regeneration twenty, the dispatcher's stuck-run sweep.
  */
+import { OPERATOR_ACTOR, OPERATOR_NAME } from "./reportPeopleCore.js";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, runActionClaimsTable, runsTable } from "@workspace/db";
 import { REVIEW_CLAIM_STALE_MS } from "./postCommitClaim.js";
@@ -175,6 +176,7 @@ const NAME_TTL_MS = 5 * 60 * 1000;
 const names = new Map<string, { name: string; at: number }>();
 
 export async function displayName(userId: string): Promise<string> {
+  if (userId === OPERATOR_ACTOR) return OPERATOR_NAME;
   const hit = names.get(userId);
   if (hit && Date.now() - hit.at < NAME_TTL_MS) return hit.name;
   const name = (await requesterName(userId)) ?? UNNAMED;

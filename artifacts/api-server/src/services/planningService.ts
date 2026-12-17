@@ -15,6 +15,7 @@ import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import { readablePaths } from "../../../../shared/types/neverReadLists.js";
 import { neverReadPath } from "../../../../shared/types/neverRead.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
 
 const CANDIDATE_CAP = 25;
 const FILE_CAP = 10; // §1.3 — never plan more than 10 files
@@ -547,6 +548,11 @@ export interface PlanningInput {
    * itself.
    */
   contextPack?: string | null;
+  /**
+   * An M repository's candidates from its routine index (M-2a), or null.
+   * Used only when the stack is M; every other stack ignores it.
+   */
+  codeIndexCandidates?: PlanCandidateFile[] | null;
   anthropicApiKey: string;
 }
 
@@ -572,6 +578,31 @@ export interface PlanningSummary {
  * failure is recorded as a `failed` plan and the run proceeds without one. The
  * graph is an enhancement on the tree-primary path: its absence is not an error.
  */
+/**
+ * Where a plan's candidates come from. An M repository with a routine index
+ * (M-2a) takes the index's; every other stack takes exactly what it took
+ * before: the graph when it is servable, else the keyword ranking of the tree.
+ * Pure, so the no-change rule can be tested for every stack.
+ */
+export function chooseCandidates(input: {
+  stack: StackProfile | null;
+  tree: string[];
+  keywords: string[];
+  graph: GraphifyGraph | null;
+  graphStatus: string | null;
+  graphBuiltAt: Date | string | null;
+  codeIndexCandidates?: PlanCandidateFile[] | null;
+}): { candidates: PlanCandidateFile[]; retrievalMode: RetrievalMode } {
+  if (isMProfile(input.stack) && input.codeIndexCandidates && input.codeIndexCandidates.length > 0) {
+    return { candidates: input.codeIndexCandidates, retrievalMode: "code_index" };
+  }
+  const graphFresh = Boolean(input.graph?.nodes?.length) && isGraphServable(input.graphStatus, input.graphBuiltAt);
+  if (graphFresh && input.graph) {
+    return { candidates: buildCandidatesFromGraph(input.graph, input.keywords), retrievalMode: "graph" };
+  }
+  return { candidates: rankCandidatePaths(input.tree, input.keywords), retrievalMode: "keyword" };
+}
+
 export async function runPlanning(input: PlanningInput): Promise<PlanningSummary> {
   const { runId, projectId, userId, teamId, workItem, keywords, stack, tree, graph, graphStatus, graphBuiltAt, contextPack, anthropicApiKey } =
     input;
@@ -580,19 +611,14 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
   // — succeeded AND fresh. Planning makes this decision itself so a stale graph
   // can never poison candidates, regardless of what the caller passed).
   const tRetrieval = Date.now();
-  const graphFresh = Boolean(graph?.nodes?.length) && isGraphServable(graphStatus, graphBuiltAt);
-  let candidates: PlanCandidateFile[];
-  let retrievalMode: RetrievalMode;
+  const chosen = chooseCandidates({ stack, tree, keywords, graph, graphStatus, graphBuiltAt, codeIndexCandidates: input.codeIndexCandidates });
+  let candidates = chosen.candidates;
+  const retrievalMode = chosen.retrievalMode;
   let planGraphBuiltAt: Date | null = null;
   let graphAgeHours: number | null = null;
-  if (graphFresh && graph) {
-    candidates = buildCandidatesFromGraph(graph, keywords);
-    retrievalMode = "graph";
+  if (retrievalMode === "graph") {
     planGraphBuiltAt = graphBuiltAt ? new Date(graphBuiltAt) : null;
     graphAgeHours = planGraphBuiltAt ? (Date.now() - planGraphBuiltAt.getTime()) / 3_600_000 : null;
-  } else {
-    candidates = rankCandidatePaths(tree, keywords);
-    retrievalMode = "keyword";
   }
   // A never-read path (M-0) is never a candidate, whichever source named it.
   candidates = candidates.filter((c) => neverReadPath(c.path) === null);
