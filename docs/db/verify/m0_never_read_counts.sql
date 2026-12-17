@@ -4,7 +4,9 @@
 -- returned. Nothing is changed or deleted.
 --
 -- The path rule below is the SQL form of shared/types/neverRead.ts
--- (neverReadPath): the never-read extensions, any name starting ".env", and
+-- (neverReadPath): the never-read extensions, any name starting ".env" except
+-- the five committed templates (.env.example, .env.sample, .env.template,
+-- .env.dist, .env.defaults, NEVER_READ_ENV_TEMPLATES), and
 -- anything under a Globals folder inside a Packages folder. IRIS.DAT,
 -- CACHE.DAT and mumps.dat are covered by ".dat". Case-insensitive.
 --
@@ -13,7 +15,7 @@
 -- in the one table that stores repository text, suggestion_files.content.
 
 WITH rule AS (
-  SELECT '(\.(zwr|gsa|gbl|glo|kid|dat|gld|mjl|sqlite3?|db|mdb|accdb|bak|dump|hl7)$)|((^|/)\.env[^/]*$)|((^|/)packages/(.*/)?globals/)'::text AS re
+  SELECT '(\.(zwr|gsa|gbl|glo|kid|dat|gld|mjl|sqlite3?|db|mdb|accdb|bak|dump|hl7)$)|((^|/)\.env(?!\.(example|sample|template|dist|defaults)$)[^/]*$)|((^|/)packages/(.*/)?globals/)'::text AS re
 )
 SELECT 'repositories.graph_json nodes' AS place,
        count(*) AS rows_matching
@@ -72,7 +74,7 @@ UNION ALL
 SELECT 'domain_rule_evidence.file_path', count(*) FROM domain_rule_evidence, rule WHERE file_path ~* rule.re
 UNION ALL
 SELECT 'sequence_checks.facts (any path in the text)', count(*)
-  FROM sequence_checks s, rule WHERE s.facts::text ~* '\.(zwr|kid|hl7|gld|mjl)"|/\.env'
+  FROM sequence_checks s, rule WHERE s.facts::text ~* '\.(zwr|kid|hl7|gld|mjl)"|/\.env(?!\.(example|sample|template|dist|defaults)")'
 UNION ALL
 SELECT 'knowledge_sources.file_name (uploads)', count(*) FROM knowledge_sources, rule WHERE file_name ~* rule.re
 UNION ALL
