@@ -1390,7 +1390,7 @@ export class SynthesisEngine {
   }
 }
 
-function buildScoreAnalysisPrompt(
+export function buildScoreAnalysisPrompt(
   a: CodeSuggestion,
   b: CodeSuggestion,
   stack: StackProfile,
@@ -1740,7 +1740,7 @@ export async function generateTests(
   throw new AIFormatError("The generated tests could not be parsed. Please try again.");
 }
 
-function buildSynthesisPrompt(suggestions: CodeSuggestion[], stack: StackProfile): string {
+export function buildSynthesisPrompt(suggestions: CodeSuggestion[], stack: StackProfile): string {
   const suggestionDocs = suggestions
     .map(
       (s, i) => `

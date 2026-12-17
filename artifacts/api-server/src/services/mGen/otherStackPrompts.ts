@@ -1,0 +1,93 @@
+/**
+ * Every prompt that describes a stack to a model, built for every stack
+ * Kandryn supported before M generation (M-3a), from fixed sample inputs.
+ *
+ * `__fixtures__/otherStackPrompts.json` holds what these produced BEFORE M-3a
+ * changed any prompt builder (captured by `captureOtherStackPrompts.ts` on the
+ * code as it stood). `otherStackPrompts.test.ts` rebuilds them and compares
+ * byte for byte, so a change meant for M that leaks into another stack fails
+ * the build. Never regenerate the fixture to make that test pass.
+ */
+import { readFileSync } from "node:fs";
+import { buildPrompt, buildPlanPrompt } from "../../stack/prompts.js";
+import { buildPlannerPrompt } from "../planningService.js";
+import { OUTPUT_CONTRACT, buildScoreAnalysisPrompt, buildSynthesisPrompt } from "../aiService.js";
+import { buildVeriaPrompt } from "../veriaService.js";
+import { NARRATIA_PROMPT } from "../narratiaService.js";
+import { describeStack } from "../stackPromptBuilder.js";
+import type { StackProfile } from "../../stack/detector.js";
+import type { CodeSuggestion, SuggestionFile } from "../../../../../shared/types/codeSuggestion.js";
+
+const PROFILES = JSON.parse(
+  readFileSync(new URL("../../stack/__fixtures__/stackProfiles.before.json", import.meta.url), "utf8"),
+) as Record<string, StackProfile>;
+
+const task = {
+  title: "Add an overdue flag to the claims list",
+  description: "Show which claims are past their due date.",
+  acceptanceCriteria: "- A claim past its due date shows Overdue\n- Others show nothing",
+  contextPack: "## Background\n<untrusted>Epic: Claims follow-up</untrusted>",
+  styleGuide: null,
+  fileList: "## Files in this repository\nsrc/\nsrc/claims.ts",
+};
+
+const plan = {
+  files: [
+    { op: "edit" as const, path: "src/claims.ts", rationale: "add the overdue check", symbols: ["isOverdue"] },
+    { op: "create" as const, path: "src/overdue.ts", rationale: "the helper" },
+  ],
+  notes: "Small change.",
+};
+
+function file(path: string, content: string): SuggestionFile {
+  return {
+    seq: 0, op: "edit", filePath: path, content, hunks: null, sourceBlobSha: null, diff: null, resolved: true,
+    applyStatus: "applied", applyError: null, applyReason: null, applyDetail: null, deviationReason: null,
+    linesAdded: 1, linesRemoved: 0,
+  } as SuggestionFile;
+}
+
+function suggestion(agent: "claude" | "openai", content: string): CodeSuggestion {
+  return {
+    agent, files: [file("src/claims.ts", content)], valid: true, stats: { files: 1, linesAdded: 1, linesRemoved: 0 },
+    explanation: "Adds the check.", language: "typescript", model: null,
+  } as unknown as CodeSuggestion;
+}
+
+/** Every prompt, keyed `<stack>/<prompt>`. Exported for the capture script and the test only. */
+export function otherStackPrompts(): Record<string, string> {
+  const out: Record<string, string> = { "contract/output": OUTPUT_CONTRACT };
+  for (const [name, stack] of Object.entries(PROFILES)) {
+    out[`${name}/generation`] = buildPrompt(task, "export const claims = [];", stack);
+    out[`${name}/plan_generation`] = buildPlanPrompt(task, plan, "--- edit src/claims.ts ---\nexport const claims = [];", stack);
+    out[`${name}/planner`] = buildPlannerPrompt(
+      {
+        workItem: { title: task.title, description: task.description, acceptanceCriteria: ["A claim past its due date shows Overdue"] },
+        stack,
+        tree: ["src/claims.ts", "src/index.ts"],
+        candidates: [{ path: "src/claims.ts", symbols: ["claims"], source: "keyword", score: 3 } as never],
+        contextPack: task.contextPack,
+        routineCatalog: "## Routine catalog\n<untrusted>X</untrusted>",
+      },
+      null,
+    );
+    out[`${name}/planner_retry`] = buildPlannerPrompt(
+      { workItem: { title: task.title }, stack, tree: ["a.ts"], treeTruncated: true, candidates: [] },
+      "a path was not in the directory",
+    );
+    const a = suggestion("claude", "export const a = 1;");
+    const b = suggestion("openai", "export const b = 2;");
+    out[`${name}/ranking_pair`] = buildScoreAnalysisPrompt(a, b, stack, { title: task.title, acceptanceCriteria: ["Overdue shown"] });
+    out[`${name}/ranking_list`] = buildSynthesisPrompt([a, b], stack);
+    out[`${name}/runbook`] = NARRATIA_PROMPT({
+      itemKey: "CLM-1", itemTitle: task.title, itemType: "story", acceptanceCriteria: ["Overdue shown"],
+      files: [{ filePath: "src/claims.ts", op: "edit", code: "export const a = 1;" }],
+      stackDesc: describeStack(stack), branchName: "task/1", target: "markdown",
+    });
+  }
+  out["any/review"] = buildVeriaPrompt({
+    itemTitle: task.title, itemType: "story", acceptanceCriteria: ["Overdue shown"], suggestionAgent: "claude",
+    files: [{ filePath: "src/claims.ts", op: "edit", code: "export const a = 1;" }],
+  });
+  return out;
+}

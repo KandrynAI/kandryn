@@ -50,7 +50,7 @@ function renderFiles(files: NarratiaFile[]): string {
     .join("\n\n");
 }
 
-const NARRATIA_PROMPT = (input: NarratiaInput): string => `
+export const NARRATIA_PROMPT = (input: NarratiaInput): string => `
 You are Narratia, a technical documentation specialist.
 Your role is to generate clear, accurate operational runbooks
 for code changes that have been reviewed, tested, and committed.

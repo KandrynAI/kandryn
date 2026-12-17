@@ -73,7 +73,7 @@ function renderFiles(files: VeriaFile[]): string {
     .join("\n\n");
 }
 
-function buildVeriaPrompt(input: VeriaInput): string {
+export function buildVeriaPrompt(input: VeriaInput): string {
   const ac =
     input.acceptanceCriteria.length > 0
       ? input.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n")
