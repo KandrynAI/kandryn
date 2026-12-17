@@ -22,6 +22,7 @@ import { NOT_BEING_DELETED_SQL } from "../services/projectDelete.js";
 import { dispatchDependencyMatches } from "../services/dependencyMatchService.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { readableGraph } from "../../../../shared/types/neverReadLists.js";
+import { callbackCode, cleanReference, graphErrorValue } from "../services/graphError.js";
 
 const router: IRouter = Router();
 
@@ -543,10 +544,12 @@ router.post("/internal/graphify-callback", async (req: Request, res: Response): 
     return;
   }
 
-  const { repo_id, graph, error } = (req.body ?? {}) as {
+  const { repo_id, graph, error_code, reference, error } = (req.body ?? {}) as {
     repo_id?: number;
     graph?: { nodes?: unknown[] } | null;
-    error?: string | null;
+    error_code?: unknown;
+    reference?: unknown;
+    error?: unknown;
   };
   const repoId = Number(repo_id);
   if (!Number.isFinite(repoId)) {
@@ -554,15 +557,16 @@ router.post("/internal/graphify-callback", async (req: Request, res: Response): 
     return;
   }
 
-  if (error || !graph) {
-    logger.warn({ repoId, error }, "Graphify indexing failed");
-    // Record the failure with its error text so the UI can surface it (0021).
+  if (error_code || error || !graph) {
+    // Only a known code and a reference are kept (M-0). Any text the service
+    // sends (an older service still sends `error`) is never logged, stored or
+    // shown: it can quote a file the extractor was parsing.
+    const code = callbackCode(error_code);
+    const ref = cleanReference(reference);
+    logger.warn({ repoId, code, reference: ref }, "Graphify indexing failed");
     await db
       .update(repositoriesTable)
-      .set({
-        graphStatus: "failed",
-        graphError: typeof error === "string" ? error.slice(0, 1000) : "Indexing failed.",
-      })
+      .set({ graphStatus: "failed", graphError: graphErrorValue(code, ref) })
       .where(eq(repositoriesTable.id, repoId));
     res.status(200).json({ received: true });
     return;

@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  NEVER_READ_ENV_TEMPLATES,
   NEVER_READ_EXTENSIONS,
   NEVER_READ_HEAD_LINES,
   NEVER_READ_NAME_PREFIX_ENV,
@@ -49,6 +50,9 @@ test("the Python mirror has the same extensions, names, prefix and head size", (
   assert.deepEqual(pyDict("NEVER_READ_EXTENSIONS"), { ...NEVER_READ_EXTENSIONS });
   assert.deepEqual(pyDict("NEVER_READ_NAMES"), { ...NEVER_READ_NAMES });
   assert.equal(pyString("NEVER_READ_NAME_PREFIX_ENV"), NEVER_READ_NAME_PREFIX_ENV);
+  const tpl = PY.match(/^NEVER_READ_ENV_TEMPLATES = \[([\s\S]*?)^\]/m);
+  assert.ok(tpl, "NEVER_READ_ENV_TEMPLATES not found in never_read.py");
+  assert.deepEqual([...tpl[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]), [...NEVER_READ_ENV_TEMPLATES]);
   const head = PY.match(/^NEVER_READ_HEAD_LINES = (\d+)/m);
   assert.equal(Number(head?.[1]), NEVER_READ_HEAD_LINES);
 });

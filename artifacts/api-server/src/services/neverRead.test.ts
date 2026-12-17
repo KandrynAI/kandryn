@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { headLines, neverReadContent, neverReadPath } from "../../../../shared/types/neverRead.js";
+import { headLines, isEnvTemplate, NEVER_READ_ENV_TEMPLATES, neverReadContent, neverReadPath } from "../../../../shared/types/neverRead.js";
 import * as summaryModule from "../../../../shared/types/neverReadLists.js";
 import { countNeverRead, neverRead, readableGraph, readablePaths } from "../../../../shared/types/neverReadLists.js";
 
@@ -54,6 +54,18 @@ test("path near misses are read", () => {
   ]) {
     assert.equal(neverReadPath(p), null, p);
   }
+});
+
+test("the env templates are read, by exact name in any folder; every other .env stays never read", () => {
+  for (const p of [".env.example", ".env.sample", ".env.template", ".env.dist", ".env.defaults", "api/.env.example", "deploy/config/.ENV.Sample", "web\\.env.dist"]) {
+    assert.equal(neverReadPath(p), null, p);
+    assert.equal(isEnvTemplate(p), true, p);
+  }
+  for (const p of [".env", ".env.local", ".env.production", "api/.env.test", ".env.example.local", ".env.examples", ".env.sample2", ".env.dist.bak", ".env.template.old", ".env-example", ".envexample"]) {
+    assert.notEqual(neverReadPath(p), null, p);
+    assert.equal(isEnvTemplate(p), false, p);
+  }
+  assert.deepEqual([...NEVER_READ_ENV_TEMPLATES], [".env.example", ".env.sample", ".env.template", ".env.dist", ".env.defaults"]);
 });
 
 test("neverReadPath never throws on odd input", () => {

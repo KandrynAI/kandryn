@@ -152,6 +152,16 @@ export type FailureCode =
   | "dependency_match_failed"
   // The pattern check for secrets in added lines (SD-2).
   | "secret_check_failed"
+  // The repository index (graphify). Stored in repositories.graph_error as a
+  // code, never as text from the indexing service or its extractor (M-0).
+  | "graph_clone_failed"
+  | "graph_extract_failed"
+  | "graph_extract_timeout"
+  | "graph_index_failed"
+  | "graph_no_url"
+  | "graph_not_configured"
+  | "graph_handoff_refused"
+  | "graph_handoff_unreachable"
   | "unknown";
 
 export interface FailureCopy {
@@ -561,6 +571,38 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   request_failed: {
     sentence: "This request could not be completed.",
     action: "Check what was entered and try again. If it keeps happening, contact support with the reference shown.",
+  },
+  graph_clone_failed: {
+    sentence: "The indexing service could not copy this repository.",
+    action: "Check the repository's connection, then rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_extract_failed: {
+    sentence: "The indexing service could not build an index for this repository.",
+    action: "Rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_extract_timeout: {
+    sentence: "Indexing this repository took longer than the indexing service allows.",
+    action: "Rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_index_failed: {
+    sentence: "The last index of this repository did not finish.",
+    action: "Rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_no_url: {
+    sentence: "This repository has no URL, so it cannot be indexed.",
+    action: "Set the repository's URL in its settings, then rebuild the index.",
+  },
+  graph_not_configured: {
+    sentence: "Indexing is not configured for this deployment.",
+    action: "Runs still work, with keyword file selection. Contact support to turn indexing on.",
+  },
+  graph_handoff_refused: {
+    sentence: "The indexing service refused the request to index this repository.",
+    action: "Kandryn tries again within a few minutes. If it keeps happening, contact support and quote the reference.",
+  },
+  graph_handoff_unreachable: {
+    sentence: "The indexing service could not be reached.",
+    action: "Kandryn tries again within a few minutes. If it keeps happening, contact support and quote the reference.",
   },
   dependency_match_failed: {
     sentence: "Kandryn could not compare this repository's packages with the vulnerability data.",

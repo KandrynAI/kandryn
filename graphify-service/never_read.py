@@ -41,6 +41,16 @@ NEVER_READ_NAMES = {
 
 NEVER_READ_NAME_PREFIX_ENV = ".env"
 
+# Committed environment templates: exact names, readable (mirror of
+# NEVER_READ_ENV_TEMPLATES in shared/types/neverRead.ts).
+NEVER_READ_ENV_TEMPLATES = [
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    ".env.defaults",
+]
+
 NEVER_READ_HEAD_LINES = 8
 
 # Bytes read to find the first lines; never more.
@@ -59,7 +69,7 @@ def path_kind(path: str):
     if not segs:
         return None
     name = segs[-1].lower()
-    if name.startswith(NEVER_READ_NAME_PREFIX_ENV):
+    if name.startswith(NEVER_READ_NAME_PREFIX_ENV) and name not in NEVER_READ_ENV_TEMPLATES:
         return "environment"
     if name in NEVER_READ_NAMES:
         return NEVER_READ_NAMES[name]

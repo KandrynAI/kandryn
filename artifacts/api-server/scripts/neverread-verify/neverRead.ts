@@ -232,6 +232,21 @@ async function main() {
     check("the indexing callback stores no never-read node", cb.status === 200 && stored.every((p) => !(p in NEVER) || CONTENT_ONLY.includes(p)), JSON.stringify(stored));
     check("...nor an edge touching one, and counts what it kept", g.graph_json.edges.length === 0 && g.graph_node_count === stored.length);
 
+    // A failed index: only a code and a reference are kept, whatever text the
+    // service sends (an older service sends `error` text that can quote a file).
+    const failing = await newRepo(OWNER);
+    MARKERS.push(M("error"));
+    const oldStyle = await call("POST", "/internal/graphify-callback", "", { repo_id: failing.id, graph: null, error: `graphify produced no graph: ${M("error")}` }, { "x-service-secret": "nr-secret" });
+    const [f1] = (await db.execute<{ graph_error: string | null }>(sql`SELECT graph_error FROM repositories WHERE id = ${failing.id}`)).rows;
+    check("a failure callback with text stores a code, not the text", oldStyle.status === 200 && f1.graph_error === "graph_index_failed", f1.graph_error ?? "null");
+    await call("POST", "/internal/graphify-callback", "", { repo_id: failing.id, graph: null, error_code: "graph_extract_failed", reference: "a1b2c3d4e5f6", error: M("error") }, { "x-service-secret": "nr-secret" });
+    const gs = await call("GET", `/repositories/${failing.id}/graph`, OWNER);
+    check(
+      "...and the graph status reads the fixed wording with the service's reference",
+      gs.status === 200 && (gs.body.failure as { code?: string } | null)?.code === "graph_extract_failed" && gs.body.reference === "a1b2c3d4e5f6" && gs.body.error === (gs.body.failure as { sentence?: string } | null)?.sentence,
+      gs.text.slice(0, 300),
+    );
+
     // GET /repositories/:id: the counts for the owner, nothing for an outsider.
     await db.execute(sql`UPDATE repositories SET project_id = NULL WHERE id = ${repo.id}`);
     const own = await call("GET", `/repositories/${repo.id}`, OWNER);

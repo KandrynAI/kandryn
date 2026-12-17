@@ -99,6 +99,8 @@ test("2. only a registered reader opens a never-read path", () => {
 /** The list's tells: a never-read extension as a literal, or a `.env` name rule. */
 const LIST_LITERAL = /["'`]\.(zwr|gsa|gbl|glo|kid|dat|gld|mjl|sqlite3?|db|mdb|accdb|bak|dump|hl7)["'`]/i;
 const ENV_RULE = /startsWith\(\s*["'`]\.env|\/\^\\\.env/;
+/** A second list of environment templates (spelled as a literal or a regex). */
+const ENV_TEMPLATE_RULE = /\.env\\?\.\(?(example|sample|template|dist|defaults)\b/i;
 
 const SECOND_LIST_ALLOWED: Record<string, string> = {
   "services/preview/classifyRules.ts":
@@ -115,12 +117,14 @@ test("3. the never-read list lives in one file", () => {
   for (const f of files) {
     const r = relative(ROOT, f).split(sep).join("/");
     const key = r.replace("artifacts/api-server/src/", "");
-    if (key in SECOND_LIST_ALLOWED) continue;
+    const allowed = key in SECOND_LIST_ALLOWED;
     read(f)
       .split("\n")
       .forEach((line, i) => {
         if (/^\s*(\/\/|\*)/.test(line)) return;
-        if (LIST_LITERAL.test(line) || ENV_RULE.test(line)) offenders.push(`${r}:${i + 1}`);
+        // The template names have no allowlist: not even the preview may keep its own.
+        if (ENV_TEMPLATE_RULE.test(line)) offenders.push(`${r}:${i + 1}`);
+        else if (!allowed && (LIST_LITERAL.test(line) || ENV_RULE.test(line))) offenders.push(`${r}:${i + 1}`);
       });
   }
   assert.deepEqual(offenders, [], "Use shared/types/neverRead.ts instead of a second list.");
@@ -128,5 +132,6 @@ test("3. the never-read list lives in one file", () => {
   for (const name of readdirSync(join(ROOT, "graphify-service"))) {
     if (!name.endsWith(".py") || name === "never_read.py") continue;
     assert.doesNotMatch(read(join(ROOT, "graphify-service", name)), LIST_LITERAL, name);
+    assert.doesNotMatch(read(join(ROOT, "graphify-service", name)), ENV_TEMPLATE_RULE, name);
   }
 });

@@ -1,6 +1,8 @@
 import os
 import hmac
 import json
+import logging
+import secrets
 import tempfile
 import shutil
 import asyncio
@@ -13,6 +15,27 @@ import httpx
 from never_read import remove_never_read
 
 app = FastAPI(title="Kandryn Graphify Service")
+log = logging.getLogger("graphify-service")
+
+# What the callback may say about a failure: one of these codes and a
+# reference, never text. Extractor output can quote a file it was parsing and a
+# clone error can carry the token in its URL, so the detail stays in this
+# service's own log, without content (M-0). The server maps each code to its
+# wording in failureCopy.
+ERROR_CODES = ("graph_clone_failed", "graph_extract_failed", "graph_extract_timeout", "graph_index_failed")
+
+
+def _fail_detail(stage: str, err: BaseException = None, returncode=None) -> dict:
+    """What the service log keeps about a failure: names and numbers only."""
+    detail = {"stage": stage}
+    if err is not None:
+        detail["error_type"] = type(err).__name__
+        status = getattr(err, "status", None)
+        if isinstance(status, int):
+            detail["status"] = status
+    if returncode is not None:
+        detail["returncode"] = returncode
+    return detail
 
 # Simple auth — Kandryn API sends this header
 GRAPHIFY_SERVICE_SECRET = os.environ.get("GRAPHIFY_SERVICE_SECRET", "")
@@ -72,6 +95,8 @@ async def _index_and_callback(
     repo_url: str, github_token: str, repo_id: int, callback_url: str
 ):
     tmpdir = None
+    reference = secrets.token_hex(6)
+    stage = "clone"
     try:
         # Clone with token auth
         auth_url = repo_url.replace(
@@ -82,43 +107,51 @@ async def _index_and_callback(
 
         # Never-read files (M-0) leave the checkout before graphify sees it,
         # so they are never parsed, put in the graph or sent back.
+        stage = "extract"
         remove_never_read(tmpdir)
 
-        # Run graphify — code only, no HTML (smaller output)
+        # Run graphify — code only, no HTML (smaller output). Its output is
+        # never forwarded or logged: it can quote the files it parsed.
         proc = await asyncio.create_subprocess_exec(
             "graphify", "extract", tmpdir,
             "--code-only", "--no-viz", "--no-cluster",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
             cwd=tmpdir,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+        await asyncio.wait_for(proc.wait(), timeout=120)
 
         graph_path = Path(tmpdir) / "graphify-out" / "graph.json"
         if not graph_path.exists():
-            await _post_callback(callback_url, repo_id, None,
-                                 f"graphify produced no graph: {stderr.decode()[:500]}")
+            await _post_failure(callback_url, repo_id, "graph_extract_failed", reference,
+                                _fail_detail("extract", returncode=proc.returncode))
             return
 
         graph = json.loads(graph_path.read_text())
-        await _post_callback(callback_url, repo_id, graph, None)
+        await _post_callback(callback_url, repo_id, graph, None, None)
 
-    except asyncio.TimeoutError:
-        await _post_callback(callback_url, repo_id, None,
-                             "Graphify indexing timed out after 120s")
+    except asyncio.TimeoutError as e:
+        await _post_failure(callback_url, repo_id, "graph_extract_timeout", reference, _fail_detail(stage, e))
     except Exception as e:
-        await _post_callback(callback_url, repo_id, None, str(e)[:500])
+        code = "graph_clone_failed" if stage == "clone" else "graph_index_failed"
+        await _post_failure(callback_url, repo_id, code, reference, _fail_detail(stage, e))
     finally:
         if tmpdir:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-async def _post_callback(callback_url, repo_id, graph, error):
+async def _post_failure(callback_url, repo_id, code, reference, detail):
+    log.warning("index failed repo_id=%s code=%s reference=%s detail=%s", repo_id, code, reference, detail)
+    await _post_callback(callback_url, repo_id, None, code, reference)
+
+
+async def _post_callback(callback_url, repo_id, graph, error_code, reference):
     async with httpx.AsyncClient(timeout=30) as client:
         await client.post(callback_url, json={
-            "repo_id": repo_id,
-            "graph":   graph,
-            "error":   error,
+            "repo_id":    repo_id,
+            "graph":      graph,
+            "error_code": error_code,
+            "reference":  reference,
         }, headers={"x-service-secret": GRAPHIFY_SERVICE_SECRET})
 
 

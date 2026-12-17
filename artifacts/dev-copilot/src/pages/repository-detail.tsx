@@ -24,6 +24,7 @@ import { BaselineScanPanel } from "@/components/repository/BaselineScanPanel";
 import { ReviewScanPanel } from "@/components/repository/ReviewScanPanel";
 import { DependenciesPanel } from "@/components/repository/DependenciesPanel";
 import { neverReadLine } from "@/lib/neverReadView";
+import { graphFailureText } from "@/lib/graphStatusView";
 import type { Repository as RepositoryView } from "@/services/api";
 import { SECURITY_CHECK_CONTEXT } from "../../../../shared/types/branding";
 import { repoCaps, type RepositoryCapabilities } from "@/lib/capabilities";
@@ -503,7 +504,7 @@ function GraphifySection({ repoId, canUpload, canRebuild }: { repoId: number; ca
       } else if (s === "failed") {
         toast({
           title: "Graph rebuild failed",
-          description: status?.error ?? "The Graphify service reported an error.",
+          description: graphFailureText(status) ?? "The Graphify service reported an error.",
           variant: "destructive",
         });
       }
@@ -588,7 +589,7 @@ function GraphifySection({ repoId, canUpload, canRebuild }: { repoId: number; ca
       : isIndexing
       ? "Indexing… this can take a minute"
       : graphStatus === "failed"
-        ? `Rebuild failed${status?.error ? ` — ${status.error}` : ""}`
+        ? `Rebuild failed${graphFailureText(status) ? `. ${graphFailureText(status)}` : ""}`
         : graphStatus === "stale"
           ? "Stale — repository URL changed; retrieval is tree-only until a rebuild completes"
           : !built

@@ -80,6 +80,28 @@ export const NEVER_READ_NAMES: Readonly<Record<string, NeverReadKind>> = {
 /** Any file name starting with this (case-insensitive) is an environment file. */
 export const NEVER_READ_NAME_PREFIX_ENV = ".env";
 
+/**
+ * Committed environment TEMPLATES: exact file names (case-insensitive, in any
+ * folder) that are readable and changeable even though they start with `.env`.
+ * They hold placeholder names, not values, and a change often has to add one.
+ * Every other `.env` and `.env.*` stays never read. This is the one list of them.
+ */
+export const NEVER_READ_ENV_TEMPLATES: readonly string[] = Object.freeze([
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+  ".env.dist",
+  ".env.defaults",
+]);
+
+/** Is this path's file name one of the readable environment templates? */
+export function isEnvTemplate(path: string): boolean {
+  if (typeof path !== "string") return false;
+  const segs = segments(path);
+  if (segs.length === 0) return false;
+  return NEVER_READ_ENV_TEMPLATES.includes(segs[segs.length - 1].toLowerCase());
+}
+
 /** How many leading lines the content rules look at. */
 export const NEVER_READ_HEAD_LINES = 8;
 
@@ -98,7 +120,7 @@ export function neverReadPath(path: string): NeverReadKind | null {
   if (segs.length === 0) return null;
   const name = segs[segs.length - 1].toLowerCase();
 
-  if (name.startsWith(NEVER_READ_NAME_PREFIX_ENV)) return "environment";
+  if (name.startsWith(NEVER_READ_NAME_PREFIX_ENV) && !NEVER_READ_ENV_TEMPLATES.includes(name)) return "environment";
   const named = NEVER_READ_NAMES[name];
   if (named) return named;
   const dot = name.lastIndexOf(".");

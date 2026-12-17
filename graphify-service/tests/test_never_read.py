@@ -64,6 +64,11 @@ def test_rules_match_the_typescript_cases():
     assert never_read.path_kind("Packages/K/Globals/x.zwr") == "global_export"
     assert never_read.path_kind("PATCH.KID") == "transport"
     assert never_read.path_kind("api/.ENV.local") == "environment"
+    for name in never_read.NEVER_READ_ENV_TEMPLATES:
+        assert never_read.path_kind(name) is None
+        assert never_read.path_kind("api/" + name.upper()) is None
+    assert never_read.path_kind(".env.example.local") == "environment"
+    assert never_read.path_kind(".env.examples") == "environment"
     assert never_read.path_kind("Packages.csv") is None
     assert never_read.path_kind("src/server.go") is None
     assert never_read.path_kind("Globals/readme.md") is None
@@ -96,22 +101,24 @@ def test_index_removes_never_read_files_before_extraction(tmp_path, monkeypatch)
     seen = {}
 
     class FakeProc:
-        async def communicate(self):
+        returncode = 0
+
+        async def wait(self):
             root = checkout["root"]
             seen["files"] = remaining(root)
             seen["text"] = "".join((root / f).read_text() for f in seen["files"])
             out = root / "graphify-out"
             out.mkdir()
             (out / "graph.json").write_text('{"nodes": [], "edges": [], "metadata": {}}')
-            return b"", b""
+            return 0
 
     async def fake_exec(*args, **kwargs):
         return FakeProc()
 
     posted = {}
 
-    async def fake_post(callback_url, repo_id, graph, error):
-        posted.update(graph=graph, error=error)
+    async def fake_post(callback_url, repo_id, graph, error_code, reference):
+        posted.update(graph=graph, error=error_code)
 
     monkeypatch.setattr(main.git.Repo, "clone_from", staticmethod(fake_clone))
     monkeypatch.setattr(main.asyncio, "create_subprocess_exec", fake_exec)
@@ -123,3 +130,88 @@ def test_index_removes_never_read_files_before_extraction(tmp_path, monkeypatch)
     assert MARKER not in seen["text"]
     assert posted["error"] is None
     assert MARKER not in str(posted["graph"])
+
+
+def _run_failure(monkeypatch, caplog, clone, proc_wait):
+    """Run one index that fails; return what the callback was sent."""
+    monkeypatch.setenv("GRAPHIFY_SERVICE_SECRET", "s")
+    import main
+    main = importlib.reload(main)
+
+    class FakeProc:
+        returncode = 2
+
+        async def wait(self):
+            return await proc_wait()
+
+    async def fake_exec(*args, **kwargs):
+        # The extractor's output is never captured, so it cannot be forwarded.
+        assert kwargs.get("stdout") is main.asyncio.subprocess.DEVNULL
+        assert kwargs.get("stderr") is main.asyncio.subprocess.DEVNULL
+        return FakeProc()
+
+    sent = []
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            sent.append(json)
+
+    monkeypatch.setattr(main.git.Repo, "clone_from", staticmethod(clone))
+    monkeypatch.setattr(main.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    with caplog.at_level("DEBUG"):
+        asyncio.run(main._index_and_callback("https://github.com/o/r", "TOKEN-SECRET", 7, "https://cb.invalid"))
+    assert len(sent) == 1
+    body = sent[0]
+    assert set(body) == {"repo_id", "graph", "error_code", "reference"}
+    assert body["graph"] is None
+    assert body["error_code"] in main.ERROR_CODES
+    assert len(body["reference"]) == 12 and int(body["reference"], 16) >= 0
+    for text in (str(body), caplog.text):
+        assert MARKER not in text
+        assert "TOKEN-SECRET" not in text
+    assert body["reference"] in caplog.text
+    return body
+
+
+def test_an_extractor_failure_sends_a_code_and_reference_only(tmp_path, monkeypatch, caplog):
+    def clone(url, path, depth=1):
+        (Path(path) / "src").mkdir(parents=True)
+        (Path(path) / "src" / "a.py").write_text(MARKER)
+
+    async def wait():
+        return 2  # no graph produced
+
+    body = _run_failure(monkeypatch, caplog, clone, wait)
+    assert body["error_code"] == "graph_extract_failed"
+
+
+def test_a_clone_failure_never_sends_or_logs_its_message(tmp_path, monkeypatch, caplog):
+    def clone(url, path, depth=1):
+        raise RuntimeError(f"clone of {url} failed: {MARKER}")
+
+    async def wait():
+        return 0
+
+    body = _run_failure(monkeypatch, caplog, clone, wait)
+    assert body["error_code"] == "graph_clone_failed"
+
+
+def test_a_timeout_is_a_code(tmp_path, monkeypatch, caplog):
+    def clone(url, path, depth=1):
+        pass
+
+    async def wait():
+        raise asyncio.TimeoutError()
+
+    body = _run_failure(monkeypatch, caplog, clone, wait)
+    assert body["error_code"] == "graph_extract_timeout"

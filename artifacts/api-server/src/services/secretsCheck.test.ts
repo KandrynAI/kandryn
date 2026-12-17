@@ -113,6 +113,15 @@ test("a .env file is never read, whatever its content", () => {
   for (const p of ["src/env.ts", "environment.ts", "docs/dotenv.md", "src/.envoy/config.yaml"]) assert.ok(!isEnvFile(p) || p.includes("/.env"), p);
 });
 
+test("an env template is checked like any readable file: a secret on an added line is reported", () => {
+  for (const p of [".env.example", "api/.env.sample", "deploy/.ENV.Defaults"]) {
+    assert.equal(isEnvFile(p), false, p);
+    const r = checkAddedLines([edited(p, "A=\n", `A=\n${FAKES.host_github}\n`)]);
+    assert.deepEqual(r.results.map((x) => [x.filePath, x.line]), [[p, 2]], p);
+    assert.deepEqual(r.notChecked, [], p);
+  }
+});
+
 test("an edit with no stored diff is reported as not checked, never read whole; a delete has nothing added", () => {
   const r = checkAddedLines([
     { filePath: "a.ts", op: "edit", content: FAKES.payment, diff: null },

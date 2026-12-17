@@ -38,6 +38,7 @@ import { activeViewProjectIds, projectAccess, repositoryAccess } from "../servic
 import { repositoryCapabilities } from "../services/accessCore.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { publicNeverReadSummary, readableGraph } from "../../../../shared/types/neverReadLists.js";
+import { publicGraphError } from "../services/graphError.js";
 
 const router: IRouter = Router();
 
@@ -576,7 +577,8 @@ router.get("/repositories/:repoId/graph", async (req, res): Promise<void> => {
     nodeCount: repo.graphNodeCount,
     stale: repo.graphBuiltAt != null && !isGraphUsable(repo.graphBuiltAt),
     status: repo.graphStatus,
-    error: repo.graphError,
+    // A code is stored, never text (M-0): the reader gets the fixed wording.
+    ...(publicGraphError(repo.graphError, repo.id) ?? { error: null, failure: null, reference: null }),
   });
 });
 

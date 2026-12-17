@@ -144,7 +144,10 @@ export interface RepositoryGraphStatus {
   // 'stale' is set when the repo URL changed after the build — the graph is kept
   // but retrieval refuses it (tree-only) until a rebuild succeeds.
   status: 'idle' | 'queued' | 'indexing' | 'succeeded' | 'failed' | 'stale';
+  /** The fixed sentence for a stored failure code (M-0), never service text. */
   error: string | null;
+  failure?: { code: string; sentence: string; action: string } | null;
+  reference?: string | null;
 }
 
 export function fetchRepositoryGraphStatus(repoId: number): Promise<RepositoryGraphStatus> {
