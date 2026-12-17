@@ -333,7 +333,7 @@ async function main() {
   const [repoC] = await db.select().from(repositoriesTable).where(eq(repositoriesTable.id, C.repo.id));
   check(
     "index rebuild with no workspace token: nothing sent, row failed in words",
-    indexC.calls.length === 0 && repoC.graphStatus === "failed" && (repoC.graphError ?? "").length > 0,
+    indexC.calls.length === 0 && repoC.graphStatus === "failed" && (repoC.graphError ?? "").startsWith("workspace_repository_missing"),
     `${indexC.calls.length} calls, ${repoC.graphStatus}`,
   );
 

@@ -30,6 +30,7 @@
 
 import type { ChangePreviewKindName, ChangePreviewOp } from "../../../../../shared/types/changePreview.js";
 import type { StackProfile } from "../../stack/detector.js";
+import { isEnvTemplate } from "../../../../../shared/types/neverRead.js";
 
 /** One file, prepared once so each rule does not re-derive the same parts. */
 export interface RuleFile {
@@ -457,7 +458,6 @@ export const INTEGRATION_RULES: Rule[] = [
  * never read: `prepareFile` blanks the content before any rule sees it.
  */
 export const REAL_ENV_FILE = /^\.env(\.(local|development|dev|staging|stage|test|production|prod))?$/i;
-const ENV_TEMPLATE = /^\.env\.(example|sample|template|dist|defaults)$/i;
 
 export const CONFIG_RULES: Rule[] = [
   {
@@ -473,7 +473,7 @@ export const CONFIG_RULES: Rule[] = [
   {
     id: "config.env",
     description: "Environment variable file",
-    match: (f) => ENV_TEMPLATE.test(f.baseLower) || REAL_ENV_FILE.test(f.baseLower),
+    match: (f) => isEnvTemplate(f.baseLower) || REAL_ENV_FILE.test(f.baseLower),
   },
   {
     id: "config.terraform",

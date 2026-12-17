@@ -7,6 +7,7 @@
  * cancels good files because one was bad, or a concurrency bound that drifts,
  * is the kind of fault you only notice with five files in flight.
  */
+import { neverReadPath } from '../../../../shared/types/neverRead.ts';
 
 export type KnowledgeDocType = 'architecture' | 'requirements' | 'design' | 'other';
 
@@ -69,10 +70,16 @@ export interface ValidateContext {
  * Why this file cannot be uploaded, or null if it can. One message, phrased
  * for the row it appears on.
  */
+/** The same sentence the server sends (failureCopy `knowledge_never_read`). */
+export const NEVER_READ_UPLOAD_MESSAGE =
+  'Kandryn does not accept this kind of file, such as a data export, a database file or a health message, because it can hold patient records. It was not stored.';
+
 export function validateFile(
   file: { name: string; size: number },
   ctx: ValidateContext,
 ): string | null {
+  // Never-read kinds (M-0): refused by name, in the server's own words.
+  if (neverReadPath(file.name)) return NEVER_READ_UPLOAD_MESSAGE;
   const ext = extensionOf(file.name);
   if (!ALLOWED_EXTENSIONS.includes(ext as (typeof ALLOWED_EXTENSIONS)[number])) {
     return 'Unsupported file type. Use .md, .txt, .csv, .pdf or .docx.';

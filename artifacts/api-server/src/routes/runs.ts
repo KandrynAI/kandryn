@@ -619,7 +619,7 @@ function withApplyReasonCopy<T extends { applyReason: string | null; applyDetail
 ): Array<T & { applyReasonCopy: ReturnType<typeof describeApplyReason>; pathRepairCopy: PathRepairCopy }> {
   return files.map((f) => ({
     ...f,
-    applyReasonCopy: describeApplyReason(f.applyReason),
+    applyReasonCopy: describeApplyReason(f.applyReason, f.applyDetail),
     pathRepairCopy: describePathRepair(f.applyDetail, f.applyReason),
   }));
 }

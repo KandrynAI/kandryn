@@ -13,6 +13,8 @@ import * as audit from "./auditService.js";
 import { logger } from "../lib/logger.js";
 import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
+import { readablePaths } from "../../../../shared/types/neverReadLists.js";
+import { neverReadPath } from "../../../../shared/types/neverRead.js";
 
 const CANDIDATE_CAP = 25;
 const FILE_CAP = 10; // §1.3 — never plan more than 10 files
@@ -91,7 +93,8 @@ export function validatePlan(
 export function rankCandidatePaths(paths: string[], keywords: string[], cap = CANDIDATE_CAP): PlanCandidateFile[] {
   const kw = keywords.map((k) => k.toLowerCase()).filter(Boolean);
   if (kw.length === 0) return [];
-  return paths
+  // A never-read path (M-0) is never a candidate.
+  return readablePaths(paths)
     .map((path) => {
       const lower = path.toLowerCase();
       const score = kw.reduce((n, k) => n + (lower.includes(k) ? 1 : 0), 0);
@@ -388,8 +391,10 @@ interface PlannerContext {
 
 function buildPlannerPrompt(ctx: PlannerContext, feedback: string | null): string {
   const ac = ctx.workItem.acceptanceCriteria ?? [];
-  const treeLines = ctx.tree.slice(0, TREE_CAP);
-  const treeNote = ctx.tree.length > TREE_CAP ? `\n… (${ctx.tree.length - TREE_CAP} more paths omitted)` : "";
+  // Never-read paths (M-0) are never offered to the planner.
+  const tree = readablePaths(ctx.tree);
+  const treeLines = tree.slice(0, TREE_CAP);
+  const treeNote = tree.length > TREE_CAP ? `\n… (${tree.length - TREE_CAP} more paths omitted)` : "";
   const providerNote = ctx.treeTruncated
     ? "\n… (the repository is too large to list in full, so a path missing here may still exist)"
     : "";
@@ -584,6 +589,8 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
     candidates = rankCandidatePaths(tree, keywords);
     retrievalMode = "keyword";
   }
+  // A never-read path (M-0) is never a candidate, whichever source named it.
+  candidates = candidates.filter((c) => neverReadPath(c.path) === null);
   const retrievalMs = Date.now() - tRetrieval;
 
   // Planner call.

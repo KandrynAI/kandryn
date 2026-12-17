@@ -112,6 +112,9 @@ export type FailureCode =
   | "commit_create_exists"
   // A commit refused because the default branch moved while it was prepared.
   | "commit_head_moved"
+  // M-0: a commit or an upload refused because the file is never read.
+  | "commit_never_read"
+  | "knowledge_never_read"
   // A scheduled run held at dispatch, and a decided run nobody started.
   | "held_item_busy"
   | "held_starter_left"
@@ -149,6 +152,16 @@ export type FailureCode =
   | "dependency_match_failed"
   // The pattern check for secrets in added lines (SD-2).
   | "secret_check_failed"
+  // The repository index (graphify). Stored in repositories.graph_error as a
+  // code, never as text from the indexing service or its extractor (M-0).
+  | "graph_clone_failed"
+  | "graph_extract_failed"
+  | "graph_extract_timeout"
+  | "graph_index_failed"
+  | "graph_no_url"
+  | "graph_not_configured"
+  | "graph_handoff_refused"
+  | "graph_handoff_unreachable"
   | "unknown";
 
 export interface FailureCopy {
@@ -473,6 +486,16 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "The default branch changed while this commit was being prepared, so nothing was written.",
     action: "Commit again to use the latest code.",
   },
+  commit_never_read: {
+    sentence:
+      "This change touches a file Kandryn never reads or changes, such as a data export or a database file. Nothing was committed.",
+    action: "Make that part of the change outside Kandryn.",
+  },
+  knowledge_never_read: {
+    sentence:
+      "Kandryn does not accept this kind of file, such as a data export, a database file or a health message, because it can hold patient records. It was not stored.",
+    action: "Upload a document that describes the system instead.",
+  },
   held_item_busy: {
     sentence: "Held: another run on this item was already in progress when this one was due, so it did not start.",
     action: "Start it again once that run has finished.",
@@ -548,6 +571,38 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   request_failed: {
     sentence: "This request could not be completed.",
     action: "Check what was entered and try again. If it keeps happening, contact support with the reference shown.",
+  },
+  graph_clone_failed: {
+    sentence: "The indexing service could not copy this repository.",
+    action: "Check the repository's connection, then rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_extract_failed: {
+    sentence: "The indexing service could not build an index for this repository.",
+    action: "Rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_extract_timeout: {
+    sentence: "Indexing this repository took longer than the indexing service allows.",
+    action: "Rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_index_failed: {
+    sentence: "The last index of this repository did not finish.",
+    action: "Rebuild the index. If it keeps failing, contact support and quote the reference.",
+  },
+  graph_no_url: {
+    sentence: "This repository has no URL, so it cannot be indexed.",
+    action: "Set the repository's URL in its settings, then rebuild the index.",
+  },
+  graph_not_configured: {
+    sentence: "Indexing is not configured for this deployment.",
+    action: "Runs still work, with keyword file selection. Contact support to turn indexing on.",
+  },
+  graph_handoff_refused: {
+    sentence: "The indexing service refused the request to index this repository.",
+    action: "Kandryn tries again within a few minutes. If it keeps happening, contact support and quote the reference.",
+  },
+  graph_handoff_unreachable: {
+    sentence: "The indexing service could not be reached.",
+    action: "Kandryn tries again within a few minutes. If it keeps happening, contact support and quote the reference.",
   },
   dependency_match_failed: {
     sentence: "Kandryn could not compare this repository's packages with the vulnerability data.",
@@ -678,14 +733,30 @@ export const APPLY_REASON_COPY: Record<Exclude<ApplyReason, "other">, { sentence
   },
 };
 
+/**
+ * A file refused because it is never read (M-0). Stored as reason `other`
+ * with `apply_detail.neverRead` set to the kind, so no CHECK had to change.
+ */
+export const NEVER_READ_APPLY_COPY = {
+  sentence: "Kandryn never reads or changes this kind of file, such as a data export or a database file, so this file was not changed.",
+  action: "If the change is needed, make it outside Kandryn.",
+} as const;
+
+const NEVER_READ_DETAIL_KINDS = new Set(["global_export", "transport", "database", "health_message", "environment"]);
+
 export interface ApplyReasonCopy {
-  reason: Exclude<ApplyReason, "other">;
+  reason: Exclude<ApplyReason, "other"> | "never_read";
   sentence: string;
   action: string;
 }
 
-/** The copy for a stored apply reason, or null when the page should use its generic wording. */
-export function describeApplyReason(reason: unknown): ApplyReasonCopy | null {
+/**
+ * The copy for a stored apply reason, or null when the page should use its
+ * generic wording. A never-read refusal (M-0) is recognized from the detail.
+ */
+export function describeApplyReason(reason: unknown, detail?: unknown): ApplyReasonCopy | null {
+  const kind = detail && typeof detail === "object" ? (detail as Record<string, unknown>).neverRead : undefined;
+  if (typeof kind === "string" && NEVER_READ_DETAIL_KINDS.has(kind)) return { reason: "never_read", ...NEVER_READ_APPLY_COPY };
   if (typeof reason !== "string" || !Object.prototype.hasOwnProperty.call(APPLY_REASON_COPY, reason)) return null;
   const r = reason as Exclude<ApplyReason, "other">;
   return { reason: r, ...APPLY_REASON_COPY[r] };

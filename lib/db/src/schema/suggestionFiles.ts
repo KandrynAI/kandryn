@@ -46,6 +46,8 @@ type ApplyDetail = {
   originalPath?: string;
   chosenPath?: string;
   pathCandidates?: string[];
+  /** M-0: the file is never read; the kind only. Type only, no SQL (jsonb). */
+  neverRead?: "global_export" | "transport" | "database" | "health_message" | "environment";
 };
 
 /**

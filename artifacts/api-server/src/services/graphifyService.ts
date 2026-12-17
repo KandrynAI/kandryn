@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db, repositoriesTable } from "@workspace/db";
 import { credentialProjectForRepository, resolveProjectCredential } from "./projectCredentials.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
+import { graphErrorValue } from "./graphError.js";
 
 // Pure usability predicates live in a db-free module (unit-testable); re-exported
 // here so existing callers keep importing them from graphifyService.
@@ -241,9 +242,9 @@ export async function triggerRepoIndex({
  *
  * Shared by the immediate trigger and the dispatcher's drain so there is one
  * place that knows the request shape and one place that decides what a refusal
- * means. Returns a note written for a customer to read on the repository row,
- * never the raw error: a connection string or a token could otherwise reach
- * the UI through graph_error.
+ * means. Returns the failureCopy code to store on the repository row, never
+ * the raw error: a connection string or a token could otherwise reach the UI
+ * through graph_error (M-0: the column holds codes only, see graphError.ts).
  */
 async function dispatchIndexRequest(
   repoUrl: string,
@@ -252,7 +253,7 @@ async function dispatchIndexRequest(
   log?: { warn: (obj: unknown, msg: string) => void },
 ): Promise<{ ok: boolean; note: string }> {
   const graphifyUrl = process.env.GRAPHIFY_SERVICE_URL;
-  if (!graphifyUrl) return { ok: false, note: "Indexing is not configured." };
+  if (!graphifyUrl) return { ok: false, note: graphErrorValue("graph_not_configured") };
   const callbackUrl = `${process.env.APP_BASE_URL ?? "https://app.kandryn.com"}/api/internal/graphify-callback`;
   try {
     const res = await fetch(`${graphifyUrl}/index`, {
@@ -271,10 +272,10 @@ async function dispatchIndexRequest(
     });
     if (res.ok) return { ok: true, note: "" };
     log?.warn({ repoId, status: res.status }, "Graphify index handoff refused");
-    return { ok: false, note: `The indexing service answered ${res.status}. Retrying shortly.` };
+    return { ok: false, note: graphErrorValue("graph_handoff_refused") };
   } catch (err) {
     log?.warn({ repoId, err }, "Graphify index handoff failed");
-    return { ok: false, note: "The indexing service could not be reached. Retrying shortly." };
+    return { ok: false, note: graphErrorValue("graph_handoff_unreachable") };
   }
 }
 
@@ -370,7 +371,7 @@ export async function dispatchQueuedIndexes(): Promise<number[]> {
       // than leaving it in the queue for ever.
       await db
         .update(repositoriesTable)
-        .set({ graphStatus: "failed", graphError: "This repository has no URL. Set one, then rebuild." })
+        .set({ graphStatus: "failed", graphError: graphErrorValue("graph_no_url") })
         .where(and(eq(repositoriesTable.id, repo.id), eq(repositoriesTable.graphStatus, "queued")));
       continue;
     }
@@ -387,7 +388,7 @@ export async function dispatchQueuedIndexes(): Promise<number[]> {
     if (creds.refusal) {
       await db
         .update(repositoriesTable)
-        .set({ graphStatus: "failed", graphError: creds.refusal.sentence, graphStartedAt: null })
+        .set({ graphStatus: "failed", graphError: graphErrorValue(creds.refusal.code), graphStartedAt: null })
         .where(eq(repositoriesTable.id, repo.id));
       continue;
     }

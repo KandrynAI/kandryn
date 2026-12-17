@@ -12,6 +12,8 @@
  *    returns, which the caller writes to knowledge_chunks. It is never logged,
  *    never put on the source row, and never echoed in an error.
  */
+import { neverReadContent } from "../../../../shared/types/neverRead.js";
+import { FAILURE_COPY } from "./failureCopy.js";
 
 /** Chunk sizing, in the same crude token estimate the context pack uses. */
 export const CHUNK_TARGET_TOKENS = 600;
@@ -262,6 +264,7 @@ export async function parseDocument(bytes: Buffer, fileName: string): Promise<Pa
     const all: ParsedChunk[] = [];
     pages.forEach((pageText, i) => {
       if (containsPrivateKey(pageText)) throw privateKeyError();
+      if (i === 0 && neverReadContent(pageText)) throw neverReadError();
       const sections = pageText.trim() ? [{ heading: null, text: pageText }] : [];
       for (const c of chunksFromSections(sections, i + 1, PDF_OVERLAP_CHARS)) {
         all.push({ ...c, seq: all.length });
@@ -272,9 +275,15 @@ export async function parseDocument(bytes: Buffer, fileName: string): Promise<Pa
 
   const text = kind === "docx" ? await extractDocxMarkdown(bytes) : bytes.toString("utf8");
   if (containsPrivateKey(text)) throw privateKeyError();
+  if (neverReadContent(text)) throw neverReadError();
 
   const sections = kind === "csv" ? csvSections(text) : splitMarkdownSections(text);
   return finish(chunksFromSections(sections), fileName);
+}
+
+function neverReadError(): DocumentParseError {
+  // A global export or a health message (M-0). Says nothing about what matched.
+  return new DocumentParseError(FAILURE_COPY.knowledge_never_read.sentence);
 }
 
 function privateKeyError(): DocumentParseError {

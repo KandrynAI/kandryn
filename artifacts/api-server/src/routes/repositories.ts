@@ -36,6 +36,9 @@ import { resetProfile } from "../services/uiStyleService.js";
 import * as audit from "../services/auditService.js";
 import { activeViewProjectIds, projectAccess, repositoryAccess } from "../services/access.js";
 import { repositoryCapabilities } from "../services/accessCore.js";
+import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
+import { publicNeverReadSummary, readableGraph } from "../../../../shared/types/neverReadLists.js";
+import { publicGraphError } from "../services/graphError.js";
 
 const router: IRouter = Router();
 
@@ -413,6 +416,8 @@ router.get("/repositories/:id", async (req, res): Promise<void> => {
   res.json({
     ...GetRepositoryResponse.parse(repo),
     capabilities: repositoryCapabilities(repo, found.access, req.userId),
+    // Kinds and counts of files Kandryn never reads (M-0); null shows nothing.
+    neverRead: publicNeverReadSummary(repo.neverReadSummary),
   });
 });
 
@@ -572,7 +577,8 @@ router.get("/repositories/:repoId/graph", async (req, res): Promise<void> => {
     nodeCount: repo.graphNodeCount,
     stale: repo.graphBuiltAt != null && !isGraphUsable(repo.graphBuiltAt),
     status: repo.graphStatus,
-    error: repo.graphError,
+    // A code is stored, never text (M-0): the reader gets the fixed wording.
+    ...(publicGraphError(repo.graphError, repo.id) ?? { error: null, failure: null, reference: null }),
   });
 });
 
@@ -590,7 +596,8 @@ router.post("/repositories/:repoId/graph", async (req, res): Promise<void> => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid graph payload" });
     return;
   }
-  const graph = parsed.data.graph;
+  // Never-read files leave the graph before it is stored (M-0).
+  const graph = readableGraph(parsed.data.graph as unknown as GraphifyGraph);
   if (graph.nodes.length === 0) {
     res.status(400).json({ error: "Graph is empty." });
     return;
@@ -600,7 +607,7 @@ router.post("/repositories/:repoId/graph", async (req, res): Promise<void> => {
   const [updated] = await db
     .update(repositoriesTable)
     .set({
-      graphJson: graph as typeof repositoriesTable.$inferInsert.graphJson,
+      graphJson: graph as unknown as typeof repositoriesTable.$inferInsert.graphJson,
       graphBuiltAt: new Date(),
       graphNodeCount: graph.nodes.length,
       graphStatus: "succeeded",

@@ -1,4 +1,5 @@
 import { logger } from "../lib/logger.js";
+import { readablePaths } from "../../../../shared/types/neverReadLists.js";
 
 type GitProvider = "github" | "azure-repos";
 
@@ -13,11 +14,12 @@ export async function fetchFilePaths(
   defaultBranch: string,
   creds?: GitAdapterCreds,
 ): Promise<string[]> {
+  // Never-read files (M-0) leave the list here, before any caller sees it.
   if (provider === "github") {
-    return fetchGitHubFilePaths(url, defaultBranch, creds?.githubToken);
+    return readablePaths(await fetchGitHubFilePaths(url, defaultBranch, creds?.githubToken));
   }
   if (provider === "azure-repos") {
-    return fetchAzureReposFilePaths(url, defaultBranch, creds?.azureReposToken);
+    return readablePaths(await fetchAzureReposFilePaths(url, defaultBranch, creds?.azureReposToken));
   }
   logger.warn({ provider }, "Unknown provider, returning empty file list");
   return [];

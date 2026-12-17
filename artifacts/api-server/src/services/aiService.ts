@@ -23,6 +23,8 @@ import { classifyAgentFailure, throwIfDeclined, type FailureCode } from "./failu
 import { thinkingOffFor } from "./modelIds.js";
 import { escapeUntrusted } from "./contextPack.js";
 import { pathCandidates } from "./repoPaths.js";
+import { isNeverReadError } from "./neverReadError.js";
+import { NEVER_READ_KINDS, neverReadContent, neverReadPath, type NeverReadKind } from "../../../../shared/types/neverRead.js";
 import { getModel, onModelError, resolvePinnedModel } from "./modelSettings.js";
 
 /**
@@ -339,6 +341,37 @@ function appliedDetail(detail: ApplyDetail, truncated: boolean): ApplyDetail | n
 }
 
 /**
+ * A file the change may not touch: its path, or the text it would hold, is
+ * never read (M-0). Refused for that file only, with a plain reason; nothing
+ * of the file's content or the agent's hunks is kept.
+ */
+function neverReadRefusal(
+  seq: number,
+  op: FileOp,
+  kind: NeverReadKind,
+  deviationReason: string | null,
+  truncated: boolean,
+): SuggestionFile {
+  return {
+    seq,
+    op: op.op,
+    filePath: op.path,
+    content: "",
+    hunks: null,
+    sourceBlobSha: null,
+    diff: null,
+    resolved: false,
+    applyStatus: "failed",
+    applyError: `Kandryn never reads or changes ${NEVER_READ_KINDS[kind].label}, so ${op.path} was not changed.`,
+    applyReason: "other",
+    applyDetail: detailFor({ neverRead: kind }, truncated),
+    deviationReason,
+    linesAdded: 0,
+    linesRemoved: 0,
+  };
+}
+
+/**
  * Exported for the repair tests: this module imports no database, and the
  * retry is the one piece of generation whose behaviour is worth pinning
  * without a model in the loop.
@@ -360,6 +393,16 @@ export async function resolveFileOps(
     const deviationReason =
       op.deviationReason ?? (planPaths && !planPaths.has(op.path) ? "Added outside the plan." : null);
     const truncated = ctx?.truncatedPaths?.has(op.path) ?? false;
+
+    // A never-read path is refused before anything is read (M-0), and so is a
+    // created file whose text would itself be one (a global export or a
+    // health message, whatever its name).
+    const refusedKind = neverReadPath(op.path) ?? (op.op === "create" ? neverReadContent(op.content) : null);
+    if (refusedKind) {
+      valid = false;
+      files.push(neverReadRefusal(seq++, op, refusedKind, deviationReason, truncated));
+      continue;
+    }
 
     if (op.op === "create") {
       // A create over a file that exists would be committed as a whole-file
@@ -412,7 +455,17 @@ export async function resolveFileOps(
       continue;
     }
 
-    const src = reader ? await reader(op.path) : null;
+    let src: Awaited<ReturnType<FileReader>> = null;
+    try {
+      src = reader ? await reader(op.path) : null;
+    } catch (err) {
+      // The file's first lines matched a never-read rule (M-0): the reader
+      // dropped the text, and the change may not touch the file.
+      if (!isNeverReadError(err)) throw err;
+      valid = false;
+      files.push(neverReadRefusal(seq++, op, err.kind, deviationReason, truncated));
+      continue;
+    }
 
     if (op.op === "delete") {
       // Kept as before when the path is not there, but recorded (0058).
@@ -547,6 +600,13 @@ export async function resolveFileOps(
           "Edit repair attempt",
         );
       }
+    }
+
+    const resultKind = res.ok ? neverReadContent(res.content) : null;
+    if (resultKind) {
+      valid = false;
+      files.push(neverReadRefusal(seq++, op, resultKind, deviationReason, truncated));
+      continue;
     }
 
     if (res.ok) {

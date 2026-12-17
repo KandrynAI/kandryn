@@ -23,6 +23,8 @@ import {
   isStorageConfigured,
   sha256,
 } from "../services/knowledgeStorage.js";
+import { FAILURE_COPY } from "../services/failureCopy.js";
+import { neverReadContent, neverReadPath } from "../../../../shared/types/neverRead.js";
 
 /**
  * Project knowledge documents (0041).
@@ -170,6 +172,11 @@ router.post("/projects/:id/knowledge/uploads", async (req, res): Promise<void> =
   const project = access.project;
 
   const { fileName, mimeType, sizeBytes, docType, title, replaceSourceId } = parsed.data;
+  // Never-read kinds (M-0) are refused by name first, with their own words.
+  if (neverReadPath(fileName)) {
+    res.status(400).json({ error: FAILURE_COPY.knowledge_never_read.sentence, code: "knowledge_never_read" });
+    return;
+  }
   const ext = (fileName.split(".").pop() ?? "").toLowerCase();
   if (!ALLOWED_EXTENSIONS.includes(ext as (typeof ALLOWED_EXTENSIONS)[number])) {
     res.status(400).json({ error: "Upload a .md, .txt, .csv, .pdf or .docx file." });
@@ -416,6 +423,14 @@ router.post("/projects/:id/knowledge/uploads/:sourceId/complete", async (req, re
       400,
       "That document appears to contain a private key. It was not stored. Remove the credential and upload it again.",
     );
+    return;
+  }
+
+  // A document whose first lines are a global export or a health message is
+  // refused whatever its name (M-0); the parser repeats this on the text it
+  // extracts, for a docx or pdf whose raw bytes do not show it.
+  if (neverReadContent(bytes.toString("latin1"))) {
+    await fail(400, FAILURE_COPY.knowledge_never_read.sentence);
     return;
   }
 

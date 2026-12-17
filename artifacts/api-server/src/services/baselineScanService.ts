@@ -23,6 +23,7 @@ import { logger } from "../lib/logger.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
 import { actualCostUsd, discoverFiles, estimateScan, findingFingerprint, normalisePathPrefix, sortFindings, MAX_FILE_CHARS, MAX_FILES, type BaselineEstimate } from "./baselineScanCore.js";
 import { governingTeamId } from "./accessCore.js";
+import { readableGraph } from "../../../../shared/types/neverReadLists.js";
 
 // Re-exported so existing callers keep importing from the service; the pure
 // core lives in its own module only so it can be tested without a database.
@@ -198,7 +199,7 @@ export async function estimateForRepository(
   const { repo } = await loadTarget(repositoryId);
   if (!repo.url) throw new RunError("This repository needs a valid URL before it can be scanned.", 400);
 
-  const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
+  const graph = repo.graphStatus === "succeeded" ? readableGraph(repo.graphJson as GraphifyGraph | null) : null;
   let treePaths: string[] = [];
   if (!graph) {
     // The repository's project's own connection (TA-3).
@@ -271,7 +272,7 @@ export async function startBaselineScan(
   if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
 
   const repo = target.repo;
-  const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
+  const graph = repo.graphStatus === "succeeded" ? readableGraph(repo.graphJson as GraphifyGraph | null) : null;
   const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
   const treePaths = graph ? [] : await git.fetchFilePaths();
   const { paths } = discoverFiles(graph, treePaths, pathPrefix);

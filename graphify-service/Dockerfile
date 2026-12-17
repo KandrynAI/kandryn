@@ -15,7 +15,7 @@ ENV PATH="/root/.local/bin:$PATH"
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY main.py .
+COPY main.py never_read.py ./
 
 # Railway/Render inject $PORT; fall back to 8000 for local runs.
 EXPOSE 8000

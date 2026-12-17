@@ -15,6 +15,12 @@ import {
   type GithubFileApi,
 } from "./fileRead.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
+import { neverReadContent, neverReadPath } from "../../../../shared/types/neverRead.js";
+import { countNeverRead, readablePaths } from "../../../../shared/types/neverReadLists.js";
+import { isReaderGrant, type ReaderGrant } from "./neverReadReaders.js";
+import { NeverReadError } from "./neverReadError.js";
+
+export { NeverReadError, isNeverReadError } from "./neverReadError.js";
 
 // ---------------------------------------------------------------------------
 // Stack → file extension mapping
@@ -61,7 +67,7 @@ export interface RepoTree {
   truncated: boolean;
 }
 
-interface GitProviderClient {
+export interface GitProviderClient {
   fetchFilePaths(): Promise<string[]>;
   fetchFileTree(): Promise<RepoTree>;
   fetchFileContent(path: string): Promise<string>;
@@ -105,6 +111,98 @@ export interface PullRequestParams {
   body: string;
   head: string;
   base: string;
+}
+
+// ---------------------------------------------------------------------------
+// The never-read filter (M-0): the choke point every repository read passes
+// ---------------------------------------------------------------------------
+
+/**
+ * Wraps a provider client so that no caller of GitService can list, read or
+ * write a never-read file. Path lists drop never-read paths; a read of one is
+ * refused before any request; a file whose first lines match a content rule
+ * is dropped the moment it arrives (the text is discarded here, never
+ * returned, stored or logged); a commit touching one is refused whole.
+ * Exported only for its tests; `GitService.forRepo` is the one constructor.
+ */
+export class NeverReadFilteredClient implements GitProviderClient {
+  /** What the last full path list held that is never read: kinds and counts only. */
+  lastCounts: ReturnType<typeof countNeverRead> | null = null;
+
+  constructor(private readonly inner: GitProviderClient) {}
+
+  private refusePath(path: string): void {
+    const kind = neverReadPath(path);
+    if (kind) throw new NeverReadError(path, kind);
+  }
+
+  private dropByContent(path: string, content: string): void {
+    const kind = neverReadContent(content);
+    if (kind) throw new NeverReadError(path, kind);
+  }
+
+  async fetchFilePaths(): Promise<string[]> {
+    const paths = await this.inner.fetchFilePaths();
+    this.lastCounts = countNeverRead(paths);
+    return readablePaths(paths);
+  }
+
+  async fetchFileTree(): Promise<RepoTree> {
+    const tree = await this.inner.fetchFileTree();
+    this.lastCounts = countNeverRead(tree.paths);
+    return { paths: readablePaths(tree.paths), truncated: tree.truncated };
+  }
+
+  async fetchFileContent(path: string): Promise<string> {
+    this.refusePath(path);
+    const content = await this.inner.fetchFileContent(path);
+    this.dropByContent(path, content);
+    return content;
+  }
+
+  async readFile(path: string): Promise<FileRead> {
+    // Recorded as unreadable: the dependency inventory never selects such a
+    // file by name, and a manifest caught by content was not read.
+    if (neverReadPath(path)) return { ok: false, reason: "read_failed" };
+    const r = await this.inner.readFile(path);
+    if (r.ok && neverReadContent(r.content)) return { ok: false, reason: "read_failed" };
+    return r;
+  }
+
+  async fetchFileWithSha(path: string): Promise<{ content: string; sha: string } | null> {
+    this.refusePath(path);
+    const f = await this.inner.fetchFileWithSha(path);
+    if (f) this.dropByContent(path, f.content);
+    return f;
+  }
+
+  async fetchFileWithShaAt(path: string, commitSha: string): Promise<{ content: string; sha: string } | null> {
+    this.refusePath(path);
+    const f = await this.inner.fetchFileWithShaAt(path, commitSha);
+    if (f) this.dropByContent(path, f.content);
+    return f;
+  }
+
+  createBranch(branchName: string, fromRef: string): Promise<void> {
+    return this.inner.createBranch(branchName, fromRef);
+  }
+
+  getDefaultBranchSha(): Promise<string> {
+    return this.inner.getDefaultBranchSha();
+  }
+
+  getBranchSha(branchName: string): Promise<string> {
+    return this.inner.getBranchSha(branchName);
+  }
+
+  async commitChanges(params: CommitParams): Promise<string> {
+    for (const f of params.files) this.refusePath(f.path);
+    return this.inner.commitChanges(params);
+  }
+
+  createPullRequest(params: PullRequestParams): Promise<string> {
+    return this.inner.createPullRequest(params);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -540,11 +638,43 @@ class AzureReposClient implements GitProviderClient {
 
 export class GitService {
   private readonly repo: Repository;
-  private readonly client: GitProviderClient;
+  /** Every read and write goes through the never-read filter (M-0). */
+  private readonly client: NeverReadFilteredClient;
+  /** Unfiltered: reachable only through `openNeverReadFile`, with a reader grant. */
+  private readonly unfiltered: GitProviderClient;
 
   private constructor(repo: Repository, client: GitProviderClient) {
     this.repo = repo;
-    this.client = client;
+    this.unfiltered = client;
+    this.client = new NeverReadFilteredClient(client);
+  }
+
+  /**
+   * The never-read counts of the last full path list this service fetched, for
+   * the repository page (M-0): kinds and counts only. Null before any list.
+   */
+  neverReadSummary(): { total: number; kinds: Array<{ kind: string; count: number }>; countedAt: string } | null {
+    const c = this.client.lastCounts;
+    return c ? { ...c, countedAt: new Date().toISOString() } : null;
+  }
+
+  /** For tests: a GitService over a fake provider, filtered exactly as `forRepo`'s. */
+  static forClient(repo: Repository, client: GitProviderClient): GitService {
+    return new GitService(repo, client);
+  }
+
+  /**
+   * The one way past the filter, for a registered named reader
+   * (services/neverReadReaders.ts). Refused without a grant that module
+   * minted; the caller is responsible for dropping every line it does not keep.
+   */
+  async openNeverReadFile(grant: ReaderGrant, path: string): Promise<string | null> {
+    if (!isReaderGrant(grant)) throw new Error("A never-read file can be opened only by a registered reader.");
+    try {
+      return await this.unfiltered.fetchFileContent(path);
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -596,7 +726,10 @@ export class GitService {
 
     await db
       .update(repositoriesTable)
-      .set({ stackProfile: versions ? { ...stackProfile, versions } : stackProfile })
+      .set({
+        stackProfile: versions ? { ...stackProfile, versions } : stackProfile,
+        neverReadSummary: this.neverReadSummary(),
+      })
       .where(eq(repositoriesTable.id, this.repo.id));
 
     logger.info({ repoId: this.repo.id, stackProfile }, "Stack profile saved on first connection");

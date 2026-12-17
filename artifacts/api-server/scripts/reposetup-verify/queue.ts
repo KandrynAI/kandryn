@@ -32,6 +32,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, repositoriesTable, projectsTable } from "@workspace/db";
 import { claimQueuedIndex, dispatchQueuedIndexes } from "../../src/services/graphifyService.js";
 import { dispatchPendingSetups } from "../../src/services/repoSetup.js";
+import { publicGraphError } from "../../src/services/graphError.js";
 
 const OWNER = "rs-verify-owner";
 const PROJECT = "rs-verify-project";
@@ -157,7 +158,7 @@ async function main() {
     const row = await readRepo(id);
     check("a refused handoff parks as queued", row.graphStatus === "queued", String(row.graphStatus));
     check("and not as failed", row.graphStatus !== "failed");
-    check("with a note a customer can read", (row.graphError ?? "").includes("503"), row.graphError ?? "none");
+    check("with a stored code, never the service's text", row.graphError === "graph_handoff_refused", row.graphError ?? "none");
     stub.server.close();
     await db.delete(repositoriesTable).where(eq(repositoriesTable.id, id));
   }
@@ -171,7 +172,7 @@ async function main() {
     const row = await readRepo(id);
     check("a urlless queued repository is failed", row.graphStatus === "failed", String(row.graphStatus));
     check("nothing was sent for it", stub.hits() === 0, `hits=${stub.hits()}`);
-    check("and it says what to do", (row.graphError ?? "").includes("no URL"), row.graphError ?? "none");
+    check("and it says what to do", row.graphError === "graph_no_url" && (publicGraphError(row.graphError, row.id)?.failure.action ?? "").includes("URL"), row.graphError ?? "none");
     stub.server.close();
     await db.delete(repositoriesTable).where(eq(repositoriesTable.id, id));
   }

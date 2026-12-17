@@ -35,6 +35,7 @@ import {
   type ReviewEstimate,
 } from "./reviewScanCore.js";
 import { governingTeamId } from "./accessCore.js";
+import { readableGraph } from "../../../../shared/types/neverReadLists.js";
 
 /**
  * The whole-repository code review (0051).
@@ -120,7 +121,7 @@ export async function estimateForRepository(
   const { repo } = await loadTarget(repositoryId);
   if (!repo.url) throw new RunError("This repository needs a valid URL before it can be reviewed.", 400);
 
-  const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
+  const graph = repo.graphStatus === "succeeded" ? readableGraph(repo.graphJson as GraphifyGraph | null) : null;
   let treePaths: string[] = [];
   if (!graph) {
     // The repository's project's own connection (TA-3).
@@ -175,7 +176,7 @@ export async function startReview(
   if (creds.refusal) throw new RunError(creds.refusal.sentence, 424, creds.refusal);
 
   const repo = target.repo;
-  const graph = repo.graphStatus === "succeeded" ? (repo.graphJson as GraphifyGraph | null) : null;
+  const graph = repo.graphStatus === "succeeded" ? readableGraph(repo.graphJson as GraphifyGraph | null) : null;
   const git = await GitService.forRepo(repo.id, { githubToken: creds.githubToken });
   const treePaths = graph ? [] : await git.fetchFilePaths();
   const { paths } = discoverFiles(graph, treePaths, pathPrefix);

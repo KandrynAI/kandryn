@@ -49,6 +49,13 @@ export const repositoriesTable = pgTable(
     // banner; confirming (or updating the URL) clears the flag.
     needsVerification: boolean("needs_verification").notNull().default(false),
     stackProfile: jsonb("stack_profile").notNull(),
+    // How many files Kandryn never reads, by kind (M-0, 0071). Kinds and counts
+    // only, never a path or content. Null until first counted.
+    neverReadSummary: jsonb("never_read_summary").$type<{
+      total: number;
+      kinds: Array<{ kind: string; count: number }>;
+      countedAt: string;
+    } | null>(),
     // Graphify knowledge graph (0010). All nullable — populated on upload/index.
     graphJson: jsonb("graph_json").$type<PersistedGraphifyGraph | null>().default(null),
     graphBuiltAt: timestamp("graph_built_at", { withTimezone: true }),

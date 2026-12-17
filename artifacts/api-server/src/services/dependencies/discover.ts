@@ -1,4 +1,5 @@
 import { EXCLUDED_PATH } from "../baselineScanCore.js";
+import { neverReadPath } from "../../../../../shared/types/neverRead.js";
 import { LIMITS } from "./types.js";
 
 /**
@@ -101,9 +102,9 @@ function basename(path: string): string {
   return (path.split("/").pop() ?? path).toLowerCase();
 }
 
-/** A file the inventory must never request, whatever asked for it. */
+/** A file the inventory must never request, whatever asked for it: the one never-read rule (M-0). */
 export function isForbidden(path: string): boolean {
-  return basename(path).startsWith(".env");
+  return neverReadPath(path) !== null;
 }
 
 export function manifestKind(path: string): ManifestKind | null {

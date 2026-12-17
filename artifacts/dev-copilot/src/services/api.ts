@@ -42,6 +42,8 @@ export interface Repository {
   createdAt: string;
   /** What the viewer may do (TA-1). Present on GET /repositories/:id only. */
   capabilities?: RepositoryCapabilities;
+  /** Files Kandryn never reads, kinds and counts only (M-0). GET /repositories/:id only; null shows nothing. */
+  neverRead?: { total: number; kinds: Array<{ kind: string; count: number }> } | null;
 }
 
 export interface DiffLine {
@@ -142,7 +144,10 @@ export interface RepositoryGraphStatus {
   // 'stale' is set when the repo URL changed after the build — the graph is kept
   // but retrieval refuses it (tree-only) until a rebuild succeeds.
   status: 'idle' | 'queued' | 'indexing' | 'succeeded' | 'failed' | 'stale';
+  /** The fixed sentence for a stored failure code (M-0), never service text. */
   error: string | null;
+  failure?: { code: string; sentence: string; action: string } | null;
+  reference?: string | null;
 }
 
 export function fetchRepositoryGraphStatus(repoId: number): Promise<RepositoryGraphStatus> {
@@ -2699,7 +2704,7 @@ export type RunSecrets =
       status: 'checked';
       results: SecretResult[];
       filesChecked: number;
-      notChecked: Array<{ filePath: string; reason: 'env_file' | 'no_diff' }>;
+      notChecked: Array<{ filePath: string; reason: 'env_file' | 'never_read' | 'no_diff' }>;
     }
   | { status: 'failed'; failure: { code: string; sentence: string; action: string }; reference: string };
 
