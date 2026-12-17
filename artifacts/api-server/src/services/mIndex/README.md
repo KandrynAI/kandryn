@@ -121,3 +121,56 @@ Where the numbers differ:
 - **Compiled 272** is the count of `OCX*` routine names, which includes the
   order-check compiler itself. Only the 38 `OCXOZ*` routines carry the
   generator's warning; the reader goes by the notice, not the name.
+
+## Comments, the finder and the catalog (M-2c)
+
+**Comment text.** The reader also returns, per routine, the comment-only
+lines at the top before the first line of code (`comments.header`, line 1
+excluded, at most the first 60 lines), and the comment on each line that
+carries a label (`comments.byLabel`, tied to that label). Comments only:
+`;;` lines are data and are skipped, separators with fewer than two letters
+are skipped, and a comment that reads as code (`S X=$$TOTAL^...`,
+`D LOG^...`, `TAG^RTN(...)`) is dropped whole (`commentLooksLikeCode`). A
+trailing comment on a line of code is never kept. Each comment is cut at 240
+characters; `unitRecord` stores them as `header_comment` and
+`label_comments` (0073) capped at 1,500 characters together, counted in the
+stored form, which a database CHECK repeats.
+
+**Finder** (`finder.ts`, pure, no model). Routines are scored with BM25 over
+description (twice) and comments, plus label readings, label comments, global
+names and FileMan file numbers written in the ticket. Packages are ranked
+first: a package named in the ticket, a prefix, a file number it owns, its
+combined text (how many of its routines use each word, normalised by size
+against the average package, so a large package cannot win on size), and its
+three best routines. Routines in the three leading packages are lifted
+(×1.6, ×1.35, ×1.2). Then one step out: callees and callers of the five best,
+and every caller of a matched label (`calls_label`), each with its reason.
+With owned packages set (`projects.vista_owned`, M pack only), only owned
+routines are scored; an outside routine comes in only as a callee of an owned
+match or a caller of a matched owned label, marked `outsideOwned`.
+
+**Catalog** (`catalog.ts`). The finder's results, then the leading packages'
+routines, until 30,000 tokens: full entry points with comments for the first
+60, labels for the next 140, name and description after. It reaches the
+planner only through `catalogPromptBlock` (`<untrusted>`, escaped);
+`catalog.guard.test.ts` holds that.
+
+**Housekeeping.** After a build, and once per dispatcher tick, older finished
+builds are removed in batches of 2,000 rows (40,000 per call), keeping the
+latest usable build, the latest finished build and anything queued or
+running.
+
+Measured 2026-12-17 on VistA-M `b7aecb9` (33,951 routines), 42 tasks with an
+expected routine, title and description only:
+
+| Row | top 5 | top 10 | top 20 | package first | package top 3 | catalog |
+|---|---|---|---|---|---|---|
+| a. M-2a | 6 | 9 | 12 | 12 | 21 | |
+| b. comments and signals | 13 | 14 | 19 | 26 | 34 | |
+| c. + package first | 14 | 16 | 20 | 26 | 34 | 33 |
+| d. + owned (four packages) | 18 | 19 | 22 | 34 | 41 | 36 |
+| e. owned (own package only) | 19 | 21 | 24 | 42 | 42 | 39 |
+
+Row a's package columns are the packages of its top 20 in order of first
+appearance (M-2a ranked no packages). Full index: 85.9 MB with indexes
+(71.1 MB before), built in 28 s locally, finder view loaded in about 2 s.

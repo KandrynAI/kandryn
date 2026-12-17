@@ -118,6 +118,19 @@ export interface FileManCall {
   fileNumber: string | null;
 }
 
+/**
+ * Comment text the routine carries about itself (M-2c). Comments only: the
+ * text after a `;` where a command was expected, never a command, and never a
+ * comment that reads as code (commented-out code, a call with arguments, a
+ * subscripted global). `;;` lines are data, not comments, and are left out.
+ */
+export interface RoutineComments {
+  /** Comment-only lines after line 1, before the first line with a label or a command. */
+  header: string[];
+  /** The comment on each line carrying a label, line 1 excepted (that is the description). */
+  byLabel: { label: string; line: number; text: string }[];
+}
+
 export interface MRoutine {
   status: "m_routine";
   language: "m";
@@ -134,6 +147,7 @@ export interface MRoutine {
   dataRefs: DataRef[];
   unresolved: Unresolved[];
   lines: LineInfo[];
+  comments: RoutineComments;
   m: {
     header: RoutineHeader | null;
     /** The first lines say the routine should not be modified. */

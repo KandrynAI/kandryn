@@ -83,9 +83,11 @@ test("unit record: names, calls out, data, flags; one description line and no ot
   assert.deepEqual(rec.dataRefs.find((d) => d[0] === "GPBED"), ["GPBED", "s", 2]);
   assert.equal(rec.unresolvedLines, 1);
   assert.equal(rec.lineCount, 11);
-  // Nothing from the file beyond line 1's comment reaches the record.
+  // Comments reach the record, tied to their label; no code line does.
+  assert.deepEqual(rec.labelComments, [["NEXTDAY", "next watering day for a bed"], ["SAVE", "store"]]);
+  assert.equal(rec.headerComment, null);
   const stored = JSON.stringify(rec);
-  for (const fragment of ["next watering day", "$$NOW", "K ^TMPGP", "GARDEN PLANNER;**3**", "store"]) {
+  for (const fragment of ["$$NOW", "K ^TMPGP", "GARDEN PLANNER;**3**", "LOG^GPLOG(BED)", "X ^GPCODE"]) {
     assert.ok(!stored.includes(fragment), fragment);
   }
 });
@@ -142,7 +144,7 @@ test("finder: LABEL^ROUTINE written in the text", () => {
 test("finder: a package named in the text lifts its matching routines", () => {
   const found = findRoutines("Garden planner: the event log loses entries", INDEX, 5);
   assert.equal(found[0].name, "GPLOG");
-  assert.ok(found[0].reasons.some((r) => r.kind === "package" && r.package === "Garden Planner"));
+  assert.ok(found[0].reasons.some((r) => r.kind === "leading_package" && r.package === "Garden Planner" && r.rank === 1));
 });
 
 test("finder: description and label text match", () => {

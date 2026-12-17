@@ -202,7 +202,7 @@ async function main() {
   const { encryptSecret } = await import("../../src/services/configCrypto.js");
   const { getTeamForUser } = await import("../../src/services/teamService.js");
   const { ROUTE_ACCESS } = await import("../../src/routes/routeAccess.js");
-  const names = ["teams", "repositories", "projects", "runs", "sequence", "baseline", "review", "workItems", "knowledge", "integrationsJira", "uiStyle", "dependencies", "codeIndex", "runSecrets", "domain", "tests", "tasks", "taskActions", "stats", "reports", "audit", "config", "waitlist", "contact", "internal", "extJira", "health", "invitePreview"];
+  const names = ["teams", "repositories", "projects", "runs", "sequence", "baseline", "review", "workItems", "knowledge", "integrationsJira", "uiStyle", "dependencies", "codeIndex", "vistaSettings", "runSecrets", "domain", "tests", "tasks", "taskActions", "stats", "reports", "audit", "config", "waitlist", "contact", "internal", "extJira", "health", "invitePreview"];
   const routers = await Promise.all(names.map(async (n) => (await import(`../../src/routes/${n}.js`)).default as express.Router));
 
   // ---- 1. the registry covers what is mounted -------------------------------------------------

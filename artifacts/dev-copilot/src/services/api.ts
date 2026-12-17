@@ -2716,6 +2716,29 @@ export function requestCodeIndexRebuild(repoId: number): Promise<{ status: 'queu
   return request(`/api/repositories/${repoId}/code-index/rebuild`, { method: 'POST' });
 }
 
+/* ------------------------------------------------------ owned VistA packages (M-2c) */
+
+export interface OwnedPackages {
+  packages: string[];
+  prefixes: string[];
+}
+
+export type VistaSettings =
+  | { applicable: false }
+  | { applicable: true; owned: OwnedPackages | null; knownPackages?: string[]; canEdit: boolean };
+
+export function fetchVistaSettings(projectId: number): Promise<VistaSettings> {
+  return request(`/api/projects/${projectId}/vista-settings`);
+}
+
+export function saveVistaSettings(projectId: number, owned: OwnedPackages | null): Promise<VistaSettings> {
+  return request(`/api/projects/${projectId}/vista-settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ owned }),
+  });
+}
+
 /* ------------------------------------------------------ the secrets check (SD-2) */
 
 export type SecretKind =

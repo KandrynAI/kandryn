@@ -61,6 +61,12 @@ export interface ParsedLine {
   stopped: boolean;
   /** The text after the line start and dots, or "" when there is none. */
   body: string;
+  /**
+   * The comment: what follows a `;` met where a command was expected, without
+   * the `;`. Null when the line has none, is malformed, or reading stopped
+   * before reaching one. Never any part of a command or its arguments.
+   */
+  comment: string | null;
 }
 
 const LABEL = /^(%[A-Za-z0-9]*|[A-Za-z][A-Za-z0-9]*|[0-9]+)/;
@@ -115,11 +121,15 @@ export function parseLine(text: string): ParsedLine {
   const body = malformed ? text : text.slice(i);
   const commands: Command[] = [];
   let stopped = false;
-  if (malformed) return { label, formals, depth: 0, commands, malformed, stopped, body };
+  if (malformed) return { label, formals, depth: 0, commands, malformed, stopped, body, comment: null };
 
+  let comment: string | null = null;
   while (i < text.length) {
     const c = text[i];
-    if (c === ";") break;
+    if (c === ";") {
+      comment = text.slice(i + 1);
+      break;
+    }
     if (isLs(c)) { i++; continue; }
     const start = i;
     while (i < text.length && /[A-Za-z]/.test(text[i])) i++;
@@ -148,7 +158,7 @@ export function parseLine(text: string): ParsedLine {
     }
     commands.push({ name: commandName(raw), raw, postcond, args });
   }
-  return { label, formals, depth, commands, malformed, stopped, body };
+  return { label, formals, depth, commands, malformed, stopped, body, comment: stopped ? null : comment };
 }
 
 export type Tok =

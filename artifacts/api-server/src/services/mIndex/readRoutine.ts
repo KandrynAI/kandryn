@@ -50,6 +50,41 @@ const CLASSIC_FILE_VARIABLE: Readonly<Record<string, string>> = { DIC: "DIC", DI
 
 const NUMERIC = /^[0-9]+(\.[0-9]+)?$/;
 
+/** How many leading lines may hold the header comment block. */
+export const HEADER_COMMENT_LINES = 60;
+/** One comment is cut to this many characters. */
+export const COMMENT_MAX = 240;
+
+/** M commands, full and abbreviated, that commented-out code starts with. */
+const CODE_COMMAND =
+  /^(B|BREAK|C|CLOSE|D|DO|E|ELSE|F|FOR|G|GOTO|H|HALT|HANG|I|IF|J|JOB|K|KILL|L|LOCK|M|MERGE|N|NEW|O|OPEN|Q|QUIT|R|READ|S|SET|TC|TCOMMIT|TRO|TROLLBACK|TS|TSTART|U|USE|V|VIEW|W|WRITE|X|XECUTE|Z[A-Z]*)(:\S+)?(\s+\S*[=^$"(@,]|\s*$)/i;
+
+/**
+ * Does a comment read as code? Commented-out code, an intrinsic or extrinsic
+ * call with arguments, or a subscripted global. Such a comment is dropped
+ * whole: the index keeps what a routine says about itself, never its code.
+ */
+export function commentLooksLikeCode(text: string): boolean {
+  const t = text.trim();
+  if (/\$\$?[A-Z%][A-Z0-9]*\(/i.test(t)) return true;
+  if (/\^[%A-Z][A-Z0-9]*\(/i.test(t)) return true;
+  // An entry reference followed by arguments or a list: `EN^XYZ(1)`, `EN^XYZ,TAG^ABC`.
+  if (/^[%A-Z][A-Z0-9]*(\+[0-9]+)?\^[%A-Z][A-Z0-9]*[,(:]/i.test(t)) return true;
+  return CODE_COMMAND.test(t);
+}
+
+/** A comment as kept: control characters out, spaces collapsed, cut; null when nothing worth keeping is left. */
+export function cleanComment(raw: string): string | null {
+  if (raw.startsWith(";")) return null; // `;;` is data, not a comment
+  const t = raw
+    .replace(/[\u0000-\u001f\u007f\ufffd]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!/[A-Za-z]{2}/.test(t)) return null; // separators, blank comments
+  if (commentLooksLikeCode(t)) return null;
+  return t.length > COMMENT_MAX ? t.slice(0, COMMENT_MAX) : t;
+}
+
 function notM(reason: NotMReason): ReadResult {
   return { status: "not_m_routine", reason };
 }
@@ -470,6 +505,9 @@ function readUnchecked(text: string, fileName: string): ReadResult {
   let doNotModify = false;
   let compiled = false;
   let currentLabel = routine;
+  const headerComments: string[] = [];
+  const labelComments: { label: string; line: number; text: string }[] = [];
+  let inHeader = true;
 
   parsed.forEach((p, idx) => {
     const line = idx + 1;
@@ -483,6 +521,14 @@ function readUnchecked(text: string, fileName: string): ReadResult {
       });
     }
     lines.push({ line, depth: p.depth, hasLabel: p.label !== null });
+    if (idx > 0) {
+      if (inHeader && (p.label !== null || p.commands.length > 0 || p.malformed || p.stopped || idx >= HEADER_COMMENT_LINES)) {
+        inHeader = false;
+      }
+      const kept = p.comment === null ? null : cleanComment(p.comment);
+      if (inHeader && kept) headerComments.push(kept);
+      if (p.label !== null && kept) labelComments.push({ label: p.label, line, text: kept });
+    }
     if (idx < HEADER_NOTICE_LINES) {
       const comment = p.body.includes(";") ? p.body.slice(p.body.indexOf(";")) : "";
       if (DO_NOT_MODIFY.test(comment)) doNotModify = true;
@@ -517,6 +563,7 @@ function readUnchecked(text: string, fileName: string): ReadResult {
     dataRefs: refs,
     unresolved,
     lines,
+    comments: { header: headerComments, byLabel: labelComments },
     m: {
       header: parseHeader(parsed[1]),
       doNotModify,

@@ -15,12 +15,19 @@
  *   h. routes: a member reads the index line and cannot rebuild, an admin
  *      rebuilds, an outsider gets "not found"; no user id in a response
  *   i. the graph service: an M repository is never queued or sent
+ *   j. comment text (M-2c): header and label comments stored, never code,
+ *      and the database refuses more than 1,500 characters
+ *   k. housekeeping (M-2c): old builds removed in bounded batches; the
+ *      latest finished build and a running one are never touched
+ *   l. owned packages (M-2c): a member reads and is refused a change, an
+ *      admin sets and clears them (audited), an outsider gets "not found",
+ *      Standard has nothing, and the finder's scope follows the setting
  *
  * Every routine below is written for this check; none is copied from any
  * real repository. Nothing leaves the machine: the repository host is a fake
  * source, and any other outbound request is answered 404 and recorded.
  *
- * Needs DATABASE_URL with 0070 and 0072 applied (see
+ * Needs DATABASE_URL with 0070, 0072 and 0073 applied (see
  * ../sequence-verify/README.md for the throwaway-Postgres recipe). Truncates
  * the code index tables and repositories; creates its own workspaces and
  * projects, prefixed `ci-verify-`.
@@ -147,6 +154,8 @@ async function main() {
   const svc = await import("../../src/services/codeIndexService.js");
   const { getTeamForUser } = await import("../../src/services/teamService.js");
   const codeIndexRouter = (await import("../../src/routes/codeIndex.js")).default;
+  const vistaSettingsRouter = (await import("../../src/routes/vistaSettings.js")).default;
+  const { ownedScopeForProject } = await import("../../src/services/ownedPackages.js");
   const graphify = await import("../../src/services/graphifyService.js");
   await cleanup();
 
@@ -340,13 +349,18 @@ async function main() {
     }, next);
   });
   app.use(codeIndexRouter);
+  app.use(vistaSettingsRouter);
   app.use((err: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(typeof err.status === "number" ? err.status : 500).json({ error: "error" });
   });
   const server = app.listen(0);
   const { port } = server.address() as AddressInfo;
-  const call = async (as: string, method: string, path: string) => {
-    const res = await realFetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-as": as } });
+  const call = async (as: string, method: string, path: string, body?: unknown) => {
+    const res = await realFetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: { "x-as": as, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
     const text = await res.text();
     return { status: res.status, text, body: text ? JSON.parse(text) : null };
   };
@@ -391,9 +405,120 @@ async function main() {
       failed.body.state === "failed" && failed.body.failure?.code === "code_index_no_files_read" && /^[0-9a-f]{12}$/.test(failed.body.failure?.reference ?? ""),
       failed.text,
     );
+
+    // --- l. owned packages -------------------------------------------------------
+    const vs = `/projects/${pV.id}/vista-settings`;
+    const mRead = await call(U.member, "GET", vs);
+    check(
+      "l. a member reads the setting (not set) and is not offered a change",
+      mRead.status === 200 && mRead.body.applicable === true && mRead.body.owned === null && mRead.body.canEdit === false,
+      mRead.text,
+    );
+    check("l. ...the package names on offer come from the latest index", Array.isArray(mRead.body.knownPackages) && mRead.body.knownPackages.includes("Seed Bank"), mRead.text);
+    check("l. no user id or email in the response", !Object.values(U).some((u) => mRead.text.includes(u)) && !mRead.text.includes("@"));
+    const mPut = await call(U.member, "PUT", vs, { owned: { packages: ["Seed Bank"], prefixes: [] } });
+    const afterMember = await db.select({ o: projectsTable.vistaOwned }).from(projectsTable).where(eq(projectsTable.id, pV.id));
+    check("l. the server refuses a member's change, and nothing is written", mPut.status === 403 && afterMember[0].o === null, `${mPut.status} ${JSON.stringify(afterMember[0].o)}`);
+    const oGet = await call(U.outsider, "GET", vs);
+    const oPut = await call(U.outsider, "PUT", vs, { owned: { packages: ["Seed Bank"], prefixes: [] } });
+    check("l. an outsider gets not found on both", oGet.status === 404 && oPut.status === 404, `${oGet.status} ${oPut.status}`);
+    const bad = await call(U.admin, "PUT", vs, { owned: { packages: ["Seed Bank"], prefixes: ["1BAD"] } });
+    check("l. a malformed value is refused whole, in failureCopy words", bad.status === 400 && bad.body.failure?.code === "vista_owned_invalid", bad.text);
+    const set = await call(U.admin, "PUT", vs, { owned: { packages: [" Seed Bank "], prefixes: ["wx"] } });
+    check("l. an admin sets owned packages", set.status === 200, set.text);
+    const aRead = await call(U.admin, "GET", vs);
+    check(
+      "l. ...stored as typed settings, read back cleaned",
+      JSON.stringify(aRead.body.owned) === JSON.stringify({ packages: ["Seed Bank"], prefixes: ["WX"] }) && aRead.body.canEdit === true,
+      aRead.text,
+    );
+    const scope = await ownedScopeForProject(pV.id);
+    check("l. the finder's scope follows the setting", JSON.stringify(scope) === JSON.stringify({ packages: ["Seed Bank"], prefixes: ["WX"] }));
+    const clear = await call(U.admin, "PUT", vs, { owned: null });
+    check("l. clearing it stores nothing and the finder looks everywhere", clear.status === 200 && (await ownedScopeForProject(pV.id)) === null);
+    await new Promise((r) => setTimeout(r, 300));
+    const audited = await db.execute<{ n: number; actors: string[] }>(
+      sql`SELECT count(*)::int AS n, array_agg(DISTINCT user_id) AS actors FROM audit_log WHERE action = 'project.vista_owned_changed' AND entity_id = ${String(pV.id)}`,
+    );
+    check("l. every change is audited, under the admin, and the refused one is not", audited.rows[0].n === 2 && audited.rows[0].actors.join() === U.admin, JSON.stringify(audited.rows[0]));
+    const sGet = await call(U.sadmin, "GET", `/projects/${pS.id}/vista-settings`);
+    const sPut = await call(U.sadmin, "PUT", `/projects/${pS.id}/vista-settings`, { owned: { packages: ["X"], prefixes: [] } });
+    check(
+      "l. a Standard workspace: not applicable, and a change refused in failureCopy words",
+      sGet.status === 200 && sGet.body.applicable === false && sPut.status === 409 && sPut.body.failure?.code === "vista_settings_not_applicable",
+      `${sGet.text} ${sPut.text}`,
+    );
+    await db.update(projectsTable).set({ vistaOwned: { packages: ["X"], prefixes: [] } }).where(eq(projectsTable.id, pS.id));
+    check("l. a stored value in a Standard workspace is never read", (await ownedScopeForProject(pS.id)) === null);
   } finally {
     server.close();
   }
+
+  // --- j. comment text --------------------------------------------------------------
+  const [latestPkg] = (await builds(rPkg)).filter((b) => b.status === "built").slice(-1);
+  const look = await db.execute<{ header_comment: string | null; label_comments: [string, string][] }>(
+    sql`SELECT header_comment, label_comments FROM code_units WHERE build_id = ${latestPkg.id} AND name = 'SBLOOK'`,
+  );
+  check(
+    "j. a label's comment is stored, tied to its label",
+    JSON.stringify(look.rows[0]?.label_comments) === JSON.stringify([["FIND", "find a variety"]]),
+    JSON.stringify(look.rows[0]),
+  );
+  const everyComment = await db.execute<{ j: string }>(sql`SELECT coalesce(header_comment,'') || label_comments::text AS j FROM code_units`);
+  const commentText = everyComment.rows.map((r) => r.j).join("\n");
+  check("j. no code line and no trailing comment on a code line is stored", !commentText.includes(SECRET_BODY) && !commentText.includes("NOW^WXCLOCK") && !commentText.includes("S X=1"));
+  let refused = false;
+  try {
+    await db.execute(sql`UPDATE code_units SET header_comment = ${"x".repeat(1_501)} WHERE build_id = ${latestPkg.id} AND name = 'SBLOOK'`);
+  } catch (err) {
+    refused = (err as { cause?: { code?: string }; code?: string }).cause?.code === "23514" || (err as { code?: string }).code === "23514";
+  }
+  check("j. the database refuses comment text over 1,500 characters", refused);
+
+  // --- k. housekeeping -----------------------------------------------------------------
+  const rHk = await repo("hk", pV.id, U.admin, M_PROFILE, many(30), false);
+  const hkBuild = async (status: string, minutesAgo: number, rows: number) => {
+    const b = await db.execute<{ id: number }>(sql`
+      INSERT INTO code_index_builds (repository_id, user_id, language, status, trigger, created_at)
+      VALUES (${rHk}, ${U.admin}, 'm', ${status}, 'admin', now() - make_interval(mins => ${minutesAgo})) RETURNING id`);
+    const id = b.rows[0].id;
+    for (let k = 0; k < rows; k++) {
+      await db.execute(sql`
+        INSERT INTO code_units (build_id, repository_id, user_id, language, key, name, path, search)
+        VALUES (${id}, ${rHk}, ${U.admin}, 'm', ${`m:routine:HK${k}`}, ${`HK${k}`}, ${`rtn/HK${k}.m`}, to_tsvector('simple', ${`HK${k}`}))`);
+    }
+    return id;
+  };
+  const oldest = await hkBuild("built", 50, 7);
+  const oldFailed = await hkBuild("failed", 40, 0);
+  const latestBuilt = await hkBuild("built", 30, 5);
+  const latestFailed = await hkBuild("failed", 20, 0);
+  const running = await hkBuild("building", 10, 4);
+  const prunable = await svc.prunableBuilds(rHk, U.admin);
+  check("k. only older finished builds are prunable", prunable.join() === [oldest, oldFailed].join(), prunable.join());
+  const step = await svc.pruneOldBuilds(rHk, U.admin, far(), 3);
+  const left = async () => (await builds(rHk)).map((b) => b.id);
+  const oldRows = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM code_units WHERE build_id = ${oldest}`);
+  check("k. a call stops at its row limit; the rest waits", step.rows === 3 && oldRows.rows[0].n === 4 && (await left()).includes(oldest), JSON.stringify(step));
+  await svc.pruneOldBuilds(rHk, U.admin, far(), 3);
+  await svc.pruneOldBuilds(rHk, U.admin, far(), 3);
+  const kept = await left();
+  check(
+    "k. old builds go; the latest usable, the latest finished and a running build stay",
+    !kept.includes(oldest) && !kept.includes(oldFailed) && [latestBuilt, latestFailed, running].every((id) => kept.includes(id)),
+    kept.join(),
+  );
+  const keptRows = await db.execute<{ b: number; n: number }>(
+    sql`SELECT build_id AS b, count(*)::int AS n FROM code_units WHERE build_id IN (${latestBuilt}, ${running}) GROUP BY build_id ORDER BY build_id`,
+  );
+  check("k. ...with every one of their rows", keptRows.rows.map((r) => r.n).join() === "5,4", JSON.stringify(keptRows.rows));
+  // A build that starts running between the list and the delete is left alone.
+  await db.execute(sql`DELETE FROM code_index_builds WHERE id = ${running}`);
+  const stale = await hkBuild("built", 60, 3);
+  await db.execute(sql`UPDATE code_index_builds SET status = 'building' WHERE id = ${stale}`);
+  await svc.pruneOldBuilds(rHk, U.admin, far());
+  const staleRows = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM code_units WHERE build_id = ${stale}`);
+  check("k. a build that is running is never removed, even when it is old", (await left()).includes(stale) && staleRows.rows[0].n === 3);
 
   // --- i. the graph service --------------------------------------------------------
   process.env.GRAPHIFY_SERVICE_URL = "https://graph.example.invalid";

@@ -2,12 +2,16 @@ import { useEffect, useState } from "react";
 import { useParams, useLocation, useSearch, Link } from "wouter";
 import KnowledgePanel from "@/components/knowledge/KnowledgePanel";
 import UiStylePanel from "@/components/uistyle/UiStylePanel";
+import VistaSettingsPanel from "@/components/vista/VistaSettingsPanel";
+import { useQuery } from "@tanstack/react-query";
+import { showsVistaTab } from "@/lib/vistaSettingsView";
 import { JiraCriteriaFieldSection } from "@/components/settings/JiraCriteriaFieldSection";
 import {
   fetchProject,
   updateProject,
   deleteProject,
   fetchRepositories,
+  fetchVistaSettings,
   moveProjectToWorkspace,
   ApiError,
   type Project,
@@ -44,9 +48,16 @@ export default function ProjectSettingsPage() {
   const search = useSearch();
   const query = new URLSearchParams(search);
   const tabParam = query.get("tab");
-  const [tab, setTab] = useState<"general" | "knowledge" | "ui-style">(
-    tabParam === "knowledge" ? "knowledge" : tabParam === "ui-style" ? "ui-style" : "general",
+  const [tab, setTab] = useState<"general" | "knowledge" | "ui-style" | "vista">(
+    tabParam === "knowledge" ? "knowledge" : tabParam === "ui-style" ? "ui-style" : tabParam === "vista" ? "vista" : "general",
   );
+  // The VistA tab (M-2c) exists only where the server says it applies.
+  const vista = useQuery({
+    queryKey: ["project", projectId, "vista-settings"],
+    queryFn: () => fetchVistaSettings(projectId),
+    enabled: Number.isFinite(projectId),
+  });
+  const showVista = showsVistaTab(vista.data);
   const welcome = query.get("welcome") === "1";
 
   const [project, setProject] = useState<Project | null>(null);
@@ -208,7 +219,7 @@ export default function ProjectSettingsPage() {
   // it enforces its own access server-side (owner or team member reads,
   // canAdminister writes), and that rule is unchanged by moving the panel
   // here. Without this, the move would quietly revoke their read access.
-  if (!project && tab !== "knowledge" && tab !== "ui-style") {
+  if (!project && tab !== "knowledge" && tab !== "ui-style" && tab !== "vista") {
     return <div className="mx-auto max-w-2xl px-6 py-6 text-sm text-destructive">Project not found.</div>;
   }
 
@@ -217,9 +228,10 @@ export default function ProjectSettingsPage() {
   // server lets edit it (TA-1). A workspace member reading a shared project
   // lands on Knowledge, which has its own read rule and read-only controls.
   const canEditProject = projectCaps(project).editProject;
-  const view = tab === "general" && !canEditProject ? "knowledge" : tab;
+  const view =
+    tab === "general" && !canEditProject ? "knowledge" : tab === "vista" && !showVista && !vista.isLoading ? "knowledge" : tab;
 
-  const tabBtn = (key: "general" | "knowledge" | "ui-style"): React.CSSProperties => ({
+  const tabBtn = (key: "general" | "knowledge" | "ui-style" | "vista"): React.CSSProperties => ({
     fontSize: 13,
     fontWeight: view === key ? 600 : 500,
     padding: "8px 2px",
@@ -243,12 +255,17 @@ export default function ProjectSettingsPage() {
         )}
         <button style={tabBtn("knowledge")} onClick={() => setTab("knowledge")}>Knowledge</button>
         <button style={tabBtn("ui-style")} onClick={() => setTab("ui-style")}>UI style</button>
+        {showVista && (
+          <button style={tabBtn("vista")} onClick={() => setTab("vista")}>VistA</button>
+        )}
       </div>
 
       {view === "knowledge" ? (
         <KnowledgePanel projectId={projectId} welcome={welcome} />
       ) : view === "ui-style" ? (
         <UiStylePanel projectId={projectId} />
+      ) : view === "vista" ? (
+        <VistaSettingsPanel projectId={projectId} />
       ) : project && canEditProject ? (
       <>
       {/* General */}

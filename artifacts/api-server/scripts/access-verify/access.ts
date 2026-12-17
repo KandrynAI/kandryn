@@ -54,6 +54,7 @@ import domainRouter from "../../src/routes/domain.js";
 import dependenciesRouter from "../../src/routes/dependencies.js";
 import runSecretsRouter from "../../src/routes/runSecrets.js";
 import codeIndexRouter from "../../src/routes/codeIndex.js";
+import vistaSettingsRouter from "../../src/routes/vistaSettings.js";
 import workItemsRouter from "../../src/routes/workItems.js";
 import testsRouter from "../../src/routes/tests.js";
 import reportsRouter from "../../src/routes/reports.js";
@@ -332,6 +333,7 @@ async function main() {
     dependenciesRouter,
     runSecretsRouter,
     codeIndexRouter,
+    vistaSettingsRouter,
     workItemsRouter,
     testsRouter,
     reportsRouter,

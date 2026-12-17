@@ -53,6 +53,9 @@ export const AUDIT_ACTIONS = [
   // now re-index a repository they do not own, so the row's user_id no longer
   // answers who asked for it.
   'repository.reindex_started',
+  // The VistA packages and prefixes a project's team owns (M-2c), set by a
+  // workspace admin. Metadata holds the lists before and after.
+  'project.vista_owned_changed',
   'domain.extraction_started',
 
   // Run pipeline

@@ -393,9 +393,11 @@ interface PlannerContext {
   treeTruncated?: boolean;
   candidates: PlanCandidateFile[];
   contextPack?: string | null;
+  /** The routine catalog block (M-2c), M only; already wrapped as untrusted. */
+  routineCatalog?: string | null;
 }
 
-function buildPlannerPrompt(ctx: PlannerContext, feedback: string | null): string {
+export function buildPlannerPrompt(ctx: PlannerContext, feedback: string | null): string {
   const ac = ctx.workItem.acceptanceCriteria ?? [];
   // Never-read paths (M-0) are never offered to the planner.
   const tree = readablePaths(ctx.tree);
@@ -411,6 +413,10 @@ function buildPlannerPrompt(ctx: PlannerContext, feedback: string | null): strin
     : "No candidates were retrieved. Plan from the directory tree and stack below.";
 
   const contextSection = ctx.contextPack?.trim() ? `${ctx.contextPack.trim()}\n\n` : "";
+  // An M repository's routine catalog (M-2c): the list the planner picks from.
+  // It arrives wrapped by catalogPromptBlock; it is never built here.
+  const catalogSection =
+    isMProfile(ctx.stack) && ctx.routineCatalog?.trim() ? `\n${ctx.routineCatalog.trim()}\n` : "";
 
   return `You are a senior engineer planning a multi-file code change. Produce a PLAN ONLY — which files to touch, the operation on each, and a one-line rationale per file. Write NO code.
 
@@ -431,7 +437,7 @@ ${treeLines.join("\n")}${treeNote}${providerNote}
 
 ## Candidate files (retrieval hints — may be incomplete; use the directory to go beyond them)
 ${candidateBlock}
-
+${catalogSection}
 ## Rules
 - Prefer editing existing files. Only "create" when no suitable file exists.
 - If you change an interface, include its implementation(s), and vice versa — e.g. an interface and its implementing class must move together or nothing compiles.
@@ -553,6 +559,12 @@ export interface PlanningInput {
    * Used only when the stack is M; every other stack ignores it.
    */
   codeIndexCandidates?: PlanCandidateFile[] | null;
+  /**
+   * An M repository's routine catalog (M-2c), already rendered by
+   * `catalogPromptBlock` (inside `<untrusted>`), or null. Used only when the
+   * stack is M.
+   */
+  routineCatalog?: string | null;
   anthropicApiKey: string;
 }
 
@@ -629,7 +641,12 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
   const treeSet = new Set(tree);
   // One id for the whole plan: the call, the plan row and the audit entry agree.
   const plannerModel = await getModel("planning");
-  const result = await callPlanner({ workItem, stack, tree, treeTruncated: input.treeTruncated, candidates, contextPack }, treeSet, anthropicApiKey, plannerModel).catch(
+  const result = await callPlanner(
+    { workItem, stack, tree, treeTruncated: input.treeTruncated, candidates, contextPack, routineCatalog: input.routineCatalog },
+    treeSet,
+    anthropicApiKey,
+    plannerModel,
+  ).catch(
     (err): PlannerResult => {
       logger.error({ runId, err }, "Planner threw unexpectedly");
       return { plan: null, status: "failed", error: "Planning failed unexpectedly.", inputTokens: 0, outputTokens: 0 };
