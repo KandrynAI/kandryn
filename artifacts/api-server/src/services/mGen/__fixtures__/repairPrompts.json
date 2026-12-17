@@ -1,0 +1,30 @@
+{
+ "edit/multiple_one_other": {
+  "sha256": "73adbad2a3f23f52ea23b94f99b024642555a7d8b2a7e214036878285848ce98",
+  "length": 1155
+ },
+ "edit/no_match": {
+  "sha256": "f809344e661b1b035d634efa6c9a2cee0c776f0cc2c18628ae6c57493a023130",
+  "length": 943
+ },
+ "edit/no_match_three_others": {
+  "sha256": "b499caa3308effb84572a85bdb5d868edb766830741b9e83d5f51ef3e1ed08d1",
+  "length": 1009
+ },
+ "edit/style_guide": {
+  "sha256": "06b93b20531e5e32783a0d1b9bc4041bc7703993780c14c106e622aa0b17fe49",
+  "length": 998
+ },
+ "edit/untrusted_title": {
+  "sha256": "ddf18940342eeb2b8a0a9b22eca9e194b5fc6ff7c3e7262bed480f16e6cc23bc",
+  "length": 947
+ },
+ "path/shown": {
+  "sha256": "9efb457dc9acdc95430434547735bc8406b0cd65c76b2e43046bf09b1ecf5a49",
+  "length": 1639
+ },
+ "path/shown_and_skipped": {
+  "sha256": "dbd551256574c728614684417b721e4c25b94181e8fddc15a68626cb977cc152",
+  "length": 1796
+ }
+}

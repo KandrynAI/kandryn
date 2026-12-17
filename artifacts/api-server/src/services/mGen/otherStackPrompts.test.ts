@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const { fingerprint, otherStackPrompts } = await import("./otherStackPrompts.build.test.js");
+const { fingerprint, otherStackPrompts, repairPrompts } = await import("./otherStackPrompts.build.test.js");
 const before = JSON.parse(readFileSync(new URL("./__fixtures__/otherStackPrompts.json", import.meta.url), "utf8")) as Record<
   string,
   { sha256: string; length: number }
@@ -34,4 +34,15 @@ test("the fixture covers generation, planning, ranking, review and the runbook f
   }
   assert.ok(stacks.size >= 13);
   assert.ok(before["any/review"] && before["contract/output"]);
+});
+
+test("the edit and path repair prompts outside M are byte-identical to before the M repair variant", () => {
+  const pinned = JSON.parse(readFileSync(new URL("./__fixtures__/repairPrompts.json", import.meta.url), "utf8")) as Record<
+    string,
+    { sha256: string; length: number }
+  >;
+  const now = repairPrompts();
+  assert.deepEqual(Object.keys(now).sort(), Object.keys(pinned).sort());
+  const changed = Object.keys(pinned).filter((k) => JSON.stringify(fingerprint(now[k])) !== JSON.stringify(pinned[k]));
+  assert.deepEqual(changed, [], `changed: ${changed.join(", ")}`);
 });
