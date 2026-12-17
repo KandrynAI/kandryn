@@ -30,3 +30,21 @@ test("the move is offered only on a personal project, to an admin of the active 
   assert.deepEqual(moveOffer({ personal: true }, team, false), { kind: "not_admin", workspace: "Acme" });
   assert.deepEqual(moveOffer({ personal: true }, team, true), { kind: "offer", workspace: "Acme", teamId: 7 });
 });
+
+import { workspaceEditionLabel } from "./workspaceView.ts";
+
+test("a VistA workspace is labelled; Standard, missing and unknown editions show nothing", () => {
+  assert.equal(workspaceEditionLabel("vista"), "VistA edition");
+  assert.equal(workspaceEditionLabel("standard"), null);
+  assert.equal(workspaceEditionLabel(undefined), null);
+  assert.equal(workspaceEditionLabel("VISTA"), null);
+  assert.equal(workspaceEditionLabel("m"), null);
+});
+
+test("switching workspaces carries nothing across: each workspace is labelled from its own edition", () => {
+  const list = [
+    { id: 1, name: "A", role: "admin", active: true, edition: "vista" },
+    { id: 2, name: "B", role: "member", active: false, edition: "standard" },
+  ];
+  assert.deepEqual(list.map((w) => workspaceEditionLabel(w.edition)), ["VistA edition", null]);
+});

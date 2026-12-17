@@ -10,6 +10,12 @@ export type SequencePolicy = "off" | "warn" | "admin_override_only";
  * way runs.ts keeps its persisted result shapes.
  */
 export type WorkspaceAgentSource = "kandryn" | "workspace_keys";
+/**
+ * The workspace's edition (0070, ED-1). Mirrors EDITION_IDS in
+ * shared/types/edition.ts, for the same reason as above; edition.test.ts in the
+ * api-server fails the build when the CHECK below and that list disagree.
+ */
+export type WorkspaceEdition = "standard" | "vista";
 
 export const teamsTable = pgTable(
   "teams",
@@ -59,10 +65,17 @@ export const teamsTable = pgTable(
     // restricted with nothing configured is not a safe default, it is a
     // broken one.
     allowPersonalCredentials: boolean("allow_personal_credentials").notNull().default(true),
+    /**
+     * The edition (0070, ED-1). Set only by Kandryn's operator, with
+     * scripts/set-edition in the api-server; no route writes it, and only
+     * services/edition.ts reads it (both held by edition.guard.test.ts).
+     */
+    edition: text("edition").$type<WorkspaceEdition>().notNull().default("standard"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("teams_owner_idx").on(t.ownerUserId),
+    check("teams_edition_check", sql`${t.edition} IN ('standard','vista')`),
     // 0038, declared here (0066) so push stops dropping it.
     check(
       "teams_sequence_policy_check",

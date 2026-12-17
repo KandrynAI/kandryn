@@ -36,6 +36,7 @@ const ACTION_LABELS: Record<string, string> = {
   "work_item.broken_down": "Work item broken down",
   "agent_key_source.changed": "Agent credentials source changed",
   "workspace_agent_source.changed": "Workspace agent source changed",
+  "workspace.edition_changed": "Workspace edition changed by Kandryn",
   "workspace_personal_credentials.changed": "Personal credentials policy changed",
   "project.created": "Project created",
   "project.updated": "Project settings changed",
