@@ -26,7 +26,13 @@ export { NeverReadError, isNeverReadError } from "./neverReadError.js";
 // Stack → file extension mapping
 // ---------------------------------------------------------------------------
 
-const STACK_EXTENSIONS: Record<string, string[]> = {
+// Every language the detector can return has an entry here, keyed by the
+// language itself (stackExtensions.guard.test.ts): a language with no entry,
+// in a repository whose front and back end have none either, falls through to
+// the default list and its own files are never read. The language entries for
+// TypeScript, JavaScript, C# and Java add nothing their back end does not
+// already map; Go's is the one a Go repository depends on.
+export const STACK_EXTENSIONS: Readonly<Record<string, string[]>> = {
   react: [".ts", ".tsx", ".js", ".jsx", ".html", ".scss", ".css"],
   angular: [".ts", ".tsx", ".html", ".scss"],
   vue: [".ts", ".js", ".vue", ".html", ".scss"],
@@ -38,6 +44,11 @@ const STACK_EXTENSIONS: Record<string, string[]> = {
   // an M repository's context is its routines and never a guessed default.
   m: [".m"],
   vista: [".m"],
+  typescript: [".ts"],
+  javascript: [".js"],
+  csharp: [".cs"],
+  java: [".java"],
+  go: [".go"],
 };
 
 export function stackExtensions(stack: StackProfile): string[] {
