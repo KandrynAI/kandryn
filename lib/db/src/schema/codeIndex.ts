@@ -24,9 +24,12 @@ import { repositoriesTable } from "./repositories";
  *
  * TENANT tables: every row carries the repository owner's user_id and every
  * query filters on it; who may read them is the repository's project (TA-1),
- * decided in the route. NO SOURCE TEXT is stored: a unit keeps names, line
- * numbers, counts and its one-line description (200 characters at most, a
- * CHECK holds it), nothing else from the file.
+ * decided in the route. NO SOURCE CODE is stored: a unit keeps names, line
+ * numbers, counts, its one-line description (200 characters at most, a CHECK
+ * holds it) and, since 0073 (M-2c), COMMENT TEXT ONLY: its header comment
+ * block and the comment on each label's line, together at most 1,500
+ * characters in their stored form (a CHECK holds that too). Never a line of
+ * code.
  */
 
 /** Postgres `tsvector`, declared so drizzle-kit push sees the column. */
@@ -44,6 +47,8 @@ export type StoredEntryPoint = [string, number, string[] | null];
 export type StoredCall = [string, string, "d" | "g" | "j" | "x", number];
 /** [name, access letters seen (s set, k kill, r read, l lock, u unclear), occurrences] */
 export type StoredDataRef = [string, string, number];
+/** [label, the comment on that label's line] (M-2c) */
+export type StoredLabelComment = [string, string];
 
 export const codeIndexBuildsTable = pgTable(
   "code_index_builds",
@@ -109,6 +114,10 @@ export const codeUnitsTable = pgTable(
     packageSource: text("package_source").$type<PackageSource>(),
     /** The one-line description from the unit's first line; nothing else from the file. */
     description: text("description"),
+    /** Header comment lines, newline-joined (0073). Comments only. */
+    headerComment: text("header_comment"),
+    /** The comment on each label's line, `[label, text]` (0073). Comments only. */
+    labelComments: jsonb("label_comments").$type<StoredLabelComment[]>().notNull().default(sql`'[]'::jsonb`),
     entryPoints: jsonb("entry_points").$type<StoredEntryPoint[]>().notNull().default(sql`'[]'::jsonb`),
     calls: jsonb("calls").$type<StoredCall[]>().notNull().default(sql`'[]'::jsonb`),
     /** Every distinct target of `calls`, plus each called unit's key: the "who calls this" lookup. */
@@ -121,7 +130,7 @@ export const codeUnitsTable = pgTable(
     /** Lines that cannot be resolved by reading (indirection, XECUTE). */
     unresolvedLines: integer("unresolved_lines").notNull().default(0),
     lineCount: integer("line_count").notNull().default(0),
-    /** Name, description and entry point labels, for text search. Set on insert. */
+    /** Name, description, entry point labels and kept comments, for text search. Set on insert. */
     search: tsvector("search").notNull(),
   },
   (t) => [
@@ -137,6 +146,10 @@ export const codeUnitsTable = pgTable(
     }).onDelete("cascade"),
     unique("code_units_build_path_key").on(t.buildId, t.path),
     check("code_units_description_length", sql`char_length(${t.description}) <= 200`),
+    check(
+      "code_units_comment_length",
+      sql`char_length(coalesce(${t.headerComment}, '')) + char_length(${t.labelComments}::text) <= 1500`,
+    ),
     check("code_units_package_source_check", sql`${t.packageSource} IN ('packages_csv','folder','prefix')`),
     index("code_units_build_name").on(t.buildId, t.name),
     index("code_units_callee_keys").using("gin", t.calleeKeys),

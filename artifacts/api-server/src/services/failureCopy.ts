@@ -172,6 +172,9 @@ export type FailureCode =
   | "code_index_no_files_read"
   | "code_index_not_enabled"
   | "code_index_not_applicable"
+  // Owned VistA packages, a project setting (M-2c).
+  | "vista_settings_not_applicable"
+  | "vista_owned_invalid"
   // An M repository is indexed by the routine index, never sent to the indexing service.
   | "graph_not_for_m"
   // An M repository has no package manifest, so the dependency check does not apply.
@@ -651,6 +654,14 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   code_index_not_applicable: {
     sentence: "Only M repositories have a routine index.",
     action: "Nothing needs to be done.",
+  },
+  vista_settings_not_applicable: {
+    sentence: "VistA settings apply only to a project whose workspace has M support turned on.",
+    action: "Nothing needs to be done.",
+  },
+  vista_owned_invalid: {
+    sentence: "The owned packages could not be saved as written.",
+    action: "Give package names as the package list writes them, and prefixes as 1 to 8 letters or digits starting with a letter, at most 50 of each.",
   },
   graph_not_for_m: {
     sentence: "An M repository is indexed by the routine index, not the repository graph.",

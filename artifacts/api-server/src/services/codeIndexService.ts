@@ -405,6 +405,8 @@ export async function runBuild(
           package: rec.package,
           packageSource: rec.packageSource,
           description: rec.description,
+          headerComment: rec.headerComment,
+          labelComments: rec.labelComments,
           entryPoints: rec.entryPoints,
           calls: rec.calls,
           calleeKeys: rec.calleeKeys,
@@ -453,10 +455,10 @@ export async function runBuild(
     if (build.unitsIndexed === 0 && build.unitsFailed > 0) return await fail(build, "code_index_no_files_read");
     const status: CodeIndexBuildStatus = build.unitsFailed > 0 ? "partial" : "built";
     await finish(build, { status, errorCode: null, errorRef: null });
-    await db.execute(sql`
-      DELETE FROM code_index_builds
-       WHERE repository_id = ${build.repositoryId} AND user_id = ${build.userId}
-         AND id <> ${build.id} AND status IN ('built','partial','failed')`);
+    // Older builds go in bounded batches (M-2c); what is left, step 8c finishes.
+    await pruneOldBuilds(build.repositoryId, build.userId, deadline).catch((err) =>
+      logger.warn({ buildId: build.id, err }, "Routine index: removing older builds failed"),
+    );
     await db.execute(sql`UPDATE repositories SET code_index_checked_at = now() WHERE id = ${build.repositoryId}`);
     logger.info(
       {
@@ -476,6 +478,96 @@ export async function runBuild(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Housekeeping (M-2c)
+// ---------------------------------------------------------------------------
+
+/** Rows removed per statement. */
+export const PRUNE_BATCH = 2_000;
+/** Rows removed per call, across builds. */
+export const PRUNE_ROWS_PER_CALL = 40_000;
+
+/** A build that has finished: never one queued or building. */
+const FINISHED = sql`('built','partial','failed')`;
+
+/**
+ * The builds a repository no longer needs: finished, and neither its latest
+ * usable build (built or partial, what the finder reads) nor its latest
+ * finished build of any kind (what the page reports). A build queued or in
+ * progress is never one of them. Oldest first.
+ */
+export async function prunableBuilds(repoId: number, userId: string): Promise<number[]> {
+  const rows = await db.execute<{ id: number }>(sql`
+    SELECT b.id FROM code_index_builds b
+     WHERE b.repository_id = ${repoId} AND b.user_id = ${userId}
+       AND b.status IN ${FINISHED}
+       AND b.id IS DISTINCT FROM (SELECT u.id FROM code_index_builds u
+                                   WHERE u.repository_id = ${repoId} AND u.user_id = ${userId} AND u.status IN ('built','partial')
+                                   ORDER BY u.created_at DESC, u.id DESC LIMIT 1)
+       AND b.id IS DISTINCT FROM (SELECT f.id FROM code_index_builds f
+                                   WHERE f.repository_id = ${repoId} AND f.user_id = ${userId} AND f.status IN ${FINISHED}
+                                   ORDER BY f.created_at DESC, f.id DESC LIMIT 1)
+     ORDER BY b.created_at, b.id`);
+  return rows.rows.map((r) => r.id);
+}
+
+/**
+ * Remove the builds a repository no longer needs, their routine rows first,
+ * PRUNE_BATCH rows per statement and at most `maxRows` rows per call, so a
+ * large index never goes in one statement. Every statement re-checks that
+ * the build is finished and still not one to keep, so a build that started
+ * running, or became the latest, in between is left alone. Returns what it
+ * removed; a build only partly removed is finished by a later call.
+ */
+export async function pruneOldBuilds(
+  repoId: number,
+  userId: string,
+  deadline: number = Number.POSITIVE_INFINITY,
+  maxRows: number = PRUNE_ROWS_PER_CALL,
+): Promise<{ rows: number; builds: number }> {
+  let rows = 0;
+  let builds = 0;
+  for (const buildId of await prunableBuilds(repoId, userId)) {
+    // Still one to remove? (The list was read a moment ago.)
+    const still = async () => (await prunableBuilds(repoId, userId)).includes(buildId);
+    for (;;) {
+      if (rows >= maxRows || Date.now() > deadline) return { rows, builds };
+      if (!(await still())) break;
+      const removed = await db.execute(sql`
+        DELETE FROM code_units
+         WHERE id IN (SELECT id FROM code_units WHERE build_id = ${buildId} AND user_id = ${userId}
+                       LIMIT ${Math.min(PRUNE_BATCH, maxRows - rows)})
+           AND EXISTS (SELECT 1 FROM code_index_builds b WHERE b.id = ${buildId} AND b.status IN ${FINISHED})`);
+      const n = removed.rowCount ?? 0;
+      rows += n;
+      if (n === 0) {
+        if (await still()) {
+          const gone = await db.execute(sql`
+            DELETE FROM code_index_builds
+             WHERE id = ${buildId} AND user_id = ${userId} AND status IN ${FINISHED}
+               AND NOT EXISTS (SELECT 1 FROM code_units u WHERE u.build_id = ${buildId})`);
+          builds += gone.rowCount ?? 0;
+        }
+        break;
+      }
+    }
+  }
+  return { rows, builds };
+}
+
+/** Repositories holding builds they no longer need, a few per tick. */
+async function repositoriesToPrune(limit = 5): Promise<{ repoId: number; userId: string }[]> {
+  const rows = await db.execute<{ repository_id: number; user_id: string }>(sql`
+    SELECT repository_id, user_id FROM code_index_builds
+     WHERE status IN ${FINISHED}
+     GROUP BY repository_id, user_id
+    HAVING count(*) > 2
+        OR count(*) FILTER (WHERE status IN ('built','partial')) > 1
+     ORDER BY repository_id
+     LIMIT ${limit}`);
+  return rows.rows.map((r) => ({ repoId: r.repository_id, userId: r.user_id }));
+}
+
 /** Dispatcher step 8c: queue what is due, then build until the deadline. */
 export async function dispatchCodeIndexes(
   deadline: number,
@@ -492,6 +584,13 @@ export async function dispatchCodeIndexes(
     worked++;
     const status = await runBuild(claimed, deadline, sourceFor);
     if (status !== "building") finished++;
+  }
+  // Housekeeping last, in the time left (M-2c).
+  for (const r of await repositoriesToPrune()) {
+    if (Date.now() > deadline) break;
+    await pruneOldBuilds(r.repoId, r.userId, deadline).catch((err) =>
+      logger.warn({ repoId: r.repoId, err }, "Routine index: removing older builds failed"),
+    );
   }
   return { queued, worked, finished };
 }
@@ -611,6 +710,42 @@ export async function latestUsableBuild(repoId: number, userId: string): Promise
   return b ?? null;
 }
 
+/** One stored row as the finder reads it. Names, comments and keys only. */
+export function finderUnitFromRow(r: {
+  name: string;
+  path: string;
+  package: string | null;
+  description: string | null;
+  header_comment: string | null;
+  label_comments: [string, string][] | null;
+  entry_points: [string, number, string[] | null][] | null;
+  callee_keys: string[] | null;
+  globals: string[] | null;
+  file_numbers: string[] | null;
+  do_not_modify: boolean;
+  compiled: boolean;
+  test_unit: boolean;
+}): FinderUnit {
+  const keys = r.callee_keys ?? [];
+  return {
+    name: r.name,
+    path: r.path,
+    package: r.package,
+    description: r.description,
+    headerComment: r.header_comment,
+    labelComments: r.label_comments ?? [],
+    labels: (r.entry_points ?? []).map((e) => e[0]),
+    params: (r.entry_points ?? []).map((e) => e[2]),
+    callees: keys.filter((k) => k.startsWith("m:routine:")).map((k) => k.slice(10)),
+    calledEntries: keys.filter((k) => k.startsWith("m:entry:")).map((k) => k.slice(8)),
+    globals: r.globals ?? [],
+    fileNumbers: r.file_numbers ?? [],
+    doNotModify: r.do_not_modify,
+    compiled: r.compiled,
+    testUnit: r.test_unit,
+  };
+}
+
 const finderCache = new Map<number, { index: FinderIndex; at: number }>();
 const FINDER_CACHE_MS = 10 * 60_000;
 
@@ -629,32 +764,25 @@ export async function loadFinderIndex(repoId: number, userId: string): Promise<F
     path: string;
     package: string | null;
     description: string | null;
-    labels: string[] | null;
-    callees: string[] | null;
+    header_comment: string | null;
+    label_comments: [string, string][] | null;
+    entry_points: [string, number, string[] | null][] | null;
+    callee_keys: string[] | null;
+    globals: string[] | null;
+    file_numbers: string[] | null;
     do_not_modify: boolean;
     compiled: boolean;
     test_unit: boolean;
   }>(sql`
-    SELECT name, path, package, description,
-           ARRAY(SELECT e->>0 FROM jsonb_array_elements(entry_points) e) AS labels,
-           ARRAY(SELECT substr(k, 11) FROM unnest(callee_keys) k WHERE k LIKE 'm:routine:%') AS callees,
-           do_not_modify, compiled, test_unit
+    SELECT name, path, package, description, header_comment, label_comments, entry_points, callee_keys,
+           ARRAY(SELECT d->>0 FROM jsonb_array_elements(data_refs) d) AS globals,
+           file_numbers, do_not_modify, compiled, test_unit
       FROM code_units WHERE build_id = ${build.id} AND user_id = ${userId}`);
-  const units: FinderUnit[] = rows.rows.map((r) => ({
-    name: r.name,
-    path: r.path,
-    package: r.package,
-    description: r.description,
-    labels: r.labels ?? [],
-    callees: r.callees ?? [],
-    doNotModify: r.do_not_modify,
-    compiled: r.compiled,
-    testUnit: r.test_unit,
-  }));
+  const units: FinderUnit[] = rows.rows.map((r) => finderUnitFromRow(r));
   const packages = await packagesOf(build.id);
   const index = buildFinderIndex(
     units,
-    packages.map((p) => ({ name: p.name, prefixes: p.prefixes })),
+    packages.map((p) => ({ name: p.name, prefixes: p.prefixes, fileNumbers: p.fileNumbers })),
   );
   finderCache.clear();
   finderCache.set(build.id, { index, at: Date.now() });

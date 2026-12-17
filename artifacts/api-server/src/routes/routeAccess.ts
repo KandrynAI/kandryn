@@ -113,6 +113,7 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "GET /repositories/:repoId/dependencies": "project-read",
   "GET /repositories/:repoId/dependencies/findings": "project-read",
   "GET /repositories/:repoId/code-index": "project-read",
+  "GET /projects/:id/vista-settings": "project-read",
   "GET /runs/:id/secrets": "project-read",
   "GET /review-scans/:id": "project-read",
   // Dashboard counts and delivery reports (TA-6): by project, through the
@@ -227,6 +228,7 @@ export const ROUTE_ACCESS: Record<string, RouteClass> = {
   "POST /repositories/:repoId/graph/rebuild": "admin",
   "POST /repositories/:repoId/dependencies/read": "admin",
   "POST /repositories/:repoId/code-index/rebuild": "admin",
+  "PUT /projects/:id/vista-settings": "admin",
   "GET /plm/:provider/projects": "admin",
   "POST /repositories/estimate": "admin",
   "POST /projects": "admin",

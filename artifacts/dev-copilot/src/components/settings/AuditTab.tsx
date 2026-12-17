@@ -12,6 +12,7 @@ import {
 } from "@/services/api";
 import { marketingUrl } from "@/lib/marketing";
 import SequenceDecisions from "@/components/settings/SequenceDecisions";
+import { retrievalModeLabel } from "@/lib/retrievalMode";
 
 const ACTION_LABELS: Record<string, string> = {
   "user.signed_in": "Sign in",
@@ -41,6 +42,7 @@ const ACTION_LABELS: Record<string, string> = {
   "workspace_personal_credentials.changed": "Personal credentials policy changed",
   "project.created": "Project created",
   "project.updated": "Project settings changed",
+  "project.vista_owned_changed": "Owned VistA packages changed",
   "project.deleted": "Project deleted",
   "project.synced": "Board synced",
   "repository.connected": "Repository connected",
@@ -144,7 +146,7 @@ function formatMetadata(action: string, meta: Record<string, unknown> | null): s
     case "narratia.runbook_generated":
       return `target: ${meta.target ?? ""}${meta.pushedUrl ? " · pushed" : ""}`;
     case "plan.generated":
-      return `${meta.fileCount ?? 0} files · ${meta.candidateCount ?? 0} candidates · ${meta.retrievalMode ?? "?"} · ${meta.planningMs ?? 0}ms · ${Number(meta.inputTokens ?? 0) + Number(meta.outputTokens ?? 0)} tok`;
+      return `${meta.fileCount ?? 0} files · ${meta.candidateCount ?? 0} candidates · ${retrievalModeLabel(meta.retrievalMode)} · ${meta.planningMs ?? 0}ms · ${Number(meta.inputTokens ?? 0) + Number(meta.outputTokens ?? 0)} tok`;
     case "plan.file_removed":
       return `removed ${baseName(meta.filePath)} · ${meta.inCandidates ? "was retrieved" : "not retrieved"}`;
     case "plan.file_added":

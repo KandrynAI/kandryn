@@ -29,7 +29,7 @@ import {
 } from "./aiService.js";
 import { checkCoherence, buildRepoSymbolIndex, coherenceSupported, sameCoherenceLanguage, type RepoSymbolIndex } from "./coherence/index.js";
 import { isGraphServable, queueRepoIndex } from "./graphifyService.js";
-import { CODE_INDEX_CONTEXT_FILES, candidatesFromFinder, findRoutinesForRun } from "./codeIndexRetrieval.js";
+import { CODE_INDEX_CONTEXT_FILES, candidatesFromFinder, findRoutinesForRun, plannerCatalogBlock } from "./codeIndexRetrieval.js";
 import { decidesPlan, worksOnProject } from "./accessCore.js";
 import { projectAccess, projectActorFor } from "./access.js";
 import { claimRunAction, displayName, releaseRunAction } from "./runClaims.js";
@@ -553,7 +553,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     const keywords = extractKeywords(workItem.title, effectiveDescription);
     // The routine index's answer for an M repository (M-2a); null for every
     // other stack, which then takes exactly the path it takes today.
-    const foundRoutines = await findRoutinesForRun(repo, { title: workItem.title, description: effectiveDescription });
+    const routineLookup = await findRoutinesForRun(repo, { title: workItem.title, description: effectiveDescription });
+    const foundRoutines = routineLookup?.routines ?? null;
 
     let codeContext = "";
     let usedGraphContext = false;
@@ -770,6 +771,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           contextPack: contextPack.text || null,
           anthropicApiKey: modelKeys.anthropic,
           codeIndexCandidates: foundRoutines ? candidatesFromFinder(foundRoutines) : null,
+          routineCatalog: plannerCatalogBlock(routineLookup),
         });
         logger.info({ runId, ...planSummary, plan: undefined }, "Change plan produced");
 

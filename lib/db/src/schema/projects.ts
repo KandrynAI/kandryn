@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, numeric, boolean, timestamp, index, uniqueIndex, check, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, numeric, boolean, timestamp, index, uniqueIndex, check, jsonb, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
@@ -62,6 +62,10 @@ export const projectsTable = pgTable(
     // unreachable. The CHECK keeps the id safe to put in a Jira request.
     jiraAcFieldId: text("jira_ac_field_id"),
     jiraAcFieldName: text("jira_ac_field_name"),
+    // The VistA packages and routine name prefixes the team owns (0073,
+    // M-2c). Null = not set. Only read where the project's workspace has the
+    // M language pack; shape held by services/ownedPackages.ts and a CHECK.
+    vistaOwned: jsonb("vista_owned").$type<{ packages: string[]; prefixes: string[] } | null>(),
     // Set while an admin deletes the project (0068), cleared if the delete
     // fails. No run starts on a project being deleted.
     deletingAt: timestamp("deleting_at", { withTimezone: true }),
@@ -76,6 +80,7 @@ export const projectsTable = pgTable(
     // One binding per PLM project per user (nulls are distinct in Postgres, so
     // legacy rows with a null key do not collide).
     uniqueIndex("projects_user_plm_key_idx").on(t.userId, t.plmProvider, t.plmProjectKey),
+    check("projects_vista_owned_chk", sql`${t.vistaOwned} IS NULL OR jsonb_typeof(${t.vistaOwned}) = 'object'`),
     check(
       "projects_jira_ac_field_chk",
       sql`${t.jiraAcFieldId} IS NULL OR ${t.jiraAcFieldId} ~ '^customfield_[0-9]{1,10}$'`,

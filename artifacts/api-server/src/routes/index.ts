@@ -28,6 +28,7 @@ import { attachTeam } from "../middlewares/team.js";
 import domainRouter from "./domain.js";
 import dependenciesRouter from "./dependencies.js";
 import codeIndexRouter from "./codeIndex.js";
+import vistaSettingsRouter from "./vistaSettings.js";
 import runSecretsRouter from "./runSecrets.js";
 
 const router: IRouter = Router();
@@ -69,6 +70,7 @@ router.use(integrationsJiraRouter);
 router.use(uiStyleRouter);
 router.use(dependenciesRouter);
 router.use(codeIndexRouter);
+router.use(vistaSettingsRouter);
 router.use(runSecretsRouter);
 router.use(domainRouter);
 router.use(testsRouter);
