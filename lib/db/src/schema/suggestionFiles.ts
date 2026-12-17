@@ -48,6 +48,20 @@ type ApplyDetail = {
   pathCandidates?: string[];
   /** M-0: the file is never read; the kind only. Type only, no SQL (jsonb). */
   neverRead?: "global_export" | "transport" | "database" | "health_message" | "environment";
+  /** M-3a: why an M routine was refused, or that it was changed under the owned-package rule. Type only, no SQL (jsonb). */
+  mRoutine?:
+    | "m_routine_compiled"
+    | "m_routine_do_not_modify"
+    | "m_build_piece_changed"
+    | "m_line2_moved"
+    | "m_new_routine_exists"
+    | "m_new_routine_not_owned"
+    | "m_new_routine_name"
+    | "m_new_routine_settings"
+    | "do_not_modify_owned";
+  mLine2?: "kept" | "patch_added" | "patch_list_full" | "written";
+  mPackage?: string | null;
+  mOtherPackageCalls?: { call: string; package: string | null }[];
 };
 
 /**

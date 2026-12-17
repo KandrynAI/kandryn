@@ -2,6 +2,17 @@ import type { StackProfile } from "./detector.js";
 import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import { buildStackAwarePrompt } from "../services/stackPromptBuilder.js";
 import { activeRuleSet, buildSecurityRulesBlock, type RuleSet } from "../services/rulePacks/rulePack.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
+import {
+  M_BEHAVIOUR,
+  M_OUTPUT_RULES,
+  M_PERSONA,
+  M_PLAN_RULES,
+  M_RELATED_HEADING,
+  M_RULE_BLOCK,
+  describeMStack,
+  mStackSection,
+} from "../services/mGen/promptText.js";
 
 type Task = {
   title: string;
@@ -115,6 +126,9 @@ export function buildPrompt(
   stack: StackProfile,
   rules: RuleSet = activeRuleSet(),
 ): string {
+  // An M repository gets its own prompt (M-3a); every other stack takes the
+  // path below, unchanged.
+  if (isMProfile(stack)) return buildMPrompt(task, codeContext, stack, rules);
   // Stack-aware instruction block (language/framework/db/tests/package-manager
   // conventions + "don't introduce a new stack" guardrail). Comes FIRST so the
   // model anchors on the stack before reading the work item and code context.
@@ -149,7 +163,9 @@ export function buildPlanPrompt(
   planContext: string,
   stack: StackProfile,
   rules: RuleSet = activeRuleSet(),
+  related?: string | null,
 ): string {
+  if (isMProfile(stack)) return buildMPlanPrompt(task, plan, planContext, stack, rules, related ?? null);
   const stackSection = buildStackAwarePrompt(stack);
   const planList = plan.files
     .map((f, i) => {
@@ -183,4 +199,75 @@ ${JSON.stringify(stack, null, 2)}
 - You may add a file that is **not** in the plan only if it is genuinely required for the change to compile or work — include a \`"deviationReason": "<why>"\` on that file. **Never remove or skip a planned file.**
 
 ${FILE_OP_OUTPUT_RULES}`;
+}
+
+// ---------------------------------------------------------------------------
+// M (M-3a). Written for M from the start, so no wording of another stack
+// reaches an M prompt; the shared pieces are the task section, the file list
+// and the security rules block, which no stack's wording is in.
+// ---------------------------------------------------------------------------
+
+function mHead(stack: StackProfile, paths: readonly string[], rules: RuleSet): string {
+  return `${M_PERSONA}
+
+${M_BEHAVIOUR}
+${mStackSection(stack)}
+${M_RULE_BLOCK}
+
+${securitySection(stack, paths, rules)}`;
+}
+
+/** The single-routine generation prompt for M, used when there is no plan. */
+export function buildMPrompt(task: Task, codeContext: string, stack: StackProfile, rules: RuleSet = activeRuleSet()): string {
+  return `${mHead(stack, [], rules)}${taskSection(task)}
+
+## Routine context
+\`\`\`
+${codeContext}
+\`\`\`
+
+${fileListSection(task)}## Repository
+${describeMStack(stack)}
+
+${M_OUTPUT_RULES}`;
+}
+
+/**
+ * The plan-aware generation prompt for M. `related` is the block of called
+ * labels and calling lines (mGen/context.ts), already wrapped as untrusted,
+ * or null.
+ */
+export function buildMPlanPrompt(
+  task: Task,
+  plan: ChangePlan,
+  planContext: string,
+  stack: StackProfile,
+  rules: RuleSet = activeRuleSet(),
+  related: string | null = null,
+): string {
+  const planList = plan.files
+    .map((f, i) => {
+      const labels = f.symbols?.length ? ` (labels: ${f.symbols.join(", ")})` : "";
+      return `${i + 1}. [${f.op}] ${f.path}: ${f.rationale}${labels}`;
+    })
+    .join("\n");
+  const relatedSection = related?.trim() ? `${M_RELATED_HEADING}\n${related.trim()}\n\n` : "";
+  return `${mHead(stack, plan.files.map((f) => f.path), rules)}${taskSection(task)}
+
+## Change plan: implement EVERY routine below
+${planList}
+${plan.notes ? `\nPlanner notes: ${plan.notes}` : ""}
+
+## Current contents of the planned routines
+The blocks below are the CURRENT routines, in full. For an \`edit\`, your \`search\` text must match this content exactly. A \`--- create <path> ---\` block, when present, is a routine of the same package shown only as an example of its conventions; do not edit it.
+\`\`\`
+${planContext}
+\`\`\`
+
+${relatedSection}${fileListSection(task)}## Repository
+${describeMStack(stack)}
+
+${M_PLAN_RULES}
+
+${M_OUTPUT_RULES}`;
 }

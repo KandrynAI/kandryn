@@ -43,6 +43,7 @@ const ACTION_LABELS: Record<string, string> = {
   "project.created": "Project created",
   "project.updated": "Project settings changed",
   "project.vista_owned_changed": "Owned VistA packages changed",
+  "project.vista_release_changed": "VistA release settings changed",
   "project.deleted": "Project deleted",
   "project.synced": "Board synced",
   "repository.connected": "Repository connected",

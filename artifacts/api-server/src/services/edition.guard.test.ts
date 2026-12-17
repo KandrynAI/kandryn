@@ -42,7 +42,9 @@ const SCRIPTS = files(join(ROOT, "scripts"))
   .map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }))
   .filter((f) => !f.path.startsWith("scripts/set-edition/") && !f.path.startsWith("scripts/edition-verify/") && !f.path.startsWith("scripts/m1-verify/")
     // M-2a: the data suite and the measurement script set up VistA workspaces in a throwaway database, as m1-verify does.
-    && !f.path.startsWith("scripts/codeindex-verify/") && !f.path.startsWith("scripts/code-index/"));
+    && !f.path.startsWith("scripts/codeindex-verify/") && !f.path.startsWith("scripts/code-index/")
+    // M-3a: the data suite sets the M generation switch by hand to prove a bad row is still refused, and drives the script.
+    && !f.path.startsWith("scripts/m3a-verify/"));
 
 /** The text from `start` to the bracket that closes the first `(` at or after it. */
 function balanced(text: string, start: number): string {

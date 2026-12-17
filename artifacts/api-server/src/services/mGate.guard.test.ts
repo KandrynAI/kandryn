@@ -54,9 +54,37 @@ test("every model-calling route asks the M generation gate", () => {
 
 test("the services that start model work check the gate again", () => {
   const run = read("./runService.ts");
-  assert.equal((run.match(/mGenerationRefusal\(run\.projectId, repo\.stackProfile\)/g) ?? []).length, 2, "executeRun and regenerateFromPlan");
-  for (const f of ["./baselineScanService.ts", "./reviewScanService.ts"]) {
-    assert.match(read(f), /mGenerationRefusal\(target\.project\?\.id \?\? target\.repo\.projectId, target\.repo\.stackProfile\)/, f);
+  assert.equal(
+    (run.match(/mGenerationRefusal\(run\.projectId, repo\.stackProfile, "generation"\)/g) ?? []).length,
+    2,
+    "executeRun and regenerateFromPlan",
+  );
+  const scans: Record<string, string> = {
+    "./baselineScanService.ts": "repository_security_scan",
+    "./reviewScanService.ts": "repository_code_review",
+  };
+  for (const [f, action] of Object.entries(scans)) {
+    const re = new RegExp(
+      `mGenerationRefusal\\(target\\.project\\?\\.id \\?\\? target\\.repo\\.projectId, target\\.repo\\.stackProfile, "${action}"\\)`,
+    );
+    assert.match(read(f), re, f);
+  }
+});
+
+test("each gated route names the action it asks about (M-3a)", () => {
+  // Refused for M even with the operator switch on: these must name their own
+  // action, never "generation", or the switch would let them through.
+  const refused: Array<[string, string, string]> = [
+    ["../routes/tests.ts", "/work-items/:id/tests/generate", "test_generation"],
+    ["../routes/baseline.ts", "/repositories/:repoId/baseline", "repository_security_scan"],
+    ["../routes/review.ts", "/repositories/:repoId/review", "repository_code_review"],
+    ["../routes/runs.ts", "/runs/:runId/suggestions/:suggestionId/screen-mockup", "screen_mockup"],
+    ["../routes/runs.ts", "/runs/:runId/suggestions/:suggestionId/behavior-table", "behavior_table"],
+    ["../routes/runs.ts", "/runs/:id/remediation-draft", "remediation"],
+    ["../routes/runs.ts", "/runs/:id/security/remediate", "remediation"],
+  ];
+  for (const [file, path, action] of refused) {
+    assert.match(handler(read(file), path)!, new RegExp(`refuseMGeneration(ForRun)?\\(res,[^;]*"${action}"\\)`), `${path} asks about ${action}`);
   }
 });
 

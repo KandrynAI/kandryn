@@ -18,7 +18,19 @@ import type {
 import type { ChangePlan } from "../../../../shared/types/changePlan.js";
 import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
-import { testFrameworkName } from "../../../../shared/types/stack.js";
+import { isMProfile, testFrameworkName } from "../../../../shared/types/stack.js";
+import { applyMRules, type MApplyContext } from "./mGen/postProcess.js";
+import { parseNeeded } from "./mGen/needed.js";
+import { scrubMClaims } from "./mGen/claims.js";
+import {
+  M_NO_CLAIMS,
+  M_OUTPUT_CONTRACT,
+  M_RANKING_CONVENTIONS,
+  M_RANKING_LIST_CONVENTIONS,
+  M_RANKING_LIST_PERSONA,
+  M_RANKING_PAIR_PERSONA,
+  describeMStack,
+} from "./mGen/promptText.js";
 import { timelineAgent, type EmitInput } from "./runEventCore.js";
 import { classifyAgentFailure, throwIfDeclined, type FailureCode } from "./failureCopy.js";
 import { thinkingOffFor } from "./modelIds.js";
@@ -144,6 +156,8 @@ const PathRepairSchema = z.object({
 export const ModelOutputSchema = z.object({
   explanation: z.string().default(""),
   files: z.array(FileOpSchema).min(1),
+  /** M only (M-3a): components the change needs that are not routines; parsed by mGen/needed.ts. */
+  needed: z.unknown().optional(),
 });
 
 type FileOp = z.infer<typeof FileOpSchema>;
@@ -271,6 +285,12 @@ export interface ApplyContext {
   tree?: () => Promise<{ paths: string[]; truncated: boolean } | null>;
   /** The path repair hook; set per agent by generateSuggestions. */
   pathRepair?: PathRepair;
+  /**
+   * M generation (M-3a): the project's release settings, owned packages and
+   * routine index, for the rules applied after the edits (mGen/postProcess).
+   * Set only for an M repository.
+   */
+  m?: MApplyContext;
 }
 
 /** One real file offered to the path repair, with its current content. */
@@ -855,13 +875,17 @@ export class AIOrchestrator {
     codeContext: string,
     stack: StackProfile,
     fileReader?: FileReader,
-    planInput?: { plan: ChangePlan; context: string },
+    planInput?: { plan: ChangePlan; context: string; related?: string | null },
     contextPack?: string | null,
     styleGuide?: string | null,
     onEvent?: EmitEvent,
     applyContext?: ApplyContext,
     fileList?: string | null,
   ): Promise<{ suggestions: CodeSuggestion[]; failures: AgentFailure[] }> {
+    // An M repository (M-3a) gets its own prompts and system message, and the
+    // server's routine rules after the edits apply. Every other stack takes
+    // exactly the path it took before.
+    const isM = isMProfile(stack);
     const taskFields = {
       title: task.title,
       description: task.description,
@@ -874,8 +898,9 @@ export class AIOrchestrator {
     // on implementation quality, not file selection. Without one, fall back to the
     // Phase 1 single-file prompt.
     const prompt = planInput
-      ? buildPlanPrompt(taskFields, planInput.plan, planInput.context, stack)
+      ? buildPlanPrompt(taskFields, planInput.plan, planInput.context, stack, undefined, planInput.related ?? null)
       : buildPrompt(taskFields, codeContext, stack);
+    const system = isM ? M_OUTPUT_CONTRACT : OUTPUT_CONTRACT;
     const planPaths = planInput ? new Set(planInput.plan.files.map((f) => f.path)) : undefined;
 
     // Real agents. The AntiGravity/Copilot mocks return canned code, so they
@@ -883,8 +908,8 @@ export class AIOrchestrator {
     // not let users commit canned suggestions (decision §10.3).
     await this.models();
     const jobs: Array<[Promise<ModelOutput>, CodeSuggestion["agent"]]> = [
-      [this.callClaude(prompt), "claude"],
-      [this.callOpenAI(prompt), "openai"],
+      [this.callClaude(prompt, system), "claude"],
+      [this.callOpenAI(prompt, system), "openai"],
     ];
     if (process.env.ENABLE_DEMO_AGENTS === "true") {
       jobs.push([Promise.resolve(mockAntiGravity(stack)), "antigravity"]);
@@ -925,13 +950,21 @@ export class AIOrchestrator {
         // Resolve the model's operations into a change set: create files carry
         // content; edits are applied against current source. With a plan, files
         // outside it are flagged as deviations (§2.4).
-        const { files, valid } = await resolveFileOps(
+        const resolved = await resolveFileOps(
           output.files,
           fileReader,
           planPaths,
           (req) => this.repairHunk(agent, req, task.title, styleGuide),
           { ...applyContext, pathRepair: (req) => this.repairPath(agent, req, task.title) },
         );
+        // M (M-3a): compiled and do-not-modify routines, line 2, new routines.
+        const { files, valid } =
+          isM && applyContext?.m
+            ? await applyMRules(resolved.files, fileReader, applyContext.m).then((r) => ({
+                files: r.files,
+                valid: resolved.valid && r.valid,
+              }))
+            : resolved;
         const primaryPath = files[0]?.filePath ?? "";
         // Record the exact model that generated this suggestion. Real agents map
         // to their provider's resolved (possibly pinned) model; mocks have none.
@@ -942,9 +975,10 @@ export class AIOrchestrator {
           files,
           valid,
           stats: statsFor(files),
-          explanation: output.explanation,
+          explanation: isM ? scrubMClaims(output.explanation) : output.explanation,
           language: detectLanguage(primaryPath, stack),
           model,
+          ...(isM ? { mNeeded: parseNeeded(output.needed) } : {}),
         });
 
         // One event per file in the change set, then the stage. Paths, ops and
@@ -988,7 +1022,7 @@ export class AIOrchestrator {
     return { suggestions, failures };
   }
 
-  private async callClaude(prompt: string): Promise<ModelOutput> {
+  private async callClaude(prompt: string, system: string = OUTPUT_CONTRACT): Promise<ModelOutput> {
     await this.models();
     const client = new Anthropic({ apiKey: this.anthropicApiKey });
     const message = await client.messages
@@ -996,7 +1030,7 @@ export class AIOrchestrator {
         model: this.claudeModel,
         ...thinkingOffFor(this.claudeModel),
         max_tokens: 16384,
-        system: OUTPUT_CONTRACT,
+        system,
         messages: [{ role: "user", content: prompt }],
       })
       .catch(onModelError(this.claudeModel));
@@ -1128,14 +1162,14 @@ export class AIOrchestrator {
     }
   }
 
-  private async callOpenAI(prompt: string): Promise<ModelOutput> {
+  private async callOpenAI(prompt: string, system: string = OUTPUT_CONTRACT): Promise<ModelOutput> {
     await this.models();
     const client = new OpenAI({ apiKey: this.openaiApiKey });
     const response = await client.chat.completions.create({
       model: this.openaiModel,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: OUTPUT_CONTRACT },
+        { role: "system", content: system },
         { role: "user", content: prompt },
       ],
     }).catch(onModelError(this.openaiModel));
@@ -1399,14 +1433,22 @@ export function buildScoreAnalysisPrompt(
   const ac = context?.acceptanceCriteria?.length
     ? context.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n")
     : "(none provided)";
-  return `You are the Synthesis engine for Kandryn. You evaluate two code
-suggestions for the same work item and explain your reasoning clearly.
+  const isM = isMProfile(stack);
+  const persona = isM
+    ? M_RANKING_PAIR_PERSONA
+    : `You are the Synthesis engine for Kandryn. You evaluate two code
+suggestions for the same work item and explain your reasoning clearly.`;
+  const stackLine = isM ? describeMStack(stack) : describeStack(stack) || "not detected";
+  const conventions = isM
+    ? M_RANKING_CONVENTIONS
+    : `- conventions (15%): Does it follow the conventions of a ${describeStack(stack) || "generic"} codebase? Check framework-specific patterns (${stack.backend || "general"} conventions, naming, structure) for the detected stack.`;
+  return `${persona}
 
 Work item: ${context?.title ?? "(untitled)"}
 Acceptance criteria:
 ${ac}
 
-Repository stack: ${describeStack(stack) || "not detected"}
+Repository stack: ${stackLine}
 
 Suggestion A (Raptia) — ${a.files.length} file(s):
 \`\`\`${a.language}
@@ -1427,7 +1469,7 @@ Score each suggestion on five dimensions. For each dimension give:
 Dimensions and weights (a separate static coherence dimension carries the
 remaining 15% and is scored mechanically, not by you):
 - correctness (30%): Does the code correctly solve the stated problem? Reference specific logic, conditions, or return values.
-- conventions (15%): Does it follow the conventions of a ${describeStack(stack) || "generic"} codebase? Check framework-specific patterns (${stack.backend || "general"} conventions, naming, structure) for the detected stack.
+${conventions}
 - acCoverage (15%): How completely does it address the acceptance criteria? Reference which criteria are and are not covered.
 - readability (15%): Is the code clear and maintainable? Reference naming, structure, or complexity.
 - minimalDiff (10%): Diff proportionality — is the change set proportionate to what the plan requires? Penalise files or edits beyond the plan's scope; do NOT penalise a change simply for spanning several files when the plan calls for them.
@@ -1437,7 +1479,7 @@ Also score two behaviour signals (weight 0 — informational only, they do NOT a
 - surgicalPrecision (0%): Does the suggestion change only what the work item requires, or does it include unrequested additions? Score 0-100: 100 = every changed line maps to a criterion; 70 = minor unrequested additions (a comment, a type tightening); 40 = moderate scope creep (unrequested refactor or abstraction); 10 = significant unrequested changes unrelated to the work item. In the reason, name any unrequested change (or state there was none).
 
 Then write:
-- overallNarrative: 2-3 sentences explaining the ranking decision in plain English, referencing actual code details.
+- overallNarrative: 2-3 sentences explaining the ranking decision in plain English, referencing actual code details.${isM ? `\n${M_NO_CLAIMS}` : ""}
 - recommendation: "Recommended" for the higher-scoring suggestion, "Alternative" for the other.
 - confidence: 0–100. 90+ = clearly better, 70-89 = probably better, 50-69 = marginal, <50 = too close to call.
 - confidenceReason: one sentence explaining the confidence level.
@@ -1753,7 +1795,13 @@ ${renderChangeSet(s.files)}
     )
     .join("\n");
 
-  return `You are a senior code reviewer evaluating AI-generated code suggestions.
+  const isM = isMProfile(stack);
+  const head = isM
+    ? `${M_RANKING_LIST_PERSONA}
+
+## Repository
+${describeMStack(stack)}`
+    : `You are a senior code reviewer evaluating AI-generated code suggestions.
 
 ## Repository stack
 ${describeStack(stack) || "not detected"}
@@ -1761,7 +1809,11 @@ ${describeStack(stack) || "not detected"}
 ## Stack Profile
 \`\`\`json
 ${JSON.stringify(stack, null, 2)}
-\`\`\`
+\`\`\``;
+  const conventions = isM
+    ? M_RANKING_LIST_CONVENTIONS
+    : `4. **Convention Adherence** — Does it follow the conventions of the detected stack (${stack.frontend}/${stack.backend}/${stack.language})?`;
+  return `${head}
 
 ## Suggestions to Evaluate
 ${suggestionDocs}
@@ -1772,7 +1824,7 @@ Score each suggestion on the following dimensions, then produce an overall score
 1. **Correctness** — Does the code correctly solve the likely task? No obvious bugs?
 2. **Readability** — Is it clean, well-named, and easy to follow?
 3. **Minimal Diff** — Does it avoid unnecessary changes? Is the change targeted?
-4. **Convention Adherence** — Does it follow the conventions of the detected stack (${stack.frontend}/${stack.backend}/${stack.language})?
+${conventions}
 
 ## Output Format
 Return a JSON array with exactly ${suggestions.length} entries — one per suggestion in the same order:
@@ -1784,6 +1836,6 @@ Return a JSON array with exactly ${suggestions.length} entries — one per sugge
 ]
 \`\`\`
 
-Respond ONLY with the JSON array. No additional text.`;
+${isM ? `${M_NO_CLAIMS}\n\n` : ""}Respond ONLY with the JSON array. No additional text.`;
 }
 

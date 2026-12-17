@@ -171,6 +171,7 @@ export type FailureCode =
   | "m_routine_compiled"
   | "m_routine_do_not_modify"
   | "m_build_piece_changed"
+  | "m_line2_moved"
   | "m_new_routine_exists"
   | "m_new_routine_not_owned"
   | "m_new_routine_name"
@@ -658,6 +659,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "The change altered the build piece of the routine's second line, which only the release tooling sets.",
     action: "Re-run this item.",
   },
+  m_line2_moved: {
+    sentence: "The change moved or removed the routine's second line, which Kandryn keeps in place.",
+    action: "Re-run this item.",
+  },
   m_new_routine_exists: {
     sentence: "A new routine was given the name of a routine that already exists.",
     action: "Re-run this item, or name the new routine in the work item.",
@@ -671,7 +676,7 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     action: "Re-run this item.",
   },
   m_new_routine_settings: {
-    sentence: "A new routine needs the package version and the site and programmer text from project settings.",
+    sentence: "A new routine needs the package version and the site and programmer text from project settings, and a routine of that package version to take the version date from.",
     action: "Fill them in on the VistA tab of project settings, then re-run this item.",
   },
   vista_release_invalid: {

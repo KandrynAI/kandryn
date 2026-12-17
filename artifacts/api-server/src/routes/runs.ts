@@ -74,6 +74,9 @@ import { SCHEDULED_ACTIVE_LEAD_MINUTES } from "../services/scheduledDispatchCore
 import { isBeingDeleted } from "../services/projectDelete.js";
 import { namesFor } from "../services/reportPeople.js";
 import { refuseMGeneration, refuseMGenerationForRun } from "../services/mGate.js";
+import { mChangeViewFor } from "../services/mGen/mRunContext.js";
+import { M_EARLY_ACCESS } from "../services/mGen/personChecks.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
 
 const router: IRouter = Router();
 
@@ -564,6 +567,16 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
 
   const detailFiles = await loadFilesForSuggestions(suggestions.map((s) => s.id));
   const plan = await loadRunPlanDTO(run.id);
+  // M runs (M-3a): the person checks, the needed list and the notes for each
+  // suggestion, from what the server stored. Null for every other language.
+  const mRepo = isMProfile((await getRunRepository(run))?.stackProfile);
+  const mViews = new Map(
+    mRepo
+      ? await Promise.all(
+          suggestions.map(async (s) => [s.id, await mChangeViewFor(run.projectId, s.mNeeded, detailFiles[s.id] ?? [])] as const),
+        )
+      : [],
+  );
   // Other runs on the same repository that name the same files (information
   // only, never a gate). A failure leaves the page as it was.
   let overlaps: OverlapView[] = [];
@@ -592,7 +605,10 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       // table is served the same way.
       preview: publicBehaviorPreview(publicPreviewDetail(safePreview(s.preview))),
       previewStatus: safePreviewStatus(s.previewStatus),
+      mView: mViews.get(s.id) ?? null,
     })),
+    // The one neutral line every M run carries (M-3a).
+    mRun: mRepo ? { earlyAccess: M_EARLY_ACCESS } : null,
     workItem: workItem ?? null,
     plan,
     // What the server will accept from this caller on this run, from the same
@@ -1480,6 +1496,8 @@ router.post("/runs/:id/review", async (req, res): Promise<void> => {
         acceptanceCriteria,
         suggestionAgent: suggestion.agent,
         files: veriaFiles,
+        // M (M-3a): the review is asked in M's terms.
+        mRepository: isMProfile((await getRunRepository(run))?.stackProfile),
       },
       { anthropicApiKey: agentKey.anthropic! },
     );
@@ -2054,11 +2072,16 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
   const branchName = `task/${run.workItemId}`;
 
   // The runbook documents the whole committed change set, not just one file.
-  const narratiaFiles = (await loadSuggestionFiles(suggestion.id)).map((f) => ({
+  const narratiaRows = await loadSuggestionFiles(suggestion.id);
+  const narratiaFiles = narratiaRows.map((f) => ({
     filePath: f.filePath,
     op: f.op,
     code: f.content,
   }));
+  // M (M-3a): the components Kandryn did not make become manual steps and
+  // the person checks follow them, both written by the server.
+  const mView =
+    repo && isMProfile(repo.stackProfile) ? await mChangeViewFor(run.projectId, suggestion.mNeeded, narratiaRows) : null;
 
   const narratiaEmitter = createRunEmitter({ runId, userId: run.userId, projectId: run.projectId });
   const narratiaStart = Date.now();
@@ -2081,6 +2104,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
         aegisGate: run.securityScan?.gateDecision ?? undefined,
         testCases: testCases.length ? testCases : undefined,
         target,
+        m: mView ? { manualSteps: mView.needed, personChecks: mView.checks } : undefined,
       },
       { anthropicApiKey: agentKey.anthropic! },
     );

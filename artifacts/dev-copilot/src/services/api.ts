@@ -772,7 +772,17 @@ export interface RunSuggestion {
   previewStatus?: ChangePreviewStatus | null;
   /** Set when the change did not apply cleanly: why, and what to do. */
   applyFailure?: FailureCopy | null;
+  /** M runs only (M-3a): the person checks, the needed list and notes, all written by the server. */
+  mView?: MChangeView | null;
   createdAt: string;
+}
+
+/** What a person must still do for an M change (M-3a). Every line is server-written. */
+export interface MChangeView {
+  checks: string[];
+  needed: string[];
+  notes: string[];
+  earlyAccess: string;
 }
 
 export interface RunWorkItemSummary {
@@ -854,6 +864,8 @@ export interface RunDetail {
   startedBy?: string | null;
   /** Other runs on the same repository that change the same files. */
   overlaps?: RunOverlap[];
+  /** Set for a run on an M repository (M-3a): the early access line. */
+  mRun?: { earlyAccess: string } | null;
 }
 
 /**
@@ -2723,9 +2735,17 @@ export interface OwnedPackages {
   prefixes: string[];
 }
 
+/** How M changes in the project are released (M-3a). Null fields are not set. */
+export interface VistaRelease {
+  packageVersion: string | null;
+  patchId: string | null;
+  siteProgrammer: string | null;
+  testNaming: 'namespaced' | 'zz';
+}
+
 export type VistaSettings =
   | { applicable: false }
-  | { applicable: true; owned: OwnedPackages | null; knownPackages?: string[]; canEdit: boolean };
+  | { applicable: true; owned: OwnedPackages | null; release?: VistaRelease | null; knownPackages?: string[]; canEdit: boolean };
 
 export function fetchVistaSettings(projectId: number): Promise<VistaSettings> {
   return request(`/api/projects/${projectId}/vista-settings`);
@@ -2736,6 +2756,14 @@ export function saveVistaSettings(projectId: number, owned: OwnedPackages | null
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ owned }),
+  });
+}
+
+export function saveVistaRelease(projectId: number, release: VistaRelease | null): Promise<VistaSettings> {
+  return request(`/api/projects/${projectId}/vista-settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ release }),
   });
 }
 

@@ -51,6 +51,8 @@ export async function commitAtHead(
     creds: { githubToken: string | undefined; azureReposToken: string | undefined };
     provider: string;
     actorIsAdmin: boolean;
+    /** An M repository (M-3a): an edit whose source moved is refused, never re-applied. */
+    noReapply?: boolean;
   },
 ): Promise<PinnedCommitResult> {
   // Refuse before reading or writing. Without this the client is built
@@ -65,7 +67,7 @@ export async function commitAtHead(
   if (never) return { ok: false, code: "commit_never_read", path: never.filePath, reason: "never read" };
 
   const head = await git.defaultBranchHead();
-  const resolved = await resolveCommitFiles(files, (p) => git.fetchFileWithShaAt(p, head));
+  const resolved = await resolveCommitFiles(files, (p) => git.fetchFileWithShaAt(p, head), { noReapply: params.noReapply });
   if (!resolved.ok) {
     return {
       ok: false,
