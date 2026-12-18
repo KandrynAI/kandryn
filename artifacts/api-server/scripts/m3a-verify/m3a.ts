@@ -55,7 +55,10 @@ const outbound: string[] = [];
 globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   if (url.hostname === "127.0.0.1") return realFetch(input, init);
-  outbound.push(url.hostname);
+  // With CLERK_SECRET_KEY set (the six suites that need it share one runner),
+  // the run page looks people's display names up in Clerk; that is not a
+  // model, repository or tracker call, so it is answered 404 and not counted.
+  if (url.hostname !== "api.clerk.com") outbound.push(url.hostname);
   return new Response("{}", { status: 404 });
 }) as typeof fetch;
 

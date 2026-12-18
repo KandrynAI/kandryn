@@ -50,7 +50,7 @@ export function mStackSection(stack: { backend?: string | null; testFramework?: 
 }
 
 /**
- * The M rules for every line a model adds or changes. About 250 tokens
+ * The M rules for every line a model adds or changes. About 280 tokens
  * (`ceil(chars/4)`, tested). Our own words.
  */
 export const M_RULE_BLOCK = `## M routine rules
@@ -58,9 +58,11 @@ export const M_RULE_BLOCK = `## M routine rules
 - Give each body line the same line start as its neighbours and the exact dot depth of its block.
 - Uppercase commands, labels and names. Plain ASCII. At most 245 characters a line. No trailing blanks.
 - NEW every local you introduce. No argumentless or exclusive KILL or NEW.
-- No vendor-specific functions, special variables or commands.
+- No $Z functions or special variables, no Z commands, no VIEW or BREAK. Use the Kernel calls for OPEN, CLOSE, USE, JOB and HALT.
+- No naked references and no extended references.
 - Every LOCK and READ has a timeout.
-- Key temporary globals by $J and clean them up. Never KILL a whole global.
+- Set an error trap only after NEWing the error variables ($ETRAP, $ESTACK).
+- Key temporary globals by $J and clean them up. A scratch global that outlives the job carries a purge date on its top node. Never KILL a whole global.
 - Reach another package's data only through FileMan or a documented call.
 - Never edit a compiled routine.
 - Never change options, protocols, remote procedure definitions, templates or the data dictionary. List each one needed under "needed" instead.`;

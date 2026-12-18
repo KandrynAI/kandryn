@@ -15,18 +15,16 @@
  */
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { buildPrompt, buildPlanPrompt } from "../../stack/prompts.js";
-import { buildPlannerPrompt } from "../planningService.js";
-import {
-  OUTPUT_CONTRACT,
-  buildPathRepairInstruction,
-  buildRepairInstruction,
-  buildScoreAnalysisPrompt,
-  buildSynthesisPrompt,
-} from "../aiService.js";
-import { buildVeriaPrompt } from "../veriaService.js";
-import { NARRATIA_PROMPT } from "../narratiaService.js";
-import { describeStack } from "../stackPromptBuilder.js";
+// The builders reach the database module, which refuses to load without a
+// DATABASE_URL; none is used. Set before the imports, so they are dynamic.
+process.env.DATABASE_URL ??= "postgres://unused@127.0.0.1:1/unused";
+const { buildPrompt, buildPlanPrompt } = await import("../../stack/prompts.js");
+const { buildPlannerPrompt } = await import("../planningService.js");
+const { OUTPUT_CONTRACT, buildPathRepairInstruction, buildRepairInstruction, buildScoreAnalysisPrompt, buildSynthesisPrompt } =
+  await import("../aiService.js");
+const { buildVeriaPrompt } = await import("../veriaService.js");
+const { NARRATIA_PROMPT } = await import("../narratiaService.js");
+const { describeStack } = await import("../stackPromptBuilder.js");
 import type { StackProfile } from "../../stack/detector.js";
 import type { CodeSuggestion, SuggestionFile } from "../../../../../shared/types/codeSuggestion.js";
 
