@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { mGenerationRefusal } from "./edition.js";
 import { mApplyContextFor } from "./mGen/mRunContext.js";
+import { mStandardsTotals } from "./mGen/standardsChecks.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
 import { assembleMPlanContext } from "./mGen/context.js";
 import { scrubMClaims, scrubMScoreBreakdown } from "./mGen/claims.js";
@@ -465,6 +466,9 @@ async function generateAndPersistSuggestions(params: {
     );
     if (fileRows.length > 0) await db.insert(suggestionFilesTable).values(fileRows);
   }
+  // M (M-4): new fatal and new standard findings per candidate, for the
+  // measurement harness. Advice only; nothing that commits reads it.
+  if (mStack) await recordMStandards(runId, raw);
 
   // Change preview (PV-1): classify each suggestion's change set and store it.
   // Deliberately INSIDE this function rather than at each call site: every
@@ -1422,6 +1426,27 @@ export async function commitFromSuggestion(
  * never had one is not touched. Best effort: a write failure is logged and
  * never stops the run.
  */
+/**
+ * The M standards checker's per-run counts (M-4), on `context_manifest.mStandards`:
+ * new fatal and new standard findings, summed and per candidate. Counts only.
+ * Best effort: a failure here never touches the run.
+ */
+export async function recordMStandards(runId: number, raw: CodeSuggestion[]): Promise<void> {
+  try {
+    const totals = mStandardsTotals(raw.map((s) => ({ agent: s.agent, files: s.files })));
+    await db.execute(sql`
+      UPDATE runs
+         SET context_manifest = jsonb_set(
+               (CASE WHEN jsonb_typeof(context_manifest) = 'object' THEN context_manifest ELSE jsonb_build_object(
+                 'version', 2, 'compiledAt', ${new Date().toISOString()}::text, 'budgetTokens', 0,
+                 'usedTokens', 0, 'truncated', false, 'sections', '[]'::jsonb) END),
+               '{mStandards}', ${JSON.stringify(totals)}::jsonb)
+       WHERE id = ${runId}`);
+  } catch (err) {
+    logger.warn({ runId, err }, "Recording the M standards counts failed");
+  }
+}
+
 export async function recordRepositoryFilesRead(
   runId: number,
   filesRead: number,

@@ -136,9 +136,14 @@ A full run is every task, three times, from a fresh project each time.
   explain flow yet and Q23 did not include them.
 - **Unit tests** marked `personRunsUnitTest` are run by a person in their own
   VistA account after the run. A failed unit test fails that attempt.
-- **The checker** means Kandryn's text checker once it exists (M-4). Until
-  then an M developer runs XINDEX on each changed routine and records fatal
-  lines.
+- **The checker** means Kandryn's text checker (M-4). Each run records its
+  new fatal and new standard findings, summed and per candidate, in
+  `runs.context_manifest -> 'mStandards'`
+  (`{newFatal, newStandard, candidates: [{agent, checked, newFatal, newStandard}]}`),
+  also served as `mRun.standards` on `GET /api/runs/:id`. Findings already in
+  the file before the change are not counted. An M developer still runs
+  XINDEX on each changed routine; where the two disagree, XINDEX is the check
+  that counts.
 
 Thresholds, as proposed in Q23:
 

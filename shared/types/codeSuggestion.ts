@@ -82,6 +82,31 @@ export interface ApplyDetail {
   mPackage?: string | null;
   /** M generation (M-3a): calls this change adds into a routine of another package, `LABEL^ROUTINE` with that package. */
   mOtherPackageCalls?: { call: string; package: string | null }[];
+  /**
+   * M standards checks (M-4) on an applied routine: rule id, line number,
+   * severity and whether the change brought it in, plus the counts. Never the
+   * line's text and never the description (that is read from the rule list
+   * when shown). `reference` only when the checks could not run.
+   */
+  mCheck?: StoredMCheck;
+}
+
+export type StoredMSeverity = 'fatal' | 'standard' | 'warning' | 'refuse';
+
+export interface StoredMFinding {
+  ruleId: string;
+  line: number;
+  severity: StoredMSeverity;
+  /** `new` in this change, or `existing`: already in the file before it. */
+  origin: 'new' | 'existing';
+}
+
+export interface StoredMCheck {
+  status: 'checked' | 'not_checked';
+  findings: StoredMFinding[];
+  counts: { newFatal: number; newStandard: number; newWarning: number; newRefuse: number; existing: number };
+  /** A 12-hex reference, also on the log line, when the checks could not run. */
+  reference?: string;
 }
 
 /** A search/replace hunk for an `edit` operation (Phase 1). */

@@ -76,6 +76,7 @@ import { namesFor } from "../services/reportPeople.js";
 import { refuseMGeneration, refuseMGenerationForRun } from "../services/mGate.js";
 import { mChangeViewFor } from "../services/mGen/mRunContext.js";
 import { M_EARLY_ACCESS } from "../services/mGen/personChecks.js";
+import { mStandardsRunbookLines, storedMStandards } from "../services/mGen/standardsChecks.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
 
 const router: IRouter = Router();
@@ -608,7 +609,9 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       mView: mViews.get(s.id) ?? null,
     })),
     // The one neutral line every M run carries (M-3a).
-    mRun: mRepo ? { earlyAccess: M_EARLY_ACCESS } : null,
+    // M-4: the run's new fatal and new standard findings (counts only), as
+    // stored for the measurement harness; null before any were recorded.
+    mRun: mRepo ? { earlyAccess: M_EARLY_ACCESS, standards: storedMStandards(run.contextManifest) } : null,
     workItem: workItem ?? null,
     plan,
     // What the server will accept from this caller on this run, from the same
@@ -2104,7 +2107,7 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
         aegisGate: run.securityScan?.gateDecision ?? undefined,
         testCases: testCases.length ? testCases : undefined,
         target,
-        m: mView ? { manualSteps: mView.needed, personChecks: mView.checks } : undefined,
+        m: mView ? { manualSteps: mView.needed, personChecks: mView.checks, beforeInstall: mStandardsRunbookLines(narratiaRows) } : undefined,
       },
       { anthropicApiKey: agentKey.anthropic! },
     );

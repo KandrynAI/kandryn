@@ -26,6 +26,7 @@ import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
 import { OverlapNote } from "@/components/runs/OverlapNote";
 import { MChangeChecks } from "@/components/runs/MChangeChecks";
+import { StandardsChecks } from "@/components/runs/StandardsChecks";
 import { OVERLAP_POLL_MS, changedPath, hasOverlaps, isCommitFileChanged, isCommitHeadMoved, regenerateFiles } from "@/lib/runOverlap";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
@@ -983,6 +984,8 @@ export default function RunDetailPage() {
             />
             {/* M-3a: what a person must still do for the change on screen. */}
             <MChangeChecks view={(previewSug ?? ordered[0])?.mView} />
+            {/* M-4: Kandryn's text checks on the same candidate. Advice only. */}
+            <StandardsChecks view={(previewSug ?? ordered[0])?.mView?.standards} />
           </div>
         )}
       </div>

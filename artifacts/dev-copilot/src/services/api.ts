@@ -783,6 +783,33 @@ export interface MChangeView {
   needed: string[];
   notes: string[];
   earlyAccess: string;
+  /** Kandryn's text checks on the candidate's routines (M-4). Absent from a server before M-4. */
+  standards?: MStandardsView | null;
+}
+
+/** One finding of Kandryn's text checks (M-4): routine, line and our own description. Never the line's text. */
+export interface MStandardsLine {
+  routine: string;
+  line: number;
+  severity: 'fatal' | 'standard' | 'warning' | 'refuse';
+  severityWord: string;
+  ruleId: string;
+  description: string;
+  section: string | null;
+}
+
+/** The "Standards checks" section for one M candidate (M-4). Every sentence is the server's. */
+export interface MStandardsView {
+  heading: string;
+  state: 'new' | 'existing_only' | 'clean' | 'not_checked' | 'not_run';
+  summary: string;
+  newFindings: MStandardsLine[];
+  existingCount: number;
+  existingLine: string | null;
+  existing: MStandardsLine[];
+  notChecked: { routine: string; reference: string }[];
+  notCheckedCopy: FailureCopy | null;
+  counts: { newFatal: number; newStandard: number };
 }
 
 export interface RunWorkItemSummary {

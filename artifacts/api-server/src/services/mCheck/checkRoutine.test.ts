@@ -210,3 +210,27 @@ test("a rule can be added as data with a detector, and the engine reports it", (
   const r = checkRoutine({ text: [L1, L2, " ;" + "x".repeat(300)].join("\n"), fileName: "ZZT.m" }, [extra]);
   assert.deepEqual(r.findings.map((f) => [f.line, f.description, f.severity]), [[3, "Our own wording for a test.", "warning"]]);
 });
+
+// M-4: the three checker choices, each with a near miss.
+test("address_literal: never fires on a version number or on line 2, still fires on an address", () => {
+  // Line 2's version piece written as four numbers.
+  clear("address_literal", check([], { head: [L1, " ;;1.0.0.12;ZZ SAMPLE;**1**;Jan 02, 2026;Build 5"] }));
+  // Version numbers in code, led by a version word or with a zero-led part.
+  clear("address_literal", check([' S V="v1.2.3.4"', ' S X="VERSION 5.0.1.2"', ' W "ver: 1.0.0.12"', ' S V="2.0.1.05"']));
+  // Near miss: the same shape on line 3 with no version word is an address.
+  trips("address_literal", check([' S IP="192.168.10.4"']));
+  trips("address_literal", check([' S SRV="10.0.0.1" ;the host']));
+});
+
+test("line1_form: the dash between author and description stays optional", () => {
+  clear("line1_form", check([], { head: ["ZZT ;ACME/QA sample checks ;Jan 02, 2026", L2] }));
+  clear("line1_form", check([], { head: [L1, L2] }));
+  // Near miss: no date piece at all still trips.
+  trips("line1_form", check([], { head: ["ZZT ;ACME/QA - sample checks", L2] }));
+});
+
+test("line2_patch_list: an empty patch list stays valid", () => {
+  clear("line2_patch_list", check([], { head: [L1, " ;;1.0;ZZ SAMPLE;;Jan 02, 2026;Build 5"] }));
+  // Near miss: a single asterisk pair missing still trips.
+  trips("line2_patch_list", check([], { head: [L1, " ;;1.0;ZZ SAMPLE;*1*;Jan 02, 2026;Build 5"] }));
+});

@@ -44,7 +44,9 @@ const SCRIPTS = files(join(ROOT, "scripts"))
     // M-2a: the data suite and the measurement script set up VistA workspaces in a throwaway database, as m1-verify does.
     && !f.path.startsWith("scripts/codeindex-verify/") && !f.path.startsWith("scripts/code-index/")
     // M-3a: the data suite sets the M generation switch by hand to prove a bad row is still refused, and drives the script.
-    && !f.path.startsWith("scripts/m3a-verify/"));
+    && !f.path.startsWith("scripts/m3a-verify/")
+    // M-4: the data suite seeds a VistA workspace with the switch on, in a throwaway database.
+    && !f.path.startsWith("scripts/m4-verify/"));
 
 /** The text from `start` to the bracket that closes the first `(` at or after it. */
 function balanced(text: string, start: number): string {
