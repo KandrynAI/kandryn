@@ -1,10 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { scrubMClaims } from "./mGen/claims.js";
 import { z } from "zod/v4";
 import { logger } from "../lib/logger.js";
 import { throwIfDeclined } from "./failureCopy.js";
 import { thinkingOffFor } from "./modelIds.js";
 import { getModel, onModelError } from "./modelSettings.js";
 import type { ReviewResult } from "../../../../shared/types/reviewResult.js";
+import { M_REVIEW_COHERENCE, M_REVIEW_PERSONA } from "./mGen/promptText.js";
 
 /** Veria failure with an HTTP status — lets the route surface a clean, specific
  *  message (e.g. an output-truncation retry hint) instead of a generic 502. */
@@ -32,6 +34,8 @@ export interface VeriaInput {
   suggestionAgent: string;
   /** The whole committed change set — Veria judges coherence across all files. */
   files: VeriaFile[];
+  /** The change is to an M repository (M-3a): the review is asked in M's terms. */
+  mRepository?: boolean;
 }
 
 const ReviewFindingSchema = z.object({
@@ -73,25 +77,24 @@ function renderFiles(files: VeriaFile[]): string {
     .join("\n\n");
 }
 
-function buildVeriaPrompt(input: VeriaInput): string {
+export function buildVeriaPrompt(input: VeriaInput): string {
   const ac =
     input.acceptanceCriteria.length > 0
       ? input.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join("\n")
       : "No acceptance criteria provided — review the code quality generally.";
   const paths = input.files.map((f) => f.filePath).join(", ");
-  return `You are Veria, a senior code reviewer for Kandryn. You review
-committed code changes against the original acceptance criteria.
+  const persona = input.mRepository
+    ? M_REVIEW_PERSONA
+    : `You are Veria, a senior code reviewer for Kandryn. You review
+committed code changes against the original acceptance criteria.`;
+  const specific = input.mRepository
+    ? `Review this change set against the acceptance criteria. Judge the change AS A
+WHOLE, not routine by routine. Be specific: name the routine, the label and the
+line, and the variables and globals involved. Do not write generic praise or
+generic warnings.
 
-Work item: ${input.itemTitle}
-Type: ${input.itemType}
-
-Acceptance criteria:
-${ac}
-
-Committed change set (${input.files.length} file(s), by ${input.suggestionAgent}):
-${renderFiles(input.files)}
-
-Review this change set against the acceptance criteria. Judge the change AS A
+${M_REVIEW_COHERENCE}`
+    : `Review this change set against the acceptance criteria. Judge the change AS A
 WHOLE, not file by file. Be specific — reference actual function names, variable
 names, error types, and line-level observations from the code above. Do not write
 generic praise or generic warnings.
@@ -104,7 +107,19 @@ lists, routes, and types must line up across the files. If anything does not
 line up — a call to a method that no file defines, a signature mismatch between
 interface and implementation, a DTO field used but never declared — list it as a
 'risk' finding titled 'Cross-file mismatch' naming the exact disagreement and the
-files involved. If the files are coherent, say so as a 'strength'.
+files involved. If the files are coherent, say so as a 'strength'.`;
+  return `${persona}
+
+Work item: ${input.itemTitle}
+Type: ${input.itemType}
+
+Acceptance criteria:
+${ac}
+
+Committed change set (${input.files.length} file(s), by ${input.suggestionAgent}):
+${renderFiles(input.files)}
+
+${specific}
 
 Additionally, check for these specific issues:
 
@@ -201,6 +216,15 @@ export async function runVeriaReview(
     throw new Error(`Veria returned unparseable JSON: ${raw.slice(0, 200)}`);
   }
 
+  // M (M-3a): no sentence calls the change compliant, correct or safe.
+  if (input.mRepository) {
+    parsed = {
+      ...parsed,
+      summary: scrubMClaims(parsed.summary),
+      reviewerNote: scrubMClaims(parsed.reviewerNote),
+      findings: parsed.findings.map((f) => ({ ...f, title: scrubMClaims(f.title), detail: scrubMClaims(f.detail) })),
+    };
+  }
   return {
     ...parsed,
     findings: validateFindingPaths(parsed.findings, input.files.map((f) => f.filePath)),

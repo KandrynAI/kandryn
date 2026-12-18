@@ -1,5 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 import { mGenerationRefusal } from "./edition.js";
+import { mApplyContextFor } from "./mGen/mRunContext.js";
+import { isMProfile } from "../../../../shared/types/stack.js";
+import { assembleMPlanContext } from "./mGen/context.js";
+import { scrubMClaims, scrubMScoreBreakdown } from "./mGen/claims.js";
 import { clerkClient } from "@clerk/express";
 import {
   db,
@@ -37,6 +41,8 @@ import { PR_TITLE_PREFIX } from "../../../../shared/types/branding.js";
 import {
   runPlanning,
   assemblePlanContext,
+  findSibling,
+  PLAN_CONTEXT_CHAR_BUDGET,
   recordContextTruncation,
   loadCurrentPlanRow,
   loadPlanFiles,
@@ -272,6 +278,21 @@ async function repoPathBlock(
   }
 }
 
+/**
+ * The per-file generation context for a plan: the shared assembler for every
+ * stack, or for an M run (M-3a) the M one, which adds the called labels and
+ * the callers' lines inside the same budget and marks a cut with an M comment.
+ */
+async function assembleForPlan(
+  plan: ChangePlan,
+  fileReader: FileReader,
+  tree: string[],
+  mRun: Awaited<ReturnType<typeof mApplyContextFor>> | null,
+): Promise<{ context: string; related: string | null; truncated: string[]; filesRead: number }> {
+  if (!mRun) return { ...(await assemblePlanContext(plan, fileReader, tree)), related: null };
+  return assembleMPlanContext(plan, fileReader, tree, await mRun.relatedFor(plan), findSibling, PLAN_CONTEXT_CHAR_BUDGET);
+}
+
 async function generateAndPersistSuggestions(params: {
   runId: number;
   /** The run OWNER, for the preview step's entitlement check — never the actor. */
@@ -284,7 +305,7 @@ async function generateAndPersistSuggestions(params: {
   codeContext: string;
   stack: StackProfile;
   fileReader?: FileReader;
-  planInput?: { plan: ChangePlan; context: string };
+  planInput?: { plan: ChangePlan; context: string; related?: string | null };
   contextPack?: string | null;
   styleGuide?: string | null;
   coherenceGit?: { fetchFilePaths: () => Promise<string[]>; fetchFileWithSha: FileReader };
@@ -388,6 +409,7 @@ async function generateAndPersistSuggestions(params: {
   // Persist ALL suggestions, merging scores back onto the ranked/valid ones by
   // agent. Rows are index-aligned with `raw`.
   const scoreByAgent = new Map(ranked.map((r) => [r.agent, r]));
+  const mStack = isMProfile(stack);
   let inserted: (typeof suggestionsTable.$inferSelect)[] = [];
   if (raw.length > 0) {
     inserted = await db
@@ -404,13 +426,17 @@ async function generateAndPersistSuggestions(params: {
             language: s.language,
             score: sc?.score != null ? Math.round(sc.score) : null,
             recommendation: sc?.recommendation ?? null,
-            scoreBreakdown: sc?.scoreBreakdown ?? null,
-            scoreNarrative: sc?.scoreNarrative ?? null,
+            // An M suggestion's ranking prose never calls it compliant,
+            // correct or safe (M-3a).
+            scoreBreakdown: mStack ? scrubMScoreBreakdown(sc?.scoreBreakdown ?? null) : (sc?.scoreBreakdown ?? null),
+            scoreNarrative: mStack && sc?.scoreNarrative ? scrubMClaims(sc.scoreNarrative) : (sc?.scoreNarrative ?? null),
             // Static coherence (Phase 3). numeric column → store the 0–1 score
             // as a string; findings mirror the shared CoherenceFinding shape.
             coherenceScore: sc?.coherence ? String(sc.coherence.score) : null,
             coherenceStatus: sc?.coherence?.status ?? null,
             coherenceFindings: sc?.coherence?.findings ?? null,
+            // Needed, not made by Kandryn (M-3a): M runs only.
+            mNeeded: s.mNeeded ?? null,
           };
         }),
       )
@@ -520,9 +546,12 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // M generation gate (M-1), the backstop behind the routes: a scheduled run,
     // a remediation or anything else that reaches here on an M repository
     // stops before any repository read or model call.
-    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile);
+    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile, "generation");
     if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
+    // M generation (M-3a): the index lookups, release settings and owned
+    // packages a change to M routines is checked against. Null elsewhere.
+    const mRun = isMProfile(stack) ? await mApplyContextFor(repo, run.projectId) : null;
     // Record the stack this run targets (surfaced in the run info strip) and log
     // it. Persisted early so even a later failure shows which stack was used.
     const stackDesc = describeStack(stack);
@@ -709,7 +738,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     // and non-blocking: planning never fails the run; on any failure generation
     // falls back to the Phase 1 single-file path. Needs the Anthropic key (the
     // run would fail at generation without it anyway).
-    let planInput: { plan: ChangePlan; context: string } | undefined;
+    let planInput: { plan: ChangePlan; context: string; related?: string | null } | undefined;
     let planSummary: PlanningSummary | undefined;
     // Planned files whose content was cut for the context budget (0058).
     let planTruncated: string[] = [];
@@ -727,8 +756,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           notes: planRow.notes ?? undefined,
         };
         const tree = loadTree ? (await loadTree()).paths : [];
-        const assembled = await assemblePlanContext(plan, fileReader, tree);
-        planInput = { plan, context: assembled.context };
+        const assembled = await assembleForPlan(plan, fileReader, tree, mRun);
+        planInput = { plan, context: assembled.context, related: assembled.related };
         planTruncated = assembled.truncated;
         planFilesRead = assembled.filesRead;
         await db.update(changePlansTable).set({ status: "ready" }).where(eq(changePlansTable.id, planRow.id));
@@ -798,13 +827,13 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         // Assemble the per-file generation context (full content for edits, a
         // convention sibling for creates) and hand the plan to both agents.
         if (planSummary.status === "ready" && planSummary.plan && planSummary.plan.files.length > 0 && fileReader) {
-          const assembled = await assemblePlanContext(planSummary.plan, fileReader, tree);
+          const assembled = await assembleForPlan(planSummary.plan, fileReader, tree, mRun);
           if (planSummary.planId && assembled.truncated.length > 0) {
             await recordContextTruncation(planSummary.planId, assembled.truncated).catch((err) =>
               logger.warn({ runId, err }, "Recording context truncation failed"),
             );
           }
-          planInput = { plan: planSummary.plan, context: assembled.context };
+          planInput = { plan: planSummary.plan, context: assembled.context, related: assembled.related };
           planTruncated = assembled.truncated;
           planFilesRead = assembled.filesRead;
         }
@@ -920,6 +949,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         runId,
         exists: fileExists,
         truncatedPaths: new Set(planInput ? planTruncated : contextTruncated),
+        m: mRun?.apply,
         tree: loadTree ? () => loadTree!().catch(() => null) : undefined,
       },
       fileList,
@@ -987,6 +1017,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           creds,
           provider: repo.provider,
           actorIsAdmin: creds.actorIsAdmin,
+          noReapply: isMProfile(repo.stackProfile),
         });
         if (!pinned.ok) {
           if (pinned.code === "git_refused") throw new Error(pinned.message);
@@ -1341,6 +1372,7 @@ export async function commitFromSuggestion(
     creds,
     provider: repo.provider,
     actorIsAdmin: creds.actorIsAdmin,
+    noReapply: isMProfile(repo.stackProfile),
   });
   if (!pinned.ok) {
     if (pinned.code === "git_refused") throw new RunError(pinned.message, 424);
@@ -1448,9 +1480,12 @@ async function regenerateFromPlan(
     const repo = await getRunRepository(run);
     if (!repo) throw new Error("No repository is connected to this run's project.");
     // M generation gate (M-1), as in executeRun.
-    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile);
+    const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile, "generation");
     if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
+    // M generation (M-3a): the index lookups, release settings and owned
+    // packages a change to M routines is checked against. Null elsewhere.
+    const mRun = isMProfile(stack) ? await mApplyContextFor(repo, run.projectId) : null;
     // The run's project's connections (TA-3), as in executeRun.
     const credProject = await credentialProjectForRun(run);
     const creds = await resolveProjectCredential(credProject, { kind: "repository", provider: repo.provider });
@@ -1465,7 +1500,7 @@ async function regenerateFromPlan(
     const fileReader: FileReader = (p) => git.fetchFileWithSha(p);
     const loadTree = treeOnce(() => git.fetchFileTree());
     const tree = (await loadTree()).paths;
-    const assembled = await assemblePlanContext(plan, fileReader, tree);
+    const assembled = await assembleForPlan(plan, fileReader, tree, mRun);
     if (assembled.truncated.length > 0) {
       await recordContextTruncation(planId, assembled.truncated).catch((err) =>
         logger.warn({ runId, err }, "Recording context truncation failed"),
@@ -1511,7 +1546,7 @@ async function regenerateFromPlan(
       codeContext: assembled.context,
       stack,
       fileReader,
-      planInput: { plan, context: assembled.context },
+      planInput: { plan, context: assembled.context, related: assembled.related },
       contextPack: contextPack.text || null,
       styleGuide,
       coherenceGit: { fetchFilePaths: () => git.fetchFilePaths(), fetchFileWithSha: (p) => git.fetchFileWithSha(p) },
@@ -1521,6 +1556,7 @@ async function regenerateFromPlan(
         exists: makeExistsCheck(loadTree, fileReader),
         truncatedPaths: new Set(assembled.truncated),
         tree: () => loadTree().catch(() => null),
+        m: mRun?.apply,
       },
       fileList: await repoPathBlock(runId, loadTree, plan.files.map((f) => f.path), workItem.title, []),
     });

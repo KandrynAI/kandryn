@@ -4,7 +4,17 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { ApiError, fetchVistaSettings, saveVistaSettings, type OwnedPackages } from "@/services/api";
+import { ApiError, fetchVistaSettings, saveVistaRelease, saveVistaSettings, type OwnedPackages, type VistaRelease } from "@/services/api";
+import {
+  RELEASE_INTRO,
+  TEST_NAMING_LABELS,
+  formFrom,
+  patchLabel,
+  releaseDirty,
+  releaseProblems,
+  toReleasePayload,
+  type ReleaseForm,
+} from "@/lib/vistaReleaseView";
 import {
   AMBER,
   INTRO,
@@ -89,6 +99,7 @@ export default function VistaSettingsPanel({ projectId }: { projectId: number })
   );
 
   return (
+    <>
     <section className="mb-8" data-testid="vista-settings">
       <div className={groupLabel}>Owned packages</div>
       <div className="flex flex-col gap-4 rounded-md border bg-card p-4 text-sm">
@@ -165,6 +176,89 @@ export default function VistaSettingsPanel({ projectId }: { projectId: number })
         {canEdit && (
           <div>
             <Button size="sm" onClick={save} disabled={saving || !isDirty(saved, packages, prefixes)}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </section>
+    <ReleaseSection projectId={projectId} saved={data.release ?? null} canEdit={canEdit} />
+    </>
+  );
+}
+
+/**
+ * Release settings (M-3a), beside the owned packages: what Kandryn writes on
+ * line 1 and line 2 of an M routine. Same rule as above: every member reads,
+ * only a workspace admin changes, and each change is audited on the server.
+ */
+function ReleaseSection({ projectId, saved, canEdit }: { projectId: number; saved: VistaRelease | null; canEdit: boolean }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [form, setForm] = useState<ReleaseForm>(formFrom(saved));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setForm(formFrom(saved)), [JSON.stringify(saved)]);
+  const problems = releaseProblems(form);
+  const set = (k: keyof ReleaseForm) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await saveVistaRelease(projectId, toReleasePayload(form));
+      toast({ title: "Release settings saved" });
+      qc.invalidateQueries({ queryKey: ["project", projectId, "vista-settings"] });
+    } catch (err) {
+      toast({ title: "Could not save", description: err instanceof ApiError ? err.message : "Try again.", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const field = (label: string, k: "packageVersion" | "patchId" | "siteProgrammer", placeholder: string, shown: string) => (
+    <div>
+      <label className="mb-1.5 block text-xs font-medium text-foreground">{label}</label>
+      {canEdit ? (
+        <Input value={form[k]} onChange={set(k)} placeholder={placeholder} className="h-9 max-w-[320px]" />
+      ) : (
+        <p>{shown}</p>
+      )}
+    </div>
+  );
+
+  return (
+    <section className="mb-8" data-testid="vista-release">
+      <div className={groupLabel}>Release</div>
+      <div className="flex flex-col gap-4 rounded-md border bg-card p-4 text-sm">
+        <p className="text-muted-foreground">{RELEASE_INTRO}</p>
+        {!canEdit && <p className="text-muted-foreground">{READ_ONLY_NOTE}</p>}
+        {field("Package version", "packageVersion", "For example 5.3", saved?.packageVersion ?? "Not set")}
+        {field("Patch id this work ships under", "patchId", "To be assigned", patchLabel(saved))}
+        {field("Site and programmer text for line 1 of a new routine", "siteProgrammer", "For example ISF/AB", saved?.siteProgrammer ?? "Not set")}
+        <fieldset>
+          <legend className="mb-1.5 block text-xs font-medium text-foreground">Test routines</legend>
+          {canEdit ? (
+            <div className="flex gap-4">
+              {(Object.keys(TEST_NAMING_LABELS) as ReleaseForm["testNaming"][]).map((k) => (
+                <label key={k} className="inline-flex items-center gap-1.5">
+                  <input type="radio" name={`test-naming-${projectId}`} checked={form.testNaming === k} onChange={() => setForm({ ...form, testNaming: k })} />
+                  {TEST_NAMING_LABELS[k]}
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p>{TEST_NAMING_LABELS[saved?.testNaming ?? "namespaced"]}</p>
+          )}
+        </fieldset>
+        {canEdit && problems.length > 0 && (
+          <ul className="text-xs" style={{ color: AMBER }}>
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+        {canEdit && (
+          <div>
+            <Button size="sm" onClick={save} disabled={saving || problems.length > 0 || !releaseDirty(saved, form)}>
               {saving ? "Saving…" : "Save"}
             </Button>
           </div>

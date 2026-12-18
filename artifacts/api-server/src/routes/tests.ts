@@ -131,7 +131,7 @@ router.post("/work-items/:id/tests/generate", async (req, res): Promise<void> =>
   }
   const { workItem, repo } = ctx;
   // M generation gate (M-1): test generation sends the change to a model.
-  if (await refuseMGeneration(res, ctx.project.id, repo?.stackProfile)) return;
+  if (await refuseMGeneration(res, ctx.project.id, repo?.stackProfile, "test_generation")) return;
 
   const committed = await latestCommittedRun(workItem.id);
   if (!committed || !committed.suggestion) {

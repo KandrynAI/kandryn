@@ -74,7 +74,7 @@ router.get("/repositories/:repoId/baseline/estimate", async (req, res): Promise<
   try {
     const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
     // M generation gate (M-1), before the role check: refused for everyone.
-    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile)) return;
+    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile, "repository_security_scan")) return;
     if (!gate.allowed) {
       res.status(403).json({ error: gate.reason });
       return;
@@ -123,7 +123,7 @@ router.post("/repositories/:repoId/baseline", async (req, res): Promise<void> =>
   try {
     const { target, gate } = await loadScanTarget(params.data.repoId, actorOf(req));
     // M generation gate (M-1), before the role check: refused for everyone.
-    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile)) return;
+    if (await refuseMGeneration(res, target.project?.id ?? target.repo.projectId, target.repo.stackProfile, "repository_security_scan")) return;
     if (!gate.allowed) {
       res.status(403).json({ error: gate.reason });
       return;

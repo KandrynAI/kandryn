@@ -165,6 +165,18 @@ export type FailureCode =
   // M (MUMPS) repositories (M-1): model work refused until M generation is on.
   | "m_not_enabled"
   | "m_generation_unavailable"
+  // M generation is on for the project, but this step is not offered for M (M-3a).
+  | "m_action_unavailable"
+  // A routine M generation may not change, and why (M-3a).
+  | "m_routine_compiled"
+  | "m_routine_do_not_modify"
+  | "m_build_piece_changed"
+  | "m_line2_moved"
+  | "m_new_routine_exists"
+  | "m_new_routine_not_owned"
+  | "m_new_routine_name"
+  | "m_new_routine_settings"
+  | "vista_release_invalid"
   // The M routine index (M-2a). Stored in code_index_builds.error_code.
   | "code_index_failed"
   | "code_index_tree_unreadable"
@@ -630,6 +642,46 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   m_generation_unavailable: {
     sentence: "M generation is not available yet.",
     action: "The stack and the files Kandryn never reads are still shown on the repository page.",
+  },
+  m_action_unavailable: {
+    sentence: "This step is not available for M repositories yet.",
+    action: "Do this step in your own account, with your own tools.",
+  },
+  m_routine_compiled: {
+    sentence: "This routine is generated from other definitions, so Kandryn does not change it.",
+    action: "Change what it is generated from, then generate it again in your own account.",
+  },
+  m_routine_do_not_modify: {
+    sentence: "This routine says it should not be modified, and its package is not one this project owns.",
+    action: "Ask the package's owners for the change, or add the package to the owned packages in project settings if your team owns it.",
+  },
+  m_build_piece_changed: {
+    sentence: "The change altered the build piece of the routine's second line, which only the release tooling sets.",
+    action: "Re-run this item.",
+  },
+  m_line2_moved: {
+    sentence: "The change moved or removed the routine's second line, which Kandryn keeps in place.",
+    action: "Re-run this item.",
+  },
+  m_new_routine_exists: {
+    sentence: "A new routine was given the name of a routine that already exists.",
+    action: "Re-run this item, or name the new routine in the work item.",
+  },
+  m_new_routine_not_owned: {
+    sentence: "A new routine was named outside the packages this project owns.",
+    action: "Set the owned packages or prefixes in project settings, then re-run this item.",
+  },
+  m_new_routine_name: {
+    sentence: "A new routine's file name is not a valid routine name.",
+    action: "Re-run this item.",
+  },
+  m_new_routine_settings: {
+    sentence: "A new routine needs the package version and the site and programmer text from project settings, and a routine of that package version to take the version date from.",
+    action: "Fill them in on the VistA tab of project settings, then re-run this item.",
+  },
+  vista_release_invalid: {
+    sentence: "The release settings could not be saved as written.",
+    action: "Give the package version as digits and dots, the patch id as NAMESPACE*version*number or leave it to be assigned, and the site and programmer text in capitals, at most 60 characters.",
   },
   code_index_failed: {
     sentence: "The routine index stopped before it finished.",

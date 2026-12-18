@@ -18,10 +18,12 @@ import {
   DEFAULT_EDITION,
   editionFromSetting,
   editionHasFeature,
+  mActionAllowed,
   mGenerationState,
   parseEdition,
   type Edition,
   type EditionFeature,
+  type MAction,
   type MGenerationState,
 } from "../../../../shared/types/edition.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
@@ -92,28 +94,63 @@ export async function isFeatureOnForProject(projectId: number, feature: EditionF
 }
 
 /**
- * May model work run on an M repository in this project? (M-1) Decided from
- * the project's own workspace (the feature) and the switch in
- * shared/types/edition.ts. A project that does not exist, or a personal one,
- * has no M support.
+ * The governing workspace's edition and its operator switch "M generation"
+ * (M-3a), for a project. A personal or missing project reads as Standard with
+ * the switch off.
+ */
+async function projectMSettings(projectId: number): Promise<{ edition: Edition; mGeneration: boolean }> {
+  const [project] = await db
+    .select({ teamId: projectsTable.teamId, visibility: projectsTable.visibility })
+    .from(projectsTable)
+    .where(eq(projectsTable.id, projectId));
+  const teamId = project ? governingTeamId(project) : null;
+  if (teamId == null) return { edition: DEFAULT_EDITION, mGeneration: false };
+  const [row] = await db
+    .select({ edition: teamsTable.edition, mGeneration: teamsTable.mGeneration })
+    .from(teamsTable)
+    .where(eq(teamsTable.id, teamId));
+  return { edition: parseEdition(row?.edition), mGeneration: row?.mGeneration === true };
+}
+
+/**
+ * May model work run on an M repository in this project? (M-1, M-3a)
+ * Decided from the project's own workspace: its edition must turn on the M
+ * language pack, and either the code switch in shared/types/edition.ts or the
+ * workspace's operator switch must be on. A project that does not exist, or a
+ * personal one, has no M support.
  */
 export async function mGenerationStateForProject(projectId: number | null | undefined): Promise<MGenerationState> {
-  const on = projectId != null && (await isFeatureOnForProject(projectId, "m_language_pack"));
-  return mGenerationState(on);
+  if (projectId == null) return mGenerationState(false);
+  const { edition, mGeneration } = await projectMSettings(projectId);
+  return mGenerationState(editionHasFeature(edition, "m_language_pack"), mGeneration);
+}
+
+/**
+ * THE one answer to "can this project run M generation" (M-3a). Every M
+ * refusal asks it, through `mGenerationRefusal`.
+ */
+export async function canRunMGeneration(projectId: number | null | undefined): Promise<boolean> {
+  return (await mGenerationStateForProject(projectId)) === "ready";
 }
 
 /**
  * The refusal for anything that would send a repository's code to a model,
- * when that repository is M and M generation may not run; null otherwise
+ * when that repository is M and the work may not run; null otherwise
  * (including every repository that is not M). The one check every such route
  * and service makes, server side: a hidden button is not the protection.
+ *
+ * While M generation cannot run for the project, every action is refused as
+ * in M-1. Once it can, the actions outside M_ALLOWED_ACTIONS are still
+ * refused, with `m_action_unavailable`.
  */
 export async function mGenerationRefusal(
   projectId: number | null | undefined,
   stackProfile: unknown,
+  action: MAction,
 ): Promise<FailureCopy | null> {
   if (!isMProfile(stackProfile)) return null;
   const state = await mGenerationStateForProject(projectId);
-  if (state === "ready") return null;
-  return describeFailure(state === "not_enabled" ? "m_not_enabled" : "m_generation_unavailable");
+  if (state === "not_enabled") return describeFailure("m_not_enabled");
+  if (state === "not_ready") return describeFailure("m_generation_unavailable");
+  return mActionAllowed(action) ? null : describeFailure("m_action_unavailable");
 }

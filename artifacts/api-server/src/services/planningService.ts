@@ -16,6 +16,7 @@ import { getModel, onModelError } from "./modelSettings.js";
 import { readablePaths } from "../../../../shared/types/neverReadLists.js";
 import { neverReadPath } from "../../../../shared/types/neverRead.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
+import { M_PLANNER_OUTPUT, M_PLANNER_PERSONA, M_PLANNER_RULES, describeMStack } from "./mGen/promptText.js";
 
 const CANDIDATE_CAP = 25;
 const FILE_CAP = 10; // §1.3 — never plan more than 10 files
@@ -23,7 +24,7 @@ const TREE_CAP = 600; // bound the directory listing sent to the planner
 // Char budget for the per-file context assembled for generation (§2.2). ~48k
 // chars ≈ 12k tokens — comfortably fits a typical multi-file change while
 // bounding worst case well under either model's context window.
-const PLAN_CONTEXT_CHAR_BUDGET = 48_000;
+export const PLAN_CONTEXT_CHAR_BUDGET = 48_000;
 
 /** Reads a source file (content + blob SHA); injected, backed by GitService. */
 type FileReader = (path: string) => Promise<{ content: string; sha: string } | null>;
@@ -418,6 +419,31 @@ export function buildPlannerPrompt(ctx: PlannerContext, feedback: string | null)
   const catalogSection =
     isMProfile(ctx.stack) && ctx.routineCatalog?.trim() ? `\n${ctx.routineCatalog.trim()}\n` : "";
 
+  const retry = feedback ? `\n\nYour previous attempt was rejected: ${feedback}\nReturn ONLY corrected JSON.` : "";
+  // An M repository (M-3a) is planned in M's terms: a routine first, then its
+  // callers. Every other stack takes the prompt below, unchanged.
+  if (isMProfile(ctx.stack)) {
+    return `${M_PLANNER_PERSONA}
+
+${contextSection}## Work item
+Title: ${ctx.workItem.title}
+Description: ${ctx.workItem.description || "(none)"}
+Acceptance criteria:
+${ac.length ? ac.map((c) => `- ${c}`).join("\n") : "(none)"}
+
+## Repository
+${describeMStack(ctx.stack)}
+
+## Directory (paths only — the authoritative list of what exists)
+${treeLines.join("\n")}${treeNote}${providerNote}
+
+## Candidate routines (retrieval hints — may be incomplete; use the directory to go beyond them)
+${candidateBlock}
+${catalogSection}
+${M_PLANNER_RULES.split("{FILE_CAP}").join(String(FILE_CAP))}
+
+${M_PLANNER_OUTPUT}${retry}`;
+  }
   return `You are a senior engineer planning a multi-file code change. Produce a PLAN ONLY — which files to touch, the operation on each, and a one-line rationale per file. Write NO code.
 
 ${contextSection}## Work item

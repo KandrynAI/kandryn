@@ -40,6 +40,7 @@ export type CommitResolution =
 export async function resolveCommitFiles(
   files: ResolvableFile[],
   reader: FileReader,
+  opts?: { noReapply?: boolean },
 ): Promise<CommitResolution> {
   const out: CommitFile[] = [];
   const reapplied: ReappliedEdit[] = [];
@@ -67,6 +68,12 @@ export async function resolveCommitFiles(
     if (f.sourceBlobSha && current.sha === f.sourceBlobSha) {
       out.push({ path: f.filePath, content: f.content });
       continue;
+    }
+    // An M routine (M-3a) is never re-applied: its line 2 was decided by the
+    // server against the text the run read, so a moved routine is refused
+    // and the run regenerated instead.
+    if (opts?.noReapply) {
+      return { ok: false, stale: true, path: f.filePath, reason: "the routine changed since the change was written", kind: "changed" };
     }
     // Blob changed (or SHA unknown): re-apply the hunks against current content.
     if (!f.hunks || f.hunks.length === 0) {

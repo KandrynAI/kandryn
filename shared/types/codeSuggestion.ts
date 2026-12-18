@@ -60,6 +60,28 @@ export interface ApplyDetail {
    * rule, so the change was refused for this file. The kind only, never content.
    */
   neverRead?: 'global_export' | 'transport' | 'database' | 'health_message' | 'environment';
+  /**
+   * M generation (M-3a). On a refused file: why the routine may not be
+   * changed or created as written (a failureCopy code). On an applied file:
+   * `do_not_modify_owned` (it says not to modify it, and its package is one
+   * the project owns), and what Kandryn did to line 2.
+   */
+  mRoutine?:
+    | 'm_routine_compiled'
+    | 'm_routine_do_not_modify'
+    | 'm_build_piece_changed'
+    | 'm_line2_moved'
+    | 'm_new_routine_exists'
+    | 'm_new_routine_not_owned'
+    | 'm_new_routine_name'
+    | 'm_new_routine_settings'
+    | 'do_not_modify_owned';
+  /** M generation (M-3a): line 2 left as it was, the patch number added, or the patch list full. */
+  mLine2?: 'kept' | 'patch_added' | 'patch_list_full' | 'written';
+  /** M generation (M-3a): the routine's package, from the index. A name only. */
+  mPackage?: string | null;
+  /** M generation (M-3a): calls this change adds into a routine of another package, `LABEL^ROUTINE` with that package. */
+  mOtherPackageCalls?: { call: string; package: string | null }[];
 }
 
 /** A search/replace hunk for an `edit` operation (Phase 1). */
@@ -157,4 +179,16 @@ export interface CodeSuggestion {
   scoreNarrative?: string | null;
   /** Static coherence check result (Phase 3) — feeds Synthesia's ranking. */
   coherence?: CoherenceResult | null;
+  /**
+   * M generation (M-3a): components the change needs that Kandryn did not
+   * make (options, protocols, remote procedures, templates, data dictionary
+   * changes), one line each. Null or absent for every other stack.
+   */
+  mNeeded?: MNeededItem[] | null;
+}
+
+/** One component an M change needs that is not a routine (M-3a). Model text, shown as text. */
+export interface MNeededItem {
+  kind: 'option' | 'protocol' | 'remote_procedure' | 'template' | 'data_dictionary';
+  text: string;
 }

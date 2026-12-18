@@ -26,10 +26,13 @@ test("both generation prompts carry the two edit rules", () => {
   }
 });
 
-test("both agents' system text is the one OUTPUT_CONTRACT constant", () => {
+test("both agents' system text is the one OUTPUT_CONTRACT constant (M's own for an M repository)", () => {
   const src = readFileSync(join(here, "aiService.ts"), "utf8");
-  assert.match(src, /system: OUTPUT_CONTRACT,/);
-  assert.match(src, /\{ role: "system", content: OUTPUT_CONTRACT \}/);
+  // Both callers take the system text as one parameter defaulting to the
+  // constant; the only other value is M's contract, for an M repository (M-3a).
+  assert.match(src, /private async callClaude\(prompt: string, system: string = OUTPUT_CONTRACT\)/);
+  assert.match(src, /private async callOpenAI\(prompt: string, system: string = OUTPUT_CONTRACT\)/);
+  assert.match(src, /const system = isM \? M_OUTPUT_CONTRACT : OUTPUT_CONTRACT;/);
   // The contract's wording appears once: in the constant, not in a copy.
   assert.equal(src.split('matching: { "explanation": string, "files": FileOp[] }').length - 1, 1);
 });

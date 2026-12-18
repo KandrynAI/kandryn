@@ -56,6 +56,7 @@ export const AUDIT_ACTIONS = [
   // The VistA packages and prefixes a project's team owns (M-2c), set by a
   // workspace admin. Metadata holds the lists before and after.
   'project.vista_owned_changed',
+  'project.vista_release_changed',
   'domain.extraction_started',
 
   // Run pipeline

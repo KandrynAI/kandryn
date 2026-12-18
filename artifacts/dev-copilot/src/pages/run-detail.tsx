@@ -25,6 +25,7 @@ import { canScanAgain, findingsHeader, observationsTitle, orderFindings, originL
 import type { ScreensProfile } from "@/components/runs/ScreensDetail";
 import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
 import { OverlapNote } from "@/components/runs/OverlapNote";
+import { MChangeChecks } from "@/components/runs/MChangeChecks";
 import { OVERLAP_POLL_MS, changedPath, hasOverlaps, isCommitFileChanged, isCommitHeadMoved, regenerateFiles } from "@/lib/runOverlap";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
@@ -815,6 +816,13 @@ export default function RunDetailPage() {
           </div>
         )}
 
+        {/* M-3a: one neutral line on every M run. */}
+        {data.mRun && (
+          <p data-testid="m-early-access" style={{ marginBottom: 16, fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>
+            {data.mRun.earlyAccess}
+          </p>
+        )}
+
         {/* M-1: the agents generated without seeing any file from the
             repository. Recorded, not failed; the words are failureCopy's. */}
         {run.noRepositoryFiles && (
@@ -973,6 +981,8 @@ export default function RunDetailPage() {
               failures={agentFailures}
               rankFailure={rankFailure}
             />
+            {/* M-3a: what a person must still do for the change on screen. */}
+            <MChangeChecks view={(previewSug ?? ordered[0])?.mView} />
           </div>
         )}
       </div>

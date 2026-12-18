@@ -71,6 +71,13 @@ export const teamsTable = pgTable(
      * services/edition.ts reads it (both held by edition.guard.test.ts).
      */
     edition: text("edition").$type<WorkspaceEdition>().notNull().default("standard"),
+    /**
+     * M generation for this workspace (0074, M-3a): an operator switch, off
+     * by default, that has effect only while the edition is VistA. Set only
+     * by Kandryn's operator with scripts/set-edition; no route writes it and
+     * only services/edition.ts reads it (edition.guard.test.ts holds both).
+     */
+    mGeneration: boolean("m_generation").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

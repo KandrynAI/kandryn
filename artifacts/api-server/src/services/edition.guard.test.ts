@@ -5,14 +5,16 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Who reads and who writes teams.edition (ED-1). Source-level, like the other
+ * Who reads and who writes teams.edition (ED-1) and teams.m_generation, the
+ * operator switch "M generation" (M-3a). Source-level, like the other
  * guards: TypeScript cannot tell a route that changes the edition from one
  * that changes the retention days.
  *
  * Writes. No code under src/ (every route and everything a route can reach)
- * changes a workspace's edition. The one write allowed is at a workspace's
+ * changes a workspace's edition or its M generation switch, which is never
+ * written under src/ at all, not even at a workspace's birth (it defaults off). The one write allowed is at a workspace's
  * birth, and only as `edition: newWorkspaceEdition()`. The operator script
- * (scripts/set-edition) is the only thing that changes it afterwards.
+ * (scripts/set-edition) is the only thing that changes either afterwards.
  *
  * Reads. Only services/edition.ts reads the column. Elsewhere in src/ and
  * scripts/ the word `edition` may appear only on the lines listed in
@@ -40,7 +42,9 @@ const SCRIPTS = files(join(ROOT, "scripts"))
   .map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }))
   .filter((f) => !f.path.startsWith("scripts/set-edition/") && !f.path.startsWith("scripts/edition-verify/") && !f.path.startsWith("scripts/m1-verify/")
     // M-2a: the data suite and the measurement script set up VistA workspaces in a throwaway database, as m1-verify does.
-    && !f.path.startsWith("scripts/codeindex-verify/") && !f.path.startsWith("scripts/code-index/"));
+    && !f.path.startsWith("scripts/codeindex-verify/") && !f.path.startsWith("scripts/code-index/")
+    // M-3a: the data suite sets the M generation switch by hand to prove a bad row is still refused, and drives the script.
+    && !f.path.startsWith("scripts/m3a-verify/"));
 
 /** The text from `start` to the bracket that closes the first `(` at or after it. */
 function balanced(text: string, start: number): string {
@@ -70,7 +74,7 @@ const NON_LITERAL_SET: Record<string, string> = {
   "src/services/workspaceSettings.ts": "builds its object from agentKeySource and allowPersonalCredentials by name",
 };
 
-const WORD = /\bedition\b/;
+const WORD = /\bedition\b|\bm_generation\b|\bmGeneration\b/;
 
 export function writeViolations(sources: Array<{ path: string; text: string }>): string[] {
   const bad: string[] = [];
@@ -84,13 +88,15 @@ export function writeViolations(sources: Array<{ path: string; text: string }>):
     for (const m of text.matchAll(/\.insert\(\s*teamsTable\s*\)/g)) {
       const values = balanced(text, text.indexOf(".values(", m.index));
       const named = values.replace(/edition:\s*newWorkspaceEdition\(\)/g, "");
-      if (WORD.test(named)) bad.push(`${path}: a new workspace's edition must be newWorkspaceEdition()`);
+      if (/\bm_generation\b|\bmGeneration\b/.test(values)) bad.push(`${path}: a new workspace's M generation switch must be left to its default`);
+      if (/\bedition\b/.test(named)) bad.push(`${path}: a new workspace's edition must be newWorkspaceEdition()`);
       const tail = text.slice(m.index, text.indexOf(";", m.index));
       if (/onConflictDoUpdate/.test(tail) && WORD.test(tail.replace(/edition:\s*newWorkspaceEdition\(\)/g, ""))) {
         bad.push(`${path}: an upsert of teams names the edition`);
       }
     }
     if (/UPDATE\s+"?teams"?\s[^`;]*\bedition\b/is.test(text)) bad.push(`${path}: raw SQL updates the edition`);
+    if (/UPDATE\s+"?teams"?\s[^`;]*\bm_generation\b/is.test(text)) bad.push(`${path}: raw SQL updates the M generation switch`);
   }
   return bad;
 }
@@ -128,7 +134,7 @@ export function readViolations(sources: Array<{ path: string; text: string }>): 
   return bad;
 }
 
-test("nothing under src/ changes a workspace's edition", () => {
+test("nothing under src/ changes a workspace's edition or its M generation switch", () => {
   assert.deepEqual(writeViolations(SERVER), []);
 });
 
@@ -138,7 +144,7 @@ test("the edition module itself writes nothing", () => {
   assert.doesNotMatch(mod.text, /\.update\(|\.insert\(|\.delete\(|\bUPDATE\b|\bINSERT\b/);
 });
 
-test("only services/edition.ts reads the edition column", () => {
+test("only services/edition.ts reads the edition and M generation columns", () => {
   assert.deepEqual(readViolations([...SERVER, ...SCRIPTS]), []);
 });
 
@@ -164,4 +170,15 @@ test("the guard catches what it is for", () => {
   assert.deepEqual(writeViolations([{ path: "src/services/x.ts", text: birth }]), []);
   assert.equal(readViolations([{ path: "src/routes/x.ts", text: "if (team.edition === 'vista') on();" }]).length, 1);
   assert.equal(readViolations([{ path: "src/routes/x.ts", text: "db.select({ e: teamsTable.edition })" }]).length, 1);
+  // M-3a: the operator switch is held the same way.
+  const mRoute = `router.put("/teams/:teamId/m", async (req, res) => {\n  await db.update(teamsTable).set({ mGeneration: true }).where(eq(teamsTable.id, 1));\n});`;
+  assert.equal(writeViolations([{ path: "src/routes/x.ts", text: mRoute }]).length, 1);
+  const mRaw = "await db.execute(sql`UPDATE teams SET m_generation = true WHERE id = 1`);";
+  assert.equal(writeViolations([{ path: "src/routes/x.ts", text: mRaw }]).length, 1);
+  const mBirth = `await db.insert(teamsTable).values({ name, edition: newWorkspaceEdition(), mGeneration: true }).returning();`;
+  assert.equal(writeViolations([{ path: "src/services/x.ts", text: mBirth }]).length, 1);
+  assert.equal(readViolations([{ path: "src/routes/x.ts", text: "if (team.mGeneration) on();" }]).length, 1);
+  assert.equal(readViolations([{ path: "src/routes/x.ts", text: "db.select({ m: teamsTable.mGeneration })" }]).length, 1);
+  // The gate's own names are not reads of the column.
+  assert.deepEqual(readViolations([{ path: "src/routes/x.ts", text: "await mGenerationRefusal(p, s, \"review\");" }]), []);
 });

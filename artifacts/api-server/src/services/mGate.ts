@@ -7,11 +7,13 @@
  * those routes stops calling it.
  *
  * The decision itself is `mGenerationRefusal`: the repository's detected
- * language, the project's own workspace (`isFeatureOnForProject`) and the
- * switch `M_GENERATION_READY`.
+ * language, the project's own workspace (what it turns on and its operator switch,
+ * through `canRunMGeneration`), the switch `M_GENERATION_READY`, and which
+ * action is asked for (M-3a: only M_ALLOWED_ACTIONS run on M).
  */
 import type { Response } from "express";
 import { mGenerationRefusal } from "./edition.js";
+import type { MAction } from "../../../../shared/types/edition.js";
 import { getRunRepository } from "./repoResolver.js";
 
 /** HTTP status of the refusal: the request is fine, the repository is not ready for it. */
@@ -22,8 +24,9 @@ export async function refuseMGeneration(
   res: Response,
   projectId: number | null | undefined,
   stackProfile: unknown,
+  action: MAction,
 ): Promise<boolean> {
-  const refusal = await mGenerationRefusal(projectId, stackProfile);
+  const refusal = await mGenerationRefusal(projectId, stackProfile, action);
   if (!refusal) return false;
   res.status(M_REFUSAL_STATUS).json({ error: refusal.sentence, failure: refusal });
   return true;
@@ -33,7 +36,8 @@ export async function refuseMGeneration(
 export async function refuseMGenerationForRun(
   res: Response,
   run: { repositoryId: number | null; projectId: number; userId: string },
+  action: MAction,
 ): Promise<boolean> {
   const repo = await getRunRepository(run);
-  return refuseMGeneration(res, run.projectId, repo?.stackProfile);
+  return refuseMGeneration(res, run.projectId, repo?.stackProfile, action);
 }

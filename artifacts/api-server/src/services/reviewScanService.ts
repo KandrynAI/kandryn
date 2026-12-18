@@ -157,7 +157,7 @@ export async function startReview(
 ): Promise<ReviewScan> {
   const target = await loadReadableTarget(repositoryId, actor.userId);
   // M generation gate (M-1): a scan sends the repository's code to a model.
-  const mRefusal = await mGenerationRefusal(target.project?.id ?? target.repo.projectId, target.repo.stackProfile);
+  const mRefusal = await mGenerationRefusal(target.project?.id ?? target.repo.projectId, target.repo.stackProfile, "repository_code_review");
   if (mRefusal) throw new RunError(mRefusal.sentence, 409, mRefusal);
   const gate = canRunReview(await scopedActor(actor, target), target);
   if (!gate.allowed) throw new RunError(gate.reason!, 403);
