@@ -8,6 +8,7 @@ import type { MNeededItem, SuggestionFile } from "../../../../../shared/types/co
 import { neededLine } from "./needed.js";
 import { routineNameFromPath } from "./routineRules.js";
 import type { ReleaseSettings } from "./releaseSettings.js";
+import { mStandardsView, type MStandardsView } from "./standardsChecks.js";
 
 export const M_CHECKS_HEADING = "Checks only a person can do for this M change";
 export const M_NEEDED_HEADING = "Needed, not made by Kandryn";
@@ -26,6 +27,8 @@ export interface MChangeView {
   /** Amber notes about routines changed under the owned-package rule. */
   notes: string[];
   earlyAccess: string;
+  /** Kandryn's text checks on the candidate's routines (M-4), from what was stored. */
+  standards: MStandardsView;
 }
 
 /** The checks, the needed list and the notes for one M suggestion. */
@@ -79,5 +82,5 @@ export function mChangeView(input: {
         `${routineNameFromPath(f.filePath) ?? f.filePath} says it should not be modified. It was changed because its package is one this project owns.`,
     );
 
-  return { checks, needed, notes, earlyAccess: M_EARLY_ACCESS };
+  return { checks, needed, notes, earlyAccess: M_EARLY_ACCESS, standards: mStandardsView(input.files) };
 }

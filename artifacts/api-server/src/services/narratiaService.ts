@@ -47,7 +47,7 @@ export interface NarratiaInput {
    * and never by the model, and any sentence calling the change compliant,
    * correct or safe is removed.
    */
-  m?: { manualSteps: string[]; personChecks: string[] };
+  m?: { manualSteps: string[]; personChecks: string[]; beforeInstall?: string[] };
 }
 
 const MAX_CHARS_PER_FILE = 3500;
@@ -195,12 +195,21 @@ Rules:
  * Kandryn did not make, as numbered manual steps, then the checks only a
  * person can do. Written here, never by the model.
  */
-export function mRunbookAppendix(m: { manualSteps: string[]; personChecks: string[] }): string {
+export function mRunbookAppendix(m: { manualSteps: string[]; personChecks: string[]; beforeInstall?: string[] }): string {
   const steps = m.manualSteps.length
     ? m.manualSteps.map((t, i) => `${i + 1}. ${t}`).join("\n")
     : "None listed for this change.";
   const checks = m.personChecks.map((t, i) => `${i + 1}. ${t}`).join("\n");
-  return `## Manual steps (needed, not made by Kandryn)\n${steps}\n\n## Checks only a person can do for this M change\n${checks}\n\n${M_EARLY_ACCESS}`;
+  // M-4: the problems Kandryn's text checks found that this change brought
+  // in (new findings only), before the manual steps.
+  const before = m.beforeInstall
+    ? `## Before you install\n${
+        m.beforeInstall.length
+          ? `Kandryn's text checks found these in the lines this change brought in. The VA checker in your own account is the check that counts.\n${m.beforeInstall.map((t) => `- ${t}`).join("\n")}`
+          : "Kandryn's text checks found nothing new in this change. The VA checker in your own account is the check that counts."
+      }\n\n`
+    : "";
+  return `${before}## Manual steps (needed, not made by Kandryn)\n${steps}\n\n## Checks only a person can do for this M change\n${checks}\n\n${M_EARLY_ACCESS}`;
 }
 
 function parseMarkdownSections(markdown: string): RunbookSection[] {

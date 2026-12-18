@@ -20,6 +20,7 @@ import type { CoherenceResult } from "../../../../shared/types/coherence.js";
 import type { StackProfile } from "../stack/detector.js";
 import { isMProfile, testFrameworkName } from "../../../../shared/types/stack.js";
 import { applyMRules, type MApplyContext } from "./mGen/postProcess.js";
+import { applyStandardsChecks, mStandardsRankLine } from "./mGen/standardsChecks.js";
 import { parseNeeded } from "./mGen/needed.js";
 import { scrubMClaims } from "./mGen/claims.js";
 import {
@@ -976,12 +977,16 @@ export class AIOrchestrator {
           { ...applyContext, pathRepair: (req) => this.repairPath(agent, req, task.title, isM) },
         );
         // M (M-3a): compiled and do-not-modify routines, line 2, new routines.
+        // M (M-4): then the standards checker on every routine that applied,
+        // as advice for the reviewer. Never for any other stack.
         const { files, valid } =
           isM && applyContext?.m
-            ? await applyMRules(resolved.files, fileReader, applyContext.m).then((r) => ({
-                files: r.files,
-                valid: resolved.valid && r.valid,
-              }))
+            ? await applyMRules(resolved.files, fileReader, applyContext.m)
+                .then((r) => applyStandardsChecks(stack, r.files, fileReader, applyContext.m?.owned ?? null, logger).then((c) => ({ ...c, valid: r.valid && c.valid })))
+                .then((r) => ({
+                  files: r.files,
+                  valid: resolved.valid && r.valid,
+                }))
             : resolved;
         const primaryPath = files[0]?.filePath ?? "";
         // Record the exact model that generated this suggestion. Real agents map
@@ -1473,12 +1478,12 @@ Repository stack: ${stackLine}
 Suggestion A (Raptia) — ${a.files.length} file(s):
 \`\`\`${a.language}
 ${renderChangeSet(a.files)}
-\`\`\`
+\`\`\`${isM ? `\n${mStandardsRankLine(a.files)}` : ""}
 
 Suggestion B (Fovea) — ${b.files.length} file(s):
 \`\`\`${b.language}
 ${renderChangeSet(b.files)}
-\`\`\`
+\`\`\`${isM ? `\n${mStandardsRankLine(b.files)}` : ""}
 
 Score each suggestion on five dimensions. For each dimension give:
 - score: 0–100
@@ -1803,6 +1808,7 @@ export async function generateTests(
 }
 
 export function buildSynthesisPrompt(suggestions: CodeSuggestion[], stack: StackProfile): string {
+  const isM = isMProfile(stack);
   const suggestionDocs = suggestions
     .map(
       (s, i) => `
@@ -1811,11 +1817,10 @@ export function buildSynthesisPrompt(suggestions: CodeSuggestion[], stack: Stack
 **Explanation:** ${s.explanation}
 \`\`\`${s.language}
 ${renderChangeSet(s.files)}
-\`\`\``,
+\`\`\`${isM ? `\n${mStandardsRankLine(s.files)}` : ""}`,
     )
     .join("\n");
 
-  const isM = isMProfile(stack);
   const head = isM
     ? `${M_RANKING_LIST_PERSONA}
 

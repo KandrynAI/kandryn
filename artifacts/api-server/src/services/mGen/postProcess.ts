@@ -70,7 +70,7 @@ type RefusalCode = Extract<
   | "m_new_routine_settings"
 >;
 
-function refuse(f: SuggestionFile, code: RefusalCode): SuggestionFile {
+export function refuse(f: SuggestionFile, code: RefusalCode): SuggestionFile {
   return {
     ...f,
     content: "",

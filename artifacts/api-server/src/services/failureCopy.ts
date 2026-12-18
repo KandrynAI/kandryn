@@ -177,6 +177,8 @@ export type FailureCode =
   | "m_new_routine_name"
   | "m_new_routine_settings"
   | "vista_release_invalid"
+  // The M standards checks (M-4) could not run on a routine. Advice only.
+  | "m_check_not_run"
   // The M routine index (M-2a). Stored in code_index_builds.error_code.
   | "code_index_failed"
   | "code_index_tree_unreadable"
@@ -678,6 +680,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   m_new_routine_settings: {
     sentence: "A new routine needs the package version and the site and programmer text from project settings, and a routine of that package version to take the version date from.",
     action: "Fill them in on the VistA tab of project settings, then re-run this item.",
+  },
+  m_check_not_run: {
+    sentence: "Kandryn's text checks could not run on this routine.",
+    action: "Nothing else about the change is affected. Run the VA checker in your own account, and quote the reference if you contact support.",
   },
   vista_release_invalid: {
     sentence: "The release settings could not be saved as written.",

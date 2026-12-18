@@ -1,8 +1,10 @@
 # M standards checker (`services/mCheck/`)
 
 A pure module that checks the text of one M (MUMPS) routine against the VA M
-programming standard and returns findings per line. **Nothing imports it
-yet**: no route, screen, prompt or stored data uses it. M-4 wires it in. It
+programming standard and returns findings per line. Since M-4 it runs on every
+routine an M run applies, through `services/mGen/standardsChecks.ts`, the only
+file that imports it (`standardsChecks.guard.test.ts`); see there for what is
+stored and shown. It
 follows sections Q5 and Q14 of
 `docs/investigations/2026-12-14-mumps-vista-pr0.md` and stands on the routine
 reader in `services/mIndex/` (the line tokenizer, and do-not-modify and
@@ -74,8 +76,10 @@ disagree, and another when a rule has no tripping sample.
 - Routine size counts one character per line end; code size leaves out
   comments and line ends.
 - HALT is `HALT`, or `H` with no argument; `H` with an argument is HANG.
-- Address literal is any four dot-separated numbers up to 255. On the sample
-  it also catches four-part version numbers in strings.
+- Address literal is any four dot-separated numbers up to 255, except on
+  line 2, after a version word (`v`, `ver`, `version`, `release`, `build`),
+  or with a zero-led part (`2.0.1.05`), which keeps four-part version numbers
+  out (M-4).
 
 ## What it cannot check
 

@@ -41,6 +41,9 @@ const WHOLE_GLOBAL = /^\^(\[[^\]]*\]|\|[^|]*\|)?(%[A-Za-z0-9]*|[A-Za-z][A-Za-z0-
 const LABEL_OFFSET = /^(%?[A-Za-z0-9]*)\+/;
 const IPV4 = /(?<![0-9.])([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9.])/g;
 
+/** A version word (or a bare `v`) just before a dotted number: `v1.2.3.4`, `VERSION 5.0.1.2`, `ver: 1.0.0.12`. */
+const VERSION_LEAD = /(?:\bv|\bver|\bvers|\bversion|\brelease|\bbuild)\s*[.:=#]?\s*["']?$/i;
+
 const isBlank = (s: string) => s.trim().length === 0;
 
 /** Each command on each line, with its 1-based line number. */
@@ -244,10 +247,18 @@ export const DETECTORS: Readonly<Record<string, Detector>> = {
     return out;
   },
 
+  // Never line 2 (its pieces are version, package, patches and date), never a
+  // number led by a version word, and never one with a zero-led part
+  // (`2.0.1.05`), which an address does not have.
   address_literal: (ctx) =>
     ctx.lines.flatMap((l, i) => {
+      if (i === 1) return [];
       for (const m of l.matchAll(IPV4)) {
-        if (m.slice(1, 5).every((part) => Number(part) <= 255)) return [i + 1];
+        const parts = m.slice(1, 5);
+        if (!parts.every((part) => Number(part) <= 255)) continue;
+        if (parts.some((part) => part.length > 1 && part.startsWith("0"))) continue;
+        if (VERSION_LEAD.test(l.slice(0, m.index))) continue;
+        return [i + 1];
       }
       return [];
     }),
