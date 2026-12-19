@@ -55,7 +55,8 @@ export function mStackSection(stack: { backend?: string | null; testFramework?: 
  */
 export const M_RULE_BLOCK = `## M routine rules
 - Keep lines 1 and 2 as they are unless the task says otherwise. Never touch the build piece at the end of line 2.
-- Give each body line the same line start as its neighbours and the exact dot depth of its block.
+- Give each body line its neighbours' line start and its block's exact dot depth.
+- Copy old lines exactly, every space included: spacing is significant in M.
 - Uppercase commands, labels and names. Plain ASCII. At most 245 characters a line. No trailing blanks.
 - NEW every local you introduce. No argumentless or exclusive KILL or NEW.
 - No $Z functions or special variables, no Z commands, no VIEW or BREAK. Use the Kernel calls for OPEN, CLOSE, USE, JOB and HALT.

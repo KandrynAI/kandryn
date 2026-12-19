@@ -24,6 +24,7 @@ import {
   ONLY_CANDIDATE_NOTE,
   NOT_SCORED_NOTE,
   candidateBadge,
+  changeSummary,
   isUnscored,
   notAppliedView,
   pathMovedNote,
@@ -493,6 +494,7 @@ export function DiffViewer({
   }, [suggestion?.id]);
 
   const file = files[Math.min(fileIdx, files.length - 1)] ?? files[0];
+  const summary = changeSummary(files);
   // Planned files this suggestion didn't produce → pending tabs, in plan order (§3.4).
   const pendingPaths = plannedPaths ? plannedPaths.filter((p) => !files.some((f) => f.filePath === p)) : [];
   const [wrap, setWrap] = useState(false);
@@ -671,15 +673,14 @@ export function DiffViewer({
 
       {/* Summary bar */}
       <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "8px 2px", borderBottom: "1px solid var(--c-border)" }}>
-        <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>
-          {suggestion.files.length} file{suggestion.files.length === 1 ? "" : "s"} changed
-        </span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-add-border)" }}>
-          +{suggestion.files.reduce((n, f) => n + (f.linesAdded ?? 0), 0)}
-        </span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-del-border)" }}>
-          −{suggestion.files.reduce((n, f) => n + (f.linesRemoved ?? 0), 0)}
-        </span>
+        {/* M-3f: a suggestion that did not apply says what it tried to change, with no line counts. */}
+        <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>{summary.text}</span>
+        {summary.added != null && (
+          <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-add-border)" }}>+{summary.added}</span>
+        )}
+        {summary.removed != null && (
+          <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-del-border)" }}>−{summary.removed}</span>
+        )}
         {suggestion.explanation && (
           <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-3)", marginLeft: "auto", maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={suggestion.explanation}>
             {suggestion.explanation}
@@ -696,7 +697,7 @@ export function DiffViewer({
         >
           {files.map((f, i) => (
             <option key={f.seq} value={i}>
-              {baseName(f.filePath)}  +{f.linesAdded} −{f.linesRemoved}
+              {baseName(f.filePath)}{f.applyStatus === "failed" ? ` (${NOT_APPLIED_TAB_WORD.toLowerCase()})` : `  +${f.linesAdded} −${f.linesRemoved}`}
             </option>
           ))}
         </select>
@@ -728,8 +729,14 @@ export function DiffViewer({
                 >
                   <OpIcon size={12} style={{ color: bad ? "var(--c-amber)" : f.op === "delete" ? "var(--c-diff-del-border)" : "var(--c-diff-add-border)" }} />
                   <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", color: active ? "var(--c-ink)" : "var(--c-ink-3)" }}>{baseName(f.filePath)}</span>
-                  <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-add-border)" }}>+{f.linesAdded}</span>
-                  <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-del-border)" }}>−{f.linesRemoved}</span>
+                  {bad ? (
+                    <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-amber)" }}>{NOT_APPLIED_TAB_WORD}</span>
+                  ) : (
+                    <>
+                      <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-add-border)" }}>+{f.linesAdded}</span>
+                      <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--c-diff-del-border)" }}>−{f.linesRemoved}</span>
+                    </>
+                  )}
                   {f.deviationReason && (
                     <span title={`Not in the plan — ${f.deviationReason}`} style={{ color: "var(--c-amber)", fontSize: 13, lineHeight: 1 }}>●</span>
                   )}

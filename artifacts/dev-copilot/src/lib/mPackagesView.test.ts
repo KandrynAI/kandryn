@@ -29,6 +29,8 @@ test('two packages, one not owned, and a call into a third', () => {
   assert.equal(lines[0].items[1].text, 'B (not owned)');
   assert.equal(lines[0].more, 'and 2 more');
   assert.equal(lines[1].items[0].text, 'C (not owned)');
+  // M-3f: a package only called into is normal text, even when not owned.
+  assert.equal(lines[1].items[0].amber, false);
 });
 
 test('no package list: the folder is named', () => {

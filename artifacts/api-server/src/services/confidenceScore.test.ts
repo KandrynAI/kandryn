@@ -61,7 +61,11 @@ test("reason line is specific to the weakest signal, not generic", () => {
     historicalPriorCount: 0, weights: { ...WEIGHTS },
     perSignal: { gap: 0.1, mode: 1, density: 0.2, historical: null }, weakestSignal: "gap",
   };
-  assert.match(confidenceReason(base), /scored almost equally/);
-  assert.match(confidenceReason({ ...base, weakestSignal: "density" }), /cleared the relevance bar/);
-  assert.match(confidenceReason({ ...base, weakestSignal: "mode" }), /keyword search/);
+  assert.match(confidenceReason(base), /matched this work item about equally well/);
+  assert.match(confidenceReason({ ...base, weakestSignal: "density" }), /Few files matched/);
+  assert.match(confidenceReason({ ...base, weakestSignal: "mode" }), /searching for words/);
+  // M-3f: plain sentences, no raw scores and no long dash, for every signal.
+  for (const w of ["gap", "density", "mode", "historical", "unknown"]) {
+    assert.doesNotMatch(confidenceReason({ ...base, weakestSignal: w } as never), /\d|—|–/);
+  }
 });

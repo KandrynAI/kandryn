@@ -938,6 +938,18 @@ export const NEVER_READ_APPLY_COPY = {
 
 const NEVER_READ_DETAIL_KINDS = new Set(["global_export", "transport", "database", "health_message", "environment"]);
 
+/**
+ * An M edit whose one correction matched the file but changed the spacing of
+ * a part of the line it did not change (M-3f). Stored as reason
+ * `repair_failed` with `apply_detail.repairOutcome = "spacing_changed"`, so no
+ * CHECK had to change.
+ */
+export const SPACING_CHANGED_APPLY_COPY = {
+  sentence:
+    "The agent's corrected edit changed the spacing of parts of the line it was not meant to change, so it was not applied.",
+  action: RERUN,
+} as const;
+
 export interface ApplyReasonCopy {
   reason: Exclude<ApplyReason, "other"> | "never_read";
   sentence: string;
@@ -951,6 +963,8 @@ export interface ApplyReasonCopy {
 export function describeApplyReason(reason: unknown, detail?: unknown): ApplyReasonCopy | null {
   const kind = detail && typeof detail === "object" ? (detail as Record<string, unknown>).neverRead : undefined;
   if (typeof kind === "string" && NEVER_READ_DETAIL_KINDS.has(kind)) return { reason: "never_read", ...NEVER_READ_APPLY_COPY };
+  const outcome = detail && typeof detail === "object" ? (detail as Record<string, unknown>).repairOutcome : undefined;
+  if (reason === "repair_failed" && outcome === "spacing_changed") return { reason: "repair_failed", ...SPACING_CHANGED_APPLY_COPY };
   if (typeof reason !== "string" || !Object.prototype.hasOwnProperty.call(APPLY_REASON_COPY, reason)) return null;
   const r = reason as Exclude<ApplyReason, "other">;
   return { reason: r, ...APPLY_REASON_COPY[r] };

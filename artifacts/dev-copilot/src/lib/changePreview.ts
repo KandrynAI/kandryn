@@ -35,6 +35,16 @@ export const OP_LABELS: Record<ChangePreviewOp, string> = {
   delete: 'removed',
 };
 
+/**
+ * The operation words on a suggestion that did not apply (M-3f): nothing was
+ * changed, so no file is listed as "changed".
+ */
+export const NOT_APPLIED_OP_LABELS: Record<ChangePreviewOp, string> = {
+  create: 'tried to add',
+  edit: 'tried to change',
+  delete: 'tried to remove',
+};
+
 export interface PreviewRow {
   kind: ChangePreviewKindName;
   label: string;
@@ -73,11 +83,12 @@ export function fileCountLabel(n: number): string {
   return n === 1 ? '1 file' : `${n} files`;
 }
 
-function toRow(k: ChangePreviewKind): PreviewRow {
+function toRow(k: ChangePreviewKind, notApplied = false): PreviewRow {
+  const labels = notApplied ? NOT_APPLIED_OP_LABELS : OP_LABELS;
   const files = (k.files ?? []).map((f) => ({
     path: f.path,
     op: f.op,
-    opLabel: OP_LABELS[f.op] ?? f.op,
+    opLabel: labels[f.op] ?? f.op,
     rule: f.rule,
     weak: f.weak === true,
   }));
@@ -85,7 +96,8 @@ function toRow(k: ChangePreviewKind): PreviewRow {
     kind: k.kind,
     // The Screens line names each screen's state from the file operations:
     // "Screen (new)", "Screens (1 new, 2 changed)". Stylesheets alone keep "Screens".
-    label: (k.kind === 'ui' ? screensAreaLabel(groupScreens(k.files ?? [])) : null) ?? KIND_LABELS[k.kind] ?? k.kind,
+    // A suggestion that did not apply names no screen as new or changed (M-3f).
+    label: (k.kind === 'ui' && !notApplied ? screensAreaLabel(groupScreens(k.files ?? [])) : null) ?? KIND_LABELS[k.kind] ?? k.kind,
     files,
     countLabel: fileCountLabel(files.length),
     detail: k.detail ?? null,
@@ -148,11 +160,12 @@ export function previewCardState(
     return { kind: 'failed', message: preview.failure?.message ?? FALLBACK_FAILURE };
   }
 
-  const rows = orderKinds(preview.kinds).map(toRow).filter((r) => r.files.length > 0);
+  const notApplied = !suggestionApplied(suggestion);
+  const rows = orderKinds(preview.kinds).map((k) => toRow(k, notApplied)).filter((r) => r.files.length > 0);
   const otherFiles = Array.isArray(preview.unclassified) ? preview.unclassified : [];
   // `ready` or `partial` with nothing in it has nothing to show.
   if (rows.length === 0 && otherFiles.length === 0) return { kind: 'hidden' };
-  return { kind: 'list', incomplete: status === 'partial', notApplied: !suggestionApplied(suggestion), rows, otherFiles };
+  return { kind: 'list', incomplete: status === 'partial', notApplied, rows, otherFiles };
 }
 
 /** Used only when a `failed` record somehow carries no sentence of its own. */

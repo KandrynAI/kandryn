@@ -660,13 +660,8 @@ export default function RunDetailPage() {
           <span style={{ fontSize: "var(--fs-base)", fontWeight: 700, color: "var(--c-ink)" }}>This plan needs review before generating code</span>
         </div>
         <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", margin: "8px 0 0", lineHeight: 1.5 }}>
-          {plan.confidenceReason ?? "Low confidence in the retrieved file set for this change."}
-          {/* M-3e: an M run shows the plain sentence only, never a raw score. */}
-          {plan.confidenceScore != null && !data.mRun && (
-            <span style={{ color: "var(--c-ink-4)", marginLeft: 6, fontFamily: "var(--mono)", fontSize: "var(--fs-xs)" }}>
-              confidence {Math.round(plan.confidenceScore * 100)}%
-            </span>
-          )}
+          {/* M-3e, M-3f: every run shows the plain sentence only, never a raw score. */}
+          {plan.confidenceReason ?? "Kandryn is not sure the plan names the right files, so the plan needs your review."}
         </p>
         <div style={{ marginTop: 12 }}>{planNode("full")}</div>
         <PackagesTouched packages={data.mRun?.packages} />

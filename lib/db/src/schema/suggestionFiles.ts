@@ -39,7 +39,10 @@ type ApplyDetail = {
     | "cut_off"
     | "error"
     | "none_fits"
-    | "not_a_candidate";
+    | "not_a_candidate"
+    | "spacing_changed";
+  /** M-3f: the search differed from this file line only in spacing. Type only, no SQL (jsonb). */
+  spacingLine?: number;
   contextTruncated?: boolean;
   deleteMissing?: boolean;
   repairKind?: "hunk" | "path";

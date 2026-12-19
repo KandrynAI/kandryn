@@ -46,8 +46,8 @@ test("e. the M plan-review sentence: no raw scores, no long dash", () => {
     assert.doesNotMatch(s, /\d|—|–/);
     assert.doesNotMatch(s, M_CLAIM_WORDS);
   }
-  // Other stacks keep their sentence.
-  assert.match(confidenceReason(signals), /top 12 vs 11/);
+  // Other stacks got the same plain shape in M-3f.
+  assert.doesNotMatch(confidenceReason(signals), /\d|—|–/);
 });
 
 test("f. the stack line for an M repository is VistA · M, never unknown", () => {

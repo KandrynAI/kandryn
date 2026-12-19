@@ -1,9 +1,12 @@
 /**
  * The package lines of an M run (M-3d), as the page draws them. Pure, so it
  * can be tested (a .tsx cannot be). Every name is a customer's and is drawn
- * as plain text; a package not owned by the project is marked amber.
+ * as plain text. Amber marks only a package the change touches that the
+ * project does not own (M-3f): a package it only calls into, or only
+ * considered, is drawn in the normal colour, with "(not owned)" in its text.
  */
 import {
+  PACKAGES_TOUCHED_HEADING,
   mPackageLines,
   packageItemText,
   type MPackageRef,
@@ -12,7 +15,7 @@ import {
 
 export interface PackageItemView {
   text: string;
-  /** Amber: not one of the project's owned packages. */
+  /** Amber: changed by this run and not one of the project's owned packages. */
   amber: boolean;
 }
 
@@ -26,7 +29,7 @@ export interface PackageLineView {
 
 export type ServedPackages = MRunPackages & { unavailable?: { sentence: string; action: string } | null };
 
-const item = (r: MPackageRef): PackageItemView => ({ text: packageItemText(r), amber: !r.owned });
+const item = (r: MPackageRef, touched: boolean): PackageItemView => ({ text: packageItemText(r), amber: touched && !r.owned });
 
 /**
  * The lines to draw, in order: "Packages touched" and "Calls into", or
@@ -38,7 +41,7 @@ export function packageLinesView(p: ServedPackages | null | undefined): PackageL
   return mPackageLines(p).map((l) => ({
     key: l.heading,
     heading: l.heading,
-    items: l.list.items.map(item),
+    items: l.list.items.map((r) => item(r, l.heading === PACKAGES_TOUCHED_HEADING)),
     more: l.list.more > 0 ? `and ${l.list.more} more` : null,
   }));
 }
