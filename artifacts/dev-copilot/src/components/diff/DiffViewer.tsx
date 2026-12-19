@@ -14,6 +14,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { agentDisplay } from "@/lib/agents";
+import { mCommitRefusal } from "@/lib/mRunView";
 import { langForPath, tokenizeLines, type ThemedToken } from "@/lib/shiki";
 import type { AgentFailureView, FailureCopy, RunSuggestion, SuggestionFile, DiffHunk, DiffLine } from "@/services/api";
 import {
@@ -325,7 +326,7 @@ function UnifiedDiff({
 /* ------------------------------------------------------------ failure notice */
 
 /** The server's fixed sentence and action, in the place a diff would be. Amber: a caution, not an alarm. */
-function FailureNotice({ failure }: { failure: FailureCopy }) {
+function FailureNotice({ failure, onReRun, rerunning }: { failure: FailureCopy & { reason?: string }; onReRun?: () => void; rerunning?: boolean }) {
   return (
     <div
       role="status"
@@ -335,7 +336,15 @@ function FailureNotice({ failure }: { failure: FailureCopy }) {
         <AlertTriangle size={14} style={{ color: "var(--c-amber)", flexShrink: 0 }} />
         <span style={{ fontSize: "var(--fs-sm)", fontWeight: 600, color: "var(--c-ink)" }}>{failure.sentence}</span>
       </div>
+      {failure.reason && (
+        <p data-testid="failure-reason" style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", lineHeight: 1.5, margin: "6px 0 0 22px" }}>{failure.reason}</p>
+      )}
       <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", lineHeight: 1.5, margin: "6px 0 0 22px" }}>{failure.action}</p>
+      {onReRun && (
+        <button className="bm-ghost" onClick={onReRun} disabled={rerunning} style={{ margin: "8px 0 0 22px" }}>
+          {rerunning ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}Re-run this item
+        </button>
+      )}
     </div>
   );
 }
@@ -507,7 +516,9 @@ export function DiffViewer({
   useEffect(() => {
     setOverride(false);
   }, [suggestion?.id]);
-  const canCommit = !readOnly && !isCommitted && selValid && committingId == null && (!coherenceFailed || override);
+  // M-3c: an M change ranking never scored is never committed (the server refuses it too).
+  const mRefusal = mCommitRefusal(suggestion);
+  const canCommit = !readOnly && !isCommitted && selValid && mRefusal == null && committingId == null && (!coherenceFailed || override);
 
   const copyPath = async () => {
     if (!file) return;
@@ -635,7 +646,9 @@ export function DiffViewer({
       {candidateBadge(suggestion, suggestions) === "only_candidate" && (
         <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{ONLY_CANDIDATE_NOTE}</div>
       )}
-      {isUnscored(suggestion) && (
+      {mRefusal ? (
+        <FailureNotice failure={mRefusal} onReRun={readOnly ? undefined : onReRun} rerunning={rerunning} />
+      ) : isUnscored(suggestion) && (
         <>
           <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{NOT_SCORED_NOTE}</div>
           {rankFailure && <FailureNotice failure={rankFailure} />}

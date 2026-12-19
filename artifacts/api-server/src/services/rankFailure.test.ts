@@ -88,7 +88,10 @@ for (const agents of [["claude"], ["claude", "openai"]] as const) {
     const rank = events.filter((e) => e?.type === "stage.failed");
     assert.equal(rank.length, 1);
     assert.equal(rank[0]?.agent, "synthesia");
-    assert.deepEqual(rank[0]?.data, { stage: "rank", reason: "out_of_credit" });
+    // M-3c: plus safe facts only, the status class and the request size.
+    const { requestChars, ...rest } = (rank[0]?.data ?? {}) as Record<string, unknown>;
+    assert.deepEqual(rest, { stage: "rank", reason: "out_of_credit", statusClass: "4xx" });
+    assert.equal(typeof requestChars, "number");
     assert.ok(!JSON.stringify(events).includes("credit balance"));
 
     // Auto-commit takes nothing from an unscored list.

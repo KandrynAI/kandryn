@@ -31,6 +31,12 @@ export interface ScreensContext {
   profileLoaded?: boolean;
   /** A4: whether the run has been committed. */
   committed?: boolean;
+  /**
+   * M-3c: on an M run the screen mockup and the behavior table are not
+   * available; this is the server's sentence, shown in place of their
+   * request and Try again buttons. Null on every other run.
+   */
+  mUnavailable?: string | null;
 }
 
 /**
@@ -187,7 +193,11 @@ export function ChangePreviewCard({
                     </ul>
                   )}
 
-                  {isOpen && row.kind === "ui" && screens && suggestion && (
+                  {isOpen && (row.kind === "ui" || row.kind === "behavior") && screens?.mUnavailable && (
+                    <p data-testid="m-preview-unavailable" style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", margin: "6px 0 0" }}>{screens.mUnavailable}</p>
+                  )}
+
+                  {isOpen && row.kind === "ui" && screens && !screens.mUnavailable && suggestion && (
                     <ScreensDetail
                       runId={screens.runId}
                       suggestionId={suggestion.id}
@@ -203,7 +213,7 @@ export function ChangePreviewCard({
                     />
                   )}
 
-                  {isOpen && row.kind === "behavior" && screens && suggestion && (
+                  {isOpen && row.kind === "behavior" && screens && !screens.mUnavailable && suggestion && (
                     <BehaviorDetail
                       runId={screens.runId}
                       suggestionId={suggestion.id}

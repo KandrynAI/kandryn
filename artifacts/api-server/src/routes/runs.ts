@@ -78,6 +78,7 @@ import { mChangeViewFor } from "../services/mGen/mRunContext.js";
 import { M_EARLY_ACCESS } from "../services/mGen/personChecks.js";
 import { mStandardsRunbookLines, storedMStandards } from "../services/mGen/standardsChecks.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
+import { mIndexRefusal } from "../services/mGen/indexReady.js";
 
 const router: IRouter = Router();
 
@@ -192,6 +193,17 @@ router.post("/work-items/:id/runs", async (req, res): Promise<void> => {
   if (await refuseMGeneration(res, project.id, runRepo.stackProfile, "generation")) return;
 
   const { refinePrompt, autoCommit, scheduledAt, parentRunId, triggerContext } = parsed.data;
+
+  // An M run needs its routine index built (M-3c). A run starting now is
+  // refused here; a scheduled one is checked again when it is dispatched.
+  if (!scheduledAt && isMProfile(runRepo.stackProfile)) {
+    const indexRefusal = await mIndexRefusal(runRepo);
+    if (indexRefusal) {
+      const failure = describeFailure(indexRefusal);
+      res.status(409).json({ error: failure.sentence, failure });
+      return;
+    }
+  }
 
   // A remediation link must point at a run in the same project (multi-tenancy).
   if (parentRunId != null) {
@@ -597,7 +609,17 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       files: withApplyReasonCopy(detailFiles[s.id] ?? []),
       // A suggestion that was produced but did not apply cleanly carries the
       // same fixed copy an agent failure does, so its tab can say why.
-      applyFailure: suggestionApplies(detailFiles[s.id] ?? []) ? null : describeFailure("did_not_apply"),
+      applyFailure:
+        mRepo && (detailFiles[s.id] ?? []).length === 0
+          ? null
+          : suggestionApplies(detailFiles[s.id] ?? []) ? null : describeFailure("did_not_apply"),
+      // M (M-3c): the agent (or the planner) proposed no routine change; its
+      // reason is `explanation` and what is needed is `mView.needed`.
+      mDeclined: mRepo && (detailFiles[s.id] ?? []).length === 0,
+      // Who declined: the planner's row carries no model, an agent's does.
+      mDeclinedBy: mRepo && (detailFiles[s.id] ?? []).length === 0 ? (s.model == null ? "planner" : "agent") : null,
+      // M (M-3c): a change ranking never scored is never committed.
+      mNotScored: mRepo && (detailFiles[s.id] ?? []).length > 0 && s.score == null ? describeFailure("m_not_scored") : null,
       // The change preview (PV-1) is stored jsonb, so it is validated on the
       // way out as well as on the way in: a row written by another version, or
       // edited by hand, must not be able to break the run page.
@@ -611,7 +633,22 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
     // The one neutral line every M run carries (M-3a).
     // M-4: the run's new fatal and new standard findings (counts only), as
     // stored for the measurement harness; null before any were recorded.
-    mRun: mRepo ? { earlyAccess: M_EARLY_ACCESS, standards: storedMStandards(run.contextManifest) } : null,
+    // M-3c: `noChange` when the run finished with no code change proposed.
+    mRun: mRepo
+      ? {
+          earlyAccess: M_EARLY_ACCESS,
+          // M-3c: the screen mockup and behavior table are refused for M
+          // before any model call; the page shows this instead of a button.
+          previewUnavailable: describeFailure("m_action_unavailable"),
+          standards: storedMStandards(run.contextManifest),
+          noChange:
+            run.status === "succeeded" &&
+            suggestions.some((s) => (detailFiles[s.id] ?? []).length === 0) &&
+            !suggestions.some((s) => (detailFiles[s.id] ?? []).length > 0 && suggestionApplies(detailFiles[s.id] ?? []))
+              ? describeFailure("m_declined")
+              : null,
+        }
+      : null,
     workItem: workItem ?? null,
     plan,
     // What the server will accept from this caller on this run, from the same

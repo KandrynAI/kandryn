@@ -736,6 +736,8 @@ export interface FailureCopy {
 /** One agent that produced nothing on a run. */
 export interface AgentFailureView extends FailureCopy {
   agent: string;
+  /** M-3c: one plain line on what went wrong (sizes, cut off, wrong shape), from safe facts only. */
+  reason?: string;
 }
 
 export interface RunSuggestion {
@@ -774,6 +776,11 @@ export interface RunSuggestion {
   applyFailure?: FailureCopy | null;
   /** M runs only (M-3a): the person checks, the needed list and notes, all written by the server. */
   mView?: MChangeView | null;
+  /** M-3c: the planner or an agent proposed no routine change; `explanation` is why. */
+  mDeclined?: boolean;
+  mDeclinedBy?: 'planner' | 'agent' | null;
+  /** M-3c: an M change ranking never scored; it cannot be committed. */
+  mNotScored?: FailureCopy | null;
   createdAt: string;
 }
 
@@ -892,7 +899,7 @@ export interface RunDetail {
   /** Other runs on the same repository that change the same files. */
   overlaps?: RunOverlap[];
   /** Set for a run on an M repository (M-3a): the early access line. */
-  mRun?: { earlyAccess: string } | null;
+  mRun?: { earlyAccess: string; noChange?: FailureCopy | null; previewUnavailable?: FailureCopy | null } | null;
 }
 
 /**

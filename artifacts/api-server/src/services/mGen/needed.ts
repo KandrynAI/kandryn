@@ -24,6 +24,11 @@ const KIND_ALIASES: Record<string, MNeededKind> = {
   data_dictionary: "data_dictionary",
   dd: "data_dictionary",
   data_dictionary_change: "data_dictionary",
+  data_export: "data_export",
+  export: "data_export",
+  data_extract: "data_export",
+  database_file: "database_file",
+  database: "database_file",
 };
 
 /** The agent's "needed" list, kept to the known kinds, one line of plain text each, deduplicated, 20 at most. */

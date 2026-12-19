@@ -75,6 +75,9 @@ export interface ApplyDetail {
     | 'm_new_routine_not_owned'
     | 'm_new_routine_name'
     | 'm_new_routine_settings'
+    | 'm_code_above_first_entry'
+    | 'm_label_duplicate'
+    | 'm_routine_not_in_plan'
     | 'do_not_modify_owned';
   /** M generation (M-3a): line 2 left as it was, the patch number added, or the patch list full. */
   mLine2?: 'kept' | 'patch_added' | 'patch_list_full' | 'written';
@@ -210,10 +213,17 @@ export interface CodeSuggestion {
    * changes), one line each. Null or absent for every other stack.
    */
   mNeeded?: MNeededItem[] | null;
+  /**
+   * M generation (M-3c): the agent answered that no routine change is right
+   * for this request. The suggestion then has no files; `explanation` holds
+   * the agent's reason (model text, shown as text) and `mNeeded` what is
+   * needed instead. Absent for every other stack.
+   */
+  mDeclined?: boolean;
 }
 
 /** One component an M change needs that is not a routine (M-3a). Model text, shown as text. */
 export interface MNeededItem {
-  kind: 'option' | 'protocol' | 'remote_procedure' | 'template' | 'data_dictionary';
+  kind: 'option' | 'protocol' | 'remote_procedure' | 'template' | 'data_dictionary' | 'data_export' | 'database_file';
   text: string;
 }

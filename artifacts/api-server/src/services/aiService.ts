@@ -21,6 +21,9 @@ import type { StackProfile } from "../stack/detector.js";
 import { isMProfile, testFrameworkName } from "../../../../shared/types/stack.js";
 import { applyMRules, type MApplyContext } from "./mGen/postProcess.js";
 import { applyStandardsChecks, mStandardsRankLine } from "./mGen/standardsChecks.js";
+import { attachDetail, failureDetailOf, parseKindOf, type FailureDetail } from "./failureDetail.js";
+import { extractJsonLenient } from "./jsonReply.js";
+export { extractJsonLenient };
 import { parseNeeded } from "./mGen/needed.js";
 import { scrubMClaims } from "./mGen/claims.js";
 import {
@@ -112,6 +115,7 @@ function extractJson<T>(raw: string): T {
   return JSON.parse(stripped) as T;
 }
 
+
 // ---------------------------------------------------------------------------
 // Suggestion schema from models
 // ---------------------------------------------------------------------------
@@ -162,8 +166,35 @@ export const ModelOutputSchema = z.object({
   needed: z.unknown().optional(),
 });
 
+/**
+ * An M reply (M-3c): the same file operations, or none with `decline`. An
+ * empty list is a decline whether or not the flag was set: the agent changed
+ * nothing, and its explanation says why.
+ */
+export const MModelOutputSchema = z.object({
+  explanation: z.string().default(""),
+  files: z.array(FileOpSchema).default([]),
+  needed: z.unknown().optional(),
+  decline: z.unknown().optional(),
+});
+
 type FileOp = z.infer<typeof FileOpSchema>;
 type ModelOutput = z.infer<typeof ModelOutputSchema>;
+
+/** Read one generation reply. M replies may decline and may carry text around the JSON (M-3c). */
+export function parseGenerationReply(text: string, m: boolean): ModelOutput {
+  if (!m) return ModelOutputSchema.parse(extractJson<unknown>(text));
+  const out = MModelOutputSchema.parse(extractJsonLenient(text));
+  return out as ModelOutput;
+}
+
+/** True when an M reply proposes no routine change (M-3c). */
+export function isDeclinedReply(out: ModelOutput): boolean {
+  return out.files.length === 0;
+}
+
+/** What a declined M suggestion says when the agent gave no reason of its own. */
+export const DECLINE_NO_REASON = "The agent proposed no routine change and gave no reason.";
 
 /**
  * An agent that threw instead of answering. Persisted on the run (0039) as
@@ -173,6 +204,8 @@ export interface AgentFailure {
   agent: string;
   code: FailureCode;
   message: string;
+  /** Safe facts about the failure (M-3c): codes and counts, never text. */
+  detail?: FailureDetail;
 }
 
 /**
@@ -927,8 +960,8 @@ export class AIOrchestrator {
     // not let users commit canned suggestions (decision §10.3).
     await this.models();
     const jobs: Array<[Promise<ModelOutput>, CodeSuggestion["agent"]]> = [
-      [this.callClaude(prompt, system), "claude"],
-      [this.callOpenAI(prompt, system), "openai"],
+      [this.callClaude(prompt, system, isM), "claude"],
+      [this.callOpenAI(prompt, system, isM), "openai"],
     ];
     if (process.env.ENABLE_DEMO_AGENTS === "true") {
       jobs.push([Promise.resolve(mockAntiGravity(stack)), "antigravity"]);
@@ -966,6 +999,30 @@ export class AIOrchestrator {
     for (const [result, agent, durationMs] of mapped) {
       if (result.status === "fulfilled") {
         const output = result.value;
+        // M (M-3c): the agent answered that no routine change is right. A
+        // valid answer, kept as a suggestion with no files: never ranked,
+        // never committed, its reason and its needed list shown.
+        if (isM && isDeclinedReply(output)) {
+          const model = agent === "claude" ? this.claudeModel : agent === "openai" ? this.openaiModel : null;
+          suggestions.push({
+            agent,
+            files: [],
+            valid: false,
+            stats: statsFor([]),
+            explanation: scrubMClaims(output.explanation.trim() || DECLINE_NO_REASON),
+            language: "mumps",
+            model,
+            mNeeded: parseNeeded(output.needed),
+            mDeclined: true,
+          });
+          onEvent?.({
+            agent: timelineAgent(agent),
+            type: "stage.completed",
+            data: { stage: "generate", model: model ?? undefined, outcome: "declined" },
+            durationMs,
+          });
+          continue;
+        }
         // Resolve the model's operations into a change set: create files carry
         // content; edits are applied against current source. With a plan, files
         // outside it are flagged as deviations (§2.4).
@@ -981,7 +1038,7 @@ export class AIOrchestrator {
         // as advice for the reviewer. Never for any other stack.
         const { files, valid } =
           isM && applyContext?.m
-            ? await applyMRules(resolved.files, fileReader, applyContext.m)
+            ? await applyMRules(resolved.files, fileReader, { ...applyContext.m, planned: planPaths ?? null })
                 .then((r) => applyStandardsChecks(stack, r.files, fileReader, applyContext.m?.owned ?? null, logger).then((c) => ({ ...c, valid: r.valid && c.valid })))
                 .then((r) => ({
                   files: r.files,
@@ -1031,12 +1088,14 @@ export class AIOrchestrator {
       } else {
         const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
         logger.error({ agent, err: result.reason }, `${agent} produced no suggestion`);
-        failures.push({ agent, code: classifyAgentFailure(result.reason), message: message.slice(0, 500) });
+        // Safe facts about the failure (M-3c): codes and counts, never text.
+        const detail = failureDetailOf(result.reason);
+        failures.push({ agent, code: classifyAgentFailure(result.reason), message: message.slice(0, 500), ...(detail ? { detail } : {}) });
         // A code, never `message`: a provider error can quote the prompt back.
         onEvent?.({
           agent: timelineAgent(agent),
           type: "stage.failed",
-          data: { stage: "generate", reason: "model_error" },
+          data: { stage: "generate", reason: "model_error", ...detail },
           durationMs,
         });
       }
@@ -1045,9 +1104,10 @@ export class AIOrchestrator {
     return { suggestions, failures };
   }
 
-  private async callClaude(prompt: string, system: string = OUTPUT_CONTRACT): Promise<ModelOutput> {
+  private async callClaude(prompt: string, system: string = OUTPUT_CONTRACT, m = false): Promise<ModelOutput> {
     await this.models();
     const client = new Anthropic({ apiKey: this.anthropicApiKey });
+    const requestChars = system.length + prompt.length;
     const message = await client.messages
       .create({
         model: this.claudeModel,
@@ -1056,21 +1116,40 @@ export class AIOrchestrator {
         system,
         messages: [{ role: "user", content: prompt }],
       })
+      .catch((err) => {
+        throw attachDetail(err, { requestChars });
+      })
       .catch(onModelError(this.claudeModel));
     throwIfDeclined(message);
+    // Safe facts for a failure below (M-3c): sizes and the stop reason only.
+    const block = message.content.find((b) => b.type === "text");
+    const text = block && block.type === "text" ? block.text : "";
+    const facts: FailureDetail = {
+      requestChars,
+      inputTokens: message.usage?.input_tokens,
+      outputTokens: message.usage?.output_tokens,
+      replyChars: text.length,
+      stopReason: message.stop_reason ?? undefined,
+    };
 
     // A truncated reply is unparseable JSON, and "invalid JSON" is a useless
     // thing to read in a log when the real cause is a change too large for the
     // token ceiling. Say which it was.
     if (message.stop_reason === "max_tokens") {
-      throw new Error(
-        `Claude's reply hit the ${16384}-token ceiling and was cut off mid-JSON. The change is probably too large for one response; plan fewer files.`,
+      throw attachDetail(
+        new Error(
+          `Claude's reply hit the ${16384}-token ceiling and was cut off mid-JSON. The change is probably too large for one response; plan fewer files.`,
+        ),
+        { ...facts, parseKind: "cut_off" },
       );
     }
 
-    const block = message.content.find((b) => b.type === "text");
-    if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
-    return ModelOutputSchema.parse(extractJson<unknown>(block.text));
+    if (!block || block.type !== "text") throw attachDetail(new Error("Claude returned non-text block"), { ...facts, parseKind: "empty" });
+    try {
+      return parseGenerationReply(text, m);
+    } catch (err) {
+      throw attachDetail(err, { ...facts, parseKind: parseKindOf(text, message.stop_reason, err) });
+    }
   }
 
   /**
@@ -1187,9 +1266,10 @@ export class AIOrchestrator {
     }
   }
 
-  private async callOpenAI(prompt: string, system: string = OUTPUT_CONTRACT): Promise<ModelOutput> {
+  private async callOpenAI(prompt: string, system: string = OUTPUT_CONTRACT, m = false): Promise<ModelOutput> {
     await this.models();
     const client = new OpenAI({ apiKey: this.openaiApiKey });
+    const requestChars = system.length + prompt.length;
     const response = await client.chat.completions.create({
       model: this.openaiModel,
       response_format: { type: "json_object" },
@@ -1197,11 +1277,27 @@ export class AIOrchestrator {
         { role: "system", content: system },
         { role: "user", content: prompt },
       ],
+    }).catch((err) => {
+      throw attachDetail(err, { requestChars });
     }).catch(onModelError(this.openaiModel));
     throwIfDeclined(response);
 
-    const text = response.choices[0]?.message?.content ?? "{}";
-    return ModelOutputSchema.parse(extractJson<unknown>(text));
+    const reply = response.choices[0]?.message?.content ?? "";
+    const text = reply || "{}";
+    try {
+      return parseGenerationReply(text, m);
+    } catch (err) {
+      // Safe facts (M-3c): sizes and the finish reason only, never the reply.
+      const finish = response.choices[0]?.finish_reason ?? undefined;
+      throw attachDetail(err, {
+        requestChars,
+        inputTokens: response.usage?.prompt_tokens,
+        outputTokens: response.usage?.completion_tokens,
+        replyChars: reply.length,
+        stopReason: finish,
+        parseKind: parseKindOf(reply, finish, err),
+      });
+    }
   }
 }
 
@@ -1366,7 +1462,8 @@ export class SynthesisEngine {
           .catch(onModelError(rankingModel));
         const block = message.content.find((b) => b.type === "text");
         if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
-        const pair = ScorePairSchema.parse(extractJson(block.text));
+        // M (M-3c): the reply may carry text around the JSON.
+        const pair = ScorePairSchema.parse(isMProfile(stack) ? extractJsonLenient(block.text) : extractJson(block.text));
 
         const breakdowns = [pair.suggestionA, pair.suggestionB];
         const result: CodeSuggestion[] = suggestions.map((s, i) => {
@@ -1404,11 +1501,27 @@ export class SynthesisEngine {
           max_tokens: 8192,
           messages: [{ role: "user", content: synthesisPrompt }],
         })
+        .catch((err) => {
+          throw attachDetail(err, { requestChars: synthesisPrompt.length });
+        })
         .catch(onModelError(rankingModel));
       const block = message.content.find((b) => b.type === "text");
-      if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
-      scored = extractJson<ScoredEntry[]>(block.text);
-      if (!Array.isArray(scored)) throw new SyntaxError("Ranking reply was not a JSON array");
+      const text = block && block.type === "text" ? block.text : "";
+      // Safe facts for a failure (M-3c): sizes and the stop reason only.
+      const facts: FailureDetail = {
+        requestChars: synthesisPrompt.length,
+        inputTokens: message.usage?.input_tokens,
+        outputTokens: message.usage?.output_tokens,
+        replyChars: text.length,
+        stopReason: message.stop_reason ?? undefined,
+      };
+      try {
+        if (!block || block.type !== "text") throw new Error("Claude returned non-text block");
+        scored = isMProfile(stack) ? readMRanking(text, suggestions.length) : extractJson<ScoredEntry[]>(text);
+        if (!Array.isArray(scored)) throw new SyntaxError("Ranking reply was not a JSON array");
+      } catch (err) {
+        throw attachDetail(err, { ...facts, parseKind: parseKindOf(text, message.stop_reason, err) });
+      }
     } catch (err) {
       // Ranking failed: the suggestions go back UNSCORED, with no number, no
       // recommendation and no breakdown. This used to invent a rank position
@@ -1420,10 +1533,11 @@ export class SynthesisEngine {
       onEvent?.({
         agent: "synthesia",
         type: "stage.failed",
-        data: { stage: "rank", reason: code },
+        data: { stage: "rank", reason: code, ...failureDetailOf(err) },
         durationMs: Date.now() - rankStart,
       });
       const message = err instanceof Error ? err.message : String(err);
+      const detail = failureDetailOf(err);
       return {
         suggestions: suggestions.map((s) => ({
           ...s,
@@ -1432,7 +1546,7 @@ export class SynthesisEngine {
           scoreBreakdown: null,
           scoreNarrative: null,
         })),
-        failure: { agent: RANK_FAILURE_AGENT, code, message: message.slice(0, 500) },
+        failure: { agent: RANK_FAILURE_AGENT, code, message: message.slice(0, 500), ...(detail ? { detail } : {}) },
       };
     }
 
@@ -1447,6 +1561,25 @@ export class SynthesisEngine {
     assignRecommendation(result);
     return { suggestions: result, failure: null };
   }
+}
+
+/**
+ * An M ranking reply (M-3c): the JSON array asked for, read leniently. A
+ * single object answering for a single candidate is that candidate's entry,
+ * and `{ "suggestions": [...] }` is its list. Anything else is not an array
+ * and fails as a format error, as before.
+ */
+export function readMRanking(text: string, count: number): ScoredEntry[] {
+  const v = extractJsonLenient(text);
+  if (Array.isArray(v)) return v as ScoredEntry[];
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    for (const key of ["suggestions", "scores", "results", "rankings"]) {
+      if (Array.isArray(o[key])) return o[key] as ScoredEntry[];
+    }
+    if (count === 1 && typeof o.score === "number") return [o as unknown as ScoredEntry];
+  }
+  return v as ScoredEntry[];
 }
 
 export function buildScoreAnalysisPrompt(

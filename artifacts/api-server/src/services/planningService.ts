@@ -17,6 +17,11 @@ import { readablePaths } from "../../../../shared/types/neverReadLists.js";
 import { neverReadPath } from "../../../../shared/types/neverRead.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
 import { M_PLANNER_OUTPUT, M_PLANNER_PERSONA, M_PLANNER_RULES, describeMStack } from "./mGen/promptText.js";
+import { attachDetail, failureDetailOf, parseKindOf, type FailureDetail } from "./failureDetail.js";
+import { extractJsonLenient } from "./jsonReply.js";
+import { parseNeeded } from "./mGen/needed.js";
+import { scrubMClaims } from "./mGen/claims.js";
+import type { MNeededItem } from "../../../../shared/types/codeSuggestion.js";
 
 const CANDIDATE_CAP = 25;
 const FILE_CAP = 10; // §1.3 — never plan more than 10 files
@@ -386,6 +391,41 @@ export const ChangePlanSchema = z.object({
   notes: z.string().optional(),
 });
 
+/**
+ * An M plan (M-3c): the same files, or none with `decline` saying why and
+ * `needed` saying what is needed instead. The M planner was told before M-3c
+ * to give its reason in `notes`, so an empty list with notes is a decline
+ * too. An empty list with no reason at all is not: it fails as before.
+ */
+export const MChangePlanSchema = z.union([
+  ChangePlanSchema,
+  z
+    .object({
+      files: z.array(PlannedFileSchema).max(0).default([]),
+      decline: z.string().trim().optional(),
+      needed: z.unknown().optional(),
+      notes: z.string().trim().optional(),
+    })
+    .refine((o) => Boolean(o.decline || o.notes), { message: "An empty plan needs a reason." }),
+]);
+
+/** The planner's decline (M-3c): its reason and what is needed, both model text. */
+export interface PlanDecline {
+  reason: string;
+  needed: MNeededItem[];
+}
+
+/** Read one planner reply. Every stack but M reads exactly as before. */
+export function parsePlannerReply(text: string, m: boolean): { plan: ChangePlan } | { decline: PlanDecline } {
+  if (!m) return { plan: ChangePlanSchema.parse(extractJson<unknown>(text)) };
+  const parsed = MChangePlanSchema.parse(extractJsonLenient(text));
+  if (parsed.files.length === 0) {
+    const reason = ("decline" in parsed && parsed.decline) || parsed.notes || "";
+    return { decline: { reason: scrubMClaims(reason.slice(0, 600)), needed: parseNeeded("needed" in parsed ? parsed.needed : undefined) } };
+  }
+  return { plan: { files: parsed.files, notes: parsed.notes } };
+}
+
 interface PlannerContext {
   workItem: { title: string; description?: string | null; acceptanceCriteria?: string[] };
   stack: StackProfile;
@@ -480,11 +520,19 @@ Respond with ONLY a JSON object, no prose, no markdown fences:
 
 interface PlannerResult {
   plan: ChangePlan | null;
-  status: "ready" | "failed";
+  status: "ready" | "failed" | "declined";
   error: string | null;
   inputTokens: number;
   outputTokens: number;
+  /** Safe facts about the last failed attempt (M-3c), or absent. */
+  detail?: FailureDetail;
+  /** M only (M-3c): the planner found no routine change right. */
+  decline?: PlanDecline;
 }
+
+/** The planner's output limit. M plans read a 30,000-token catalog, so they get more room (M-3c). */
+export const PLANNER_MAX_TOKENS = 2048;
+export const M_PLANNER_MAX_TOKENS = 4096;
 
 function extractJson<T>(raw: string): T {
   const stripped = raw.replace(/^```(?:json)?\s*/m, "").replace(/\s*```$/m, "").trim();
@@ -492,7 +540,7 @@ function extractJson<T>(raw: string): T {
 }
 
 /** One planner call with validation; retries once with feedback, then fails. */
-async function callPlanner(
+export async function callPlanner(
   ctx: PlannerContext,
   treeSet: Set<string>,
   apiKey: string | undefined,
@@ -503,26 +551,50 @@ async function callPlanner(
   let outputTokens = 0;
   let feedback: string | null = null;
 
+  const m = isMProfile(ctx.stack);
+  let detail: FailureDetail | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let parsed: ChangePlan;
     try {
+      const prompt = buildPlannerPrompt(ctx, feedback);
       const message = await client.messages
         .create({
           model,
           ...thinkingOffFor(model),
-          max_tokens: 2048,
-          messages: [{ role: "user", content: buildPlannerPrompt(ctx, feedback) }],
+          max_tokens: m ? M_PLANNER_MAX_TOKENS : PLANNER_MAX_TOKENS,
+          messages: [{ role: "user", content: prompt }],
+        })
+        .catch((err) => {
+          throw attachDetail(err, { requestChars: prompt.length });
         })
         .catch(onModelError(model));
       inputTokens += message.usage?.input_tokens ?? 0;
       outputTokens += message.usage?.output_tokens ?? 0;
       const block = message.content.find((b) => b.type === "text");
-      if (!block || block.type !== "text") throw new Error("non-text block");
-      parsed = ChangePlanSchema.parse(extractJson<unknown>(block.text));
+      const text = block && block.type === "text" ? block.text : "";
+      try {
+        if (!block || block.type !== "text") throw new Error("non-text block");
+        const reply = parsePlannerReply(text, m);
+        if ("decline" in reply) {
+          return { plan: null, status: "declined", error: null, inputTokens, outputTokens, decline: reply.decline };
+        }
+        parsed = reply.plan;
+      } catch (err) {
+        // Safe facts (M-3c): sizes and the stop reason, never the reply.
+        throw attachDetail(err, {
+          requestChars: prompt.length,
+          inputTokens: message.usage?.input_tokens,
+          outputTokens: message.usage?.output_tokens,
+          replyChars: text.length,
+          stopReason: message.stop_reason ?? undefined,
+          parseKind: parseKindOf(text, message.stop_reason, err),
+        });
+      }
     } catch (err) {
+      detail = failureDetailOf(err);
       feedback = "The previous response was not valid JSON matching the schema.";
-      logger.warn({ attempt, err }, "Planner parse failed");
-      if (attempt === 1) return { plan: null, status: "failed", error: "The plan could not be parsed.", inputTokens, outputTokens };
+      logger.warn({ attempt, err, detail }, "Planner parse failed");
+      if (attempt === 1) return { plan: null, status: "failed", error: "The plan could not be parsed.", inputTokens, outputTokens, detail };
       continue;
     }
 
@@ -609,6 +681,10 @@ export interface PlanningSummary {
   /** Confidence gate (Phase 4). Null when the plan is not `ready` (nothing to score). */
   confidenceScore: number | null;
   confidenceSignals: ConfidenceSignals | null;
+  /** Safe facts about a failed plan (M-3c), or absent. */
+  detail?: FailureDetail;
+  /** M only (M-3c): the planner found no routine change right. */
+  decline?: PlanDecline;
 }
 
 /**
@@ -714,7 +790,8 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
         candidateFiles: candidates,
         confidenceScore: confidenceScore != null ? String(confidenceScore) : null,
         confidenceSignals,
-        notes: result.plan?.notes ?? null,
+        // A declined M plan (M-3c) keeps the planner's reason as its notes.
+        notes: result.decline ? result.decline.reason : (result.plan?.notes ?? null),
         retrievalMode,
         graphBuiltAt: planGraphBuiltAt,
         graphAgeHours,
@@ -768,7 +845,7 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
       audit.log({
         userId,
         teamId,
-        action: "plan.failed",
+        action: result.status === "declined" ? "plan.declined" : "plan.failed",
         entityType: "change_plan",
         entityId: planRow?.id,
         metadata: { runId, revision: 1, error: result.error, retrievalMode, retrievalMs },
@@ -788,6 +865,8 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
       graphAgeHours,
       confidenceScore,
       confidenceSignals,
+      ...(result.detail ? { detail: result.detail } : {}),
+      ...(result.decline ? { decline: result.decline } : {}),
     };
   } catch (err) {
     logger.error({ runId, err }, "Persisting change plan failed");
@@ -804,6 +883,8 @@ export async function runPlanning(input: PlanningInput): Promise<PlanningSummary
       graphAgeHours,
       confidenceScore,
       confidenceSignals,
+      ...(result.detail ? { detail: result.detail } : {}),
+      ...(result.decline ? { decline: result.decline } : {}),
     };
   }
 }

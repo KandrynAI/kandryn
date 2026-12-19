@@ -50,6 +50,7 @@ import {
   createPlanRevision,
   type RevisionFileInput,
   type PlanningSummary,
+  type PlanDecline,
 } from "./planningService.js";
 import { describeStack } from "./stackPromptBuilder.js";
 import type { GraphifyGraph } from "../../../../shared/types/graphifyGraph.js";
@@ -76,6 +77,8 @@ import { buildStyleGuideBlock, decideInjection, mergeUiStyleManifest } from "./u
 import { loadProfileForRun, markStaleIfStyling } from "./uiStyleService.js";
 import type { StackProfile } from "../stack/detector.js";
 import { createRunEmitter, NULL_EMITTER, type RunEventEmitter } from "./runEvents.js";
+import { mIndexRefusal } from "./mGen/indexReady.js";
+import { declineRunbook, type DeclineEntry } from "./mGen/decline.js";
 import { failureReason } from "./runEventCore.js";
 import { logger } from "../lib/logger.js";
 import { readableGraph } from "../../../../shared/types/neverReadLists.js";
@@ -488,6 +491,63 @@ async function generateAndPersistSuggestions(params: {
 }
 
 /**
+ * Finish an M run with no code change proposed (M-3c): a valid result, not a
+ * failure. A planner decline is stored as one suggestion with no files (the
+ * planner's call is a Claude one), so the page reads every decline the same
+ * way; an agent's decline is already stored by generateAndPersistSuggestions.
+ * The runbook is written here from the reasons and the needed list, with no
+ * model call, and there is nothing to commit.
+ */
+async function finishDeclinedRun(params: {
+  runId: number;
+  emit: RunEventEmitter["emit"];
+  runStart: number;
+  usedGraphContext?: boolean;
+  plannerDecline?: PlanDecline;
+  agentDeclines?: CodeSuggestion[];
+}): Promise<void> {
+  const { runId, emit } = params;
+  const entries: DeclineEntry[] = [];
+  if (params.plannerDecline) {
+    await db.insert(suggestionsTable).values({
+      runId,
+      agent: "claude",
+      model: null,
+      explanation: params.plannerDecline.reason,
+      language: "mumps",
+      score: null,
+      recommendation: null,
+      mNeeded: params.plannerDecline.needed,
+    });
+    entries.push({ who: "Planner", ...params.plannerDecline });
+  }
+  for (const s of params.agentDeclines ?? []) {
+    entries.push({ who: agentDisplayName(s.agent), reason: s.explanation, needed: s.mNeeded ?? [] });
+  }
+  await db
+    .update(runsTable)
+    .set({
+      status: "succeeded",
+      finishedAt: new Date(),
+      ...(params.usedGraphContext !== undefined ? { usedGraphContext: params.usedGraphContext } : {}),
+      runbook: declineRunbook(entries),
+      runbookStatus: "done",
+    })
+    .where(eq(runsTable.id, runId));
+  emit({
+    agent: "system",
+    type: "run.completed",
+    data: { suggestions: 0, committed: false, declined: true },
+    durationMs: Date.now() - params.runStart,
+  });
+}
+
+/** How the run page names an agent. */
+function agentDisplayName(agent: string): string {
+  return agent === "claude" || agent === "antigravity" ? "Raptia" : agent === "openai" || agent === "copilot" ? "Fovea" : "Agent";
+}
+
+/**
  * Execute a run end-to-end (spec §5.1). Shared by manual (inline) and scheduled
  * (dispatcher) paths. Everything is scoped to run.userId — the dispatcher has no
  * request user. Persists suggestions; optionally auto-commits the top one.
@@ -553,6 +613,12 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile, "generation");
     if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
+    // An M run needs its routine index built (M-3c), the backstop behind the
+    // route for a scheduled or queued run. Refused before any model call.
+    if (isMProfile(stack)) {
+      const indexRefusal = await mIndexRefusal(repo);
+      if (indexRefusal) throw new RunError(describeFailure(indexRefusal).sentence, 409);
+    }
     // M generation (M-3a): the index lookups, release settings and owned
     // packages a change to M routines is checked against. Null elsewhere.
     const mRun = isMProfile(stack) ? await mApplyContextFor(repo, run.projectId) : null;
@@ -621,12 +687,15 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       usedGraphContext = ctx.usedGraph;
       contextTruncated = ctx.truncated;
       contextFilesRead = ctx.filesRead;
+      const usedIndex = Boolean(foundRoutines && foundRoutines.length > 0);
       emit({
         agent: "system",
         type: "context.read",
         data: {
-          kind: "repo_graph",
-          retrievalMode: foundRoutines && foundRoutines.length > 0 ? "code_index" : ctx.usedGraph ? "graph" : "keyword",
+          // An M run consults the routine index, never a graph (M-3c), even
+          // when the index found nothing and files were read by keyword.
+          kind: isMProfile(stack) ? "routine_index" : "repo_graph",
+          retrievalMode: usedIndex ? "code_index" : ctx.usedGraph ? "graph" : "keyword",
         },
       });
     } catch (e) {
@@ -647,7 +716,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         agent: "system",
         type: "context.read",
         status: "failed",
-        data: { kind: "repo_graph", retrievalMode: "unavailable" },
+        data: { kind: isMProfile(stack) ? "routine_index" : "repo_graph", retrievalMode: "unavailable" },
       });
       const refusal = gitWriteRefusal(creds, repo.provider, creds.actorIsAdmin);
       throw new RunError(
@@ -806,7 +875,7 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           codeIndexCandidates: foundRoutines ? candidatesFromFinder(foundRoutines) : null,
           routineCatalog: plannerCatalogBlock(routineLookup),
         });
-        logger.info({ runId, ...planSummary, plan: undefined }, "Change plan produced");
+        logger.info({ runId, ...planSummary, plan: undefined, decline: planSummary.decline ? { needed: planSummary.decline.needed.length } : undefined }, "Change plan produced");
 
         // One event per planned file: the index, the op and the path. Never
         // `rationale`, which is the model's own prose about why.
@@ -820,11 +889,13 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
         });
         emit({
           agent: "system",
-          type: planSummary.status === "ready" ? "stage.completed" : "stage.failed",
+          type: planSummary.status === "ready" || planSummary.status === "declined" ? "stage.completed" : "stage.failed",
           data:
             planSummary.status === "ready"
               ? { stage: "plan", model: undefined }
-              : { stage: "plan", reason: planSummary.status },
+              : planSummary.status === "declined"
+                ? { stage: "plan", outcome: "declined" }
+                : { stage: "plan", reason: planSummary.status, ...planSummary.detail },
           durationMs: Date.now() - planStart,
         });
 
@@ -908,6 +979,24 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
       return;
     }
 
+    // M (M-3c): no plan, no generation. The planner found no routine change
+    // right: the run finishes as "No code change proposed". The planner failed
+    // (or could not run): the run stops here, and the page offers Re-run and
+    // Edit plan. The generators never run without a plan on M.
+    if (isMProfile(stack)) {
+      if (planSummary?.decline && !opts?.reusePlan) {
+        await finishDeclinedRun({
+          runId,
+          emit,
+          runStart,
+          usedGraphContext,
+          plannerDecline: planSummary.decline,
+        });
+        return;
+      }
+      if (!planInput) throw new RunError(describeFailure("m_plan_failed").sentence, 422);
+    }
+
     // UI style guide (0042): decided AFTER planning, because the plan's file
     // list is what says whether this change touches the interface at all.
     const styleGuide = await resolveStyleGuide({
@@ -970,6 +1059,13 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
           ? `No agent produced a suggestion.\n\n${failures.map((f) => `${f.agent}: ${f.code}`).join("\n")}`
           : "No agent produced a suggestion.",
       );
+    }
+
+    // M (M-3c): no candidate proposes a change that applies, and at least one
+    // agent declined. A valid result: "No code change proposed".
+    if (isMProfile(stack) && validRaw.length === 0 && raw.some((s) => s.mDeclined)) {
+      await finishDeclinedRun({ runId, emit, runStart, usedGraphContext, agentDeclines: raw.filter((s) => s.mDeclined) });
+      return;
     }
 
     // Both agents produced changes that could not be applied — fail the run with
@@ -1348,6 +1444,12 @@ export async function commitFromSuggestion(
   const repo = await getRunRepository(run);
   if (!repo) throw new RunError("No repository is connected to this run's project.", 422);
   if (!repo.url) throw new RunError("Repository needs reconfiguration — set a valid repository URL and try again.", 400);
+  // M (M-3c): a candidate ranking never scored is never committed. Decided
+  // from the stored row, so a direct request is refused like the page.
+  if (isMProfile(repo.stackProfile) && sug.score == null) {
+    const failure = describeFailure("m_not_scored");
+    throw new RunError(failure.sentence, 409, failure);
+  }
 
   const creds = await resolveProjectCredential(
     await credentialProjectForRun(run),
@@ -1508,6 +1610,11 @@ async function regenerateFromPlan(
     const mRefusal = await mGenerationRefusal(run.projectId, repo.stackProfile, "generation");
     if (mRefusal) throw new ConnectionMissingError(mRefusal);
     const stack = repo.stackProfile as StackProfile;
+    // The routine index (M-3c), as in executeRun.
+    if (isMProfile(stack)) {
+      const indexRefusal = await mIndexRefusal(repo);
+      if (indexRefusal) throw new RunError(describeFailure(indexRefusal).sentence, 409);
+    }
     // M generation (M-3a): the index lookups, release settings and owned
     // packages a change to M routines is checked against. Null elsewhere.
     const mRun = isMProfile(stack) ? await mApplyContextFor(repo, run.projectId) : null;
@@ -1586,6 +1693,11 @@ async function regenerateFromPlan(
       fileList: await repoPathBlock(runId, loadTree, plan.files.map((f) => f.path), workItem.title, []),
     });
 
+    // M (M-3c): every agent that answered declined or did not apply, and one declined.
+    if (isMProfile(stack) && validRaw.length === 0 && raw.some((s) => s.mDeclined)) {
+      await finishDeclinedRun({ runId, emit, runStart, agentDeclines: raw.filter((s) => s.mDeclined) });
+      return;
+    }
     if (raw.length > 0 && validRaw.length === 0) {
       const reasons = raw
         .flatMap((s) => s.files.filter((f) => f.applyStatus === "failed").map((f) => f.applyError))

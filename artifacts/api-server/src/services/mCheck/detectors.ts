@@ -98,6 +98,36 @@ const totalChars = (ctx: SideText) => ctx.lines.reduce((n, l) => n + l.length + 
 /** Characters of code: the total less comments and line ends. */
 const codeChars = (ctx: SideText) => totalChars(ctx) - ctx.lines.length - commentChars(ctx);
 
+/** `^TMP` or `^UTILITY` keyed by the job: `^TMP($J,...)` or `^TMP("NAME",$J,...)`. */
+const JOB_KEYED = /^\^(TMP|UTILITY)\((?:"[^"]*",)?\$J(?:OB)?\b/i;
+
+/** The globals one argument names, each with the text from its caret on. */
+function globalsIn(arg: string): string[] {
+  const out: string[] = [];
+  let inStr = false;
+  for (let i = 0; i < arg.length; i++) {
+    const c = arg[i];
+    if (c === '"') inStr = !inStr;
+    else if (!inStr && c === "^" && /[%A-Za-z]/.test(arg[i + 1] ?? "")) out.push(arg.slice(i));
+  }
+  return out;
+}
+
+/** A SET, MERGE or KILL that writes a global which is not job-keyed scratch storage. */
+function writesGlobal(cmd: Command): boolean {
+  if (cmd.name !== "SET" && cmd.name !== "MERGE" && cmd.name !== "KILL") return false;
+  for (const raw of argsOf(cmd)) {
+    let target = raw;
+    if (cmd.name !== "KILL") {
+      const eq = indexOfTopLevel(raw, "=");
+      if (eq === -1) continue;
+      target = raw.slice(0, eq);
+    } else if (target.startsWith("(")) continue; // exclusive KILL: locals only
+    if (globalsIn(target).some((g) => !JOB_KEYED.test(g))) return true;
+  }
+  return false;
+}
+
 export const DETECTORS: Readonly<Record<string, Detector>> = {
   line1_form: (ctx) => {
     const p = ctx.parsed[0];
@@ -219,6 +249,24 @@ export const DETECTORS: Readonly<Record<string, Detector>> = {
 
   extended_reference: (ctx) =>
     linesWhere(ctx, (cmd) => [cmd.postcond, cmd.args].some((s) => s !== null && tokenize(s).some((t) => t.t === "caret" && t.extended))),
+
+  // M-3c: only lines the change brought in (a line of the same text before is not new).
+  global_direct_write: (ctx) => {
+    if (ctx.before === null) return [];
+    const was = new Map<string, number>();
+    for (const l of ctx.before.lines) was.set(l, (was.get(l) ?? 0) + 1);
+    const out: number[] = [];
+    for (let i = 0; i < ctx.parsed.length; i++) {
+      const text = ctx.lines[i];
+      const left = was.get(text) ?? 0;
+      if (left > 0) {
+        was.set(text, left - 1);
+        continue;
+      }
+      if (ctx.parsed[i].commands.some(writesGlobal)) out.push(i + 1);
+    }
+    return out;
+  },
 
   set_percent_global: (ctx) =>
     linesWhere(ctx, (cmd) =>
