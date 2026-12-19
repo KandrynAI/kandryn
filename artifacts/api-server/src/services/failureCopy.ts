@@ -191,6 +191,9 @@ export type FailureCode =
   | "vista_release_invalid"
   // The M standards checks (M-4) could not run on a routine. Advice only.
   | "m_check_not_run"
+  // Which packages an M run touches (M-3d). Information only.
+  | "m_packages_unknown"
+  | "m_package_outside_plan"
   // The M routine index (M-2a). Stored in code_index_builds.error_code.
   | "code_index_failed"
   | "code_index_tree_unreadable"
@@ -728,6 +731,14 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   m_index_partial: {
     sentence: "The routine index for this repository is incomplete, so an M run cannot start.",
     action: "A workspace admin can rebuild the index on the repository page.",
+  },
+  m_packages_unknown: {
+    sentence: "The packages this change touches could not be worked out, because the routine index is not available.",
+    action: "Read the routine names in the plan and the changes, or rebuild the routine index from the repository page.",
+  },
+  m_package_outside_plan: {
+    sentence: "This candidate changed a routine in a package the plan did not name.",
+    action: "Check that change against the plan before you commit it.",
   },
   m_check_not_run: {
     sentence: "Kandryn's text checks could not run on this routine.",

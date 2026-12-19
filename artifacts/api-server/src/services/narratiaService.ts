@@ -47,7 +47,7 @@ export interface NarratiaInput {
    * and never by the model, and any sentence calling the change compliant,
    * correct or safe is removed.
    */
-  m?: { manualSteps: string[]; personChecks: string[]; beforeInstall?: string[] };
+  m?: { manualSteps: string[]; personChecks: string[]; beforeInstall?: string[]; packages?: string[] };
 }
 
 const MAX_CHARS_PER_FILE = 3500;
@@ -212,6 +212,19 @@ export function mRunbookAppendix(m: { manualSteps: string[]; personChecks: strin
   return `${before}## Manual steps (needed, not made by Kandryn)\n${steps}\n\n## Checks only a person can do for this M change\n${checks}\n\n${M_EARLY_ACCESS}`;
 }
 
+/**
+ * The packages a change touches (M-3d), near the top of an M runbook: after
+ * the title line when the runbook opens with one, else first. Server-written
+ * plain text, never the model's.
+ */
+export function withPackagesAtTop(markdown: string, lines: string[]): string {
+  if (lines.length === 0) return markdown;
+  const block = lines.join("\n");
+  const m = /^# [^\n]*\n/.exec(markdown);
+  if (!m) return `${block}\n\n${markdown}`;
+  return `${m[0]}\n${block}\n${markdown.slice(m[0].length)}`;
+}
+
 function parseMarkdownSections(markdown: string): RunbookSection[] {
   const lines = markdown.split("\n");
   const sections: RunbookSection[] = [];
@@ -258,7 +271,8 @@ export async function runNarratia(
     .trim();
   // M (M-3a): the model's text loses any claim that the change is compliant,
   // correct or safe, and the server adds the manual steps and person checks.
-  const markdown = input.m && written ? `${scrubMClaims(written)}\n\n${mRunbookAppendix(input.m)}` : written;
+  const markdown =
+    input.m && written ? withPackagesAtTop(`${scrubMClaims(written)}\n\n${mRunbookAppendix(input.m)}`, input.m.packages ?? []) : written;
 
   if (!written || written.length < 100) {
     throw new Error("Narratia returned an empty or too-short runbook.");

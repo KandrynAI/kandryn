@@ -38,12 +38,14 @@ export function mergedNeeded(entries: DeclineEntry[]): MNeededItem[] {
 }
 
 /** The runbook a declined run carries, written by Kandryn with no model call. */
-export function declineRunbook(entries: DeclineEntry[]): string {
+export function declineRunbook(entries: DeclineEntry[], packageLines: string[] = []): string {
   const lines = [
     `# ${NO_CHANGE_HEADING}`,
     "",
     "Kandryn proposed no routine change for this work item, so there is nothing to commit or install.",
     "",
+    // M-3d: the packages the planner looked at, from the routine index.
+    ...(packageLines.length > 0 ? [...packageLines, ""] : []),
     "## Why",
     ...entries.map((e) => `- ${e.who}: ${e.reason}`),
     "",
