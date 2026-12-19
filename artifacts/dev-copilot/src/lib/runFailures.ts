@@ -231,3 +231,16 @@ export function pathMovedNote(file: { pathRepairCopy?: { moved?: unknown } | nul
   const moved = file.pathRepairCopy?.moved;
   return typeof moved === "string" && moved ? moved : null;
 }
+
+/* ------------------------------------------------------ the same change (M-3e) */
+
+export const SAME_CHANGE_TEXT = "Both candidates made the same change";
+
+/**
+ * What stands where the confidence figure would: the figure, or, when the
+ * candidates made the same change and it was scored once, that sentence.
+ */
+export function confidenceFigure(b: { confidence: number; sameChange?: boolean }): { kind: "figure"; text: string } | { kind: "same"; text: string } {
+  if (b.sameChange) return { kind: "same", text: SAME_CHANGE_TEXT };
+  return { kind: "figure", text: `${Math.round(b.confidence)}%` };
+}

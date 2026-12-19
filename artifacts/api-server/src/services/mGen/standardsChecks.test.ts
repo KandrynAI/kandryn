@@ -112,9 +112,10 @@ test("every state is handled: could not run (with a reference), not run, no rout
   assert.equal(view.notCheckedCopy?.sentence, "Kandryn's text checks could not run on this routine.");
   // A stored candidate from before M-4.
   assert.equal(mStandardsView([file("edit", PATH, withBad)]).state, "not_run");
-  // A candidate with no routine that applied.
+  // A candidate with no routine that applied: its own state, and the page hides the section (M-3e).
   const none = mStandardsView([{ ...file("edit", PATH, ""), applyStatus: "failed" } as SuggestionFile]);
-  assert.equal(none.state, "not_run");
+  assert.equal(none.state, "no_routine");
+  assert.equal(mStandardsView([]).state, "no_routine");
   assert.equal(none.summary, "No routine in this candidate was checked.");
   // A new routine: everything is new in this change.
   const created = await applyStandardsChecks(M_STACK, [file("create", "Packages/Sample/Routines/ZZXNEW.m", withBad.replace(/ZZXDEMO/g, "ZZXNEW"))], reader({}), OWNED, log);

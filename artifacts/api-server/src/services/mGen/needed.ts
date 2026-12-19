@@ -9,7 +9,19 @@ import type { MNeededItem } from "../../../../../shared/types/codeSuggestion.js"
 import { M_NEEDED_KINDS, M_NEEDED_LABELS, type MNeededKind } from "./promptText.js";
 
 export const NEEDED_MAX = 20;
-export const NEEDED_TEXT_MAX = 240;
+/**
+ * Characters kept of one item (M-3e: was 240, cut mid-word). The run page
+ * shortens a long item at a word and points to the report, which has it all.
+ */
+export const NEEDED_TEXT_MAX = 2000;
+
+/** Text cut to `max` characters at a word boundary, never inside a word. */
+export function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max + 1);
+  const space = head.lastIndexOf(" ");
+  return (space > 0 ? head.slice(0, space) : text.slice(0, max)).trimEnd();
+}
 
 const KIND_ALIASES: Record<string, MNeededKind> = {
   option: "option",
@@ -42,7 +54,9 @@ export function parseNeeded(raw: unknown): MNeededItem[] {
     const key = typeof o.kind === "string" ? o.kind.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
     const kind = KIND_ALIASES[key];
     if (!kind || typeof o.text !== "string") continue;
-    const text = o.text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, NEEDED_TEXT_MAX).trim();
+    const text0 = o.text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+    const kept = cutAtWord(text0, NEEDED_TEXT_MAX);
+    const text = kept;
     if (!text) continue;
     const dedupe = `${kind}:${text.toLowerCase()}`;
     if (seen.has(dedupe)) continue;

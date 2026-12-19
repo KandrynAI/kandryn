@@ -31,6 +31,7 @@ const { applyMRules } = await import("./postProcess.js");
 const { declineRunbook } = await import("./decline.js");
 const { mIndexRefusalFor } = await import("./indexReady.js");
 const { M_DECLINE_SENTENCE, M_OUTPUT_RULES, M_PLANNER_RULES } = await import("./promptText.js");
+const { computeFileDiff } = await import("../diffService.js");
 
 const M: StackProfile = { language: "m", backend: "vista", frontend: "none", database: "unknown", testFramework: "none", packageManager: "none" } as StackProfile;
 const TS: StackProfile = { language: "typescript", frontend: "react", backend: "nodejs", database: "postgresql", testFramework: "node:test", packageManager: "pnpm" };
@@ -178,10 +179,13 @@ test("first generator: an M reply cut off at the output limit says so", async ()
 
 // ------------------------------------------------------------------ ranking
 
+const M_BEFORE = "ZZXORD ;SAMPLE/AB - ORDERS ;01/02/2026\n ;;1.0;SAMPLE;;Jan 02, 2026\n Q\n";
+const M_AFTER = "ZZXORD ;SAMPLE/AB - ORDERS ;01/02/2026\n ;;1.0;SAMPLE;;Jan 02, 2026\nEN ;\n Q\n";
 function mSug(): CodeSuggestion {
   return {
     agent: "openai",
-    files: [{ seq: 0, op: "edit", filePath: "Packages/Sample/Routines/ZZXORD.m", content: "ZZXORD ;SAMPLE/AB - ORDERS ;01/02/2026\n ;;1.0;SAMPLE;;Jan 02, 2026\nEN ;\n Q\n", resolved: true, applyStatus: "applied", linesAdded: 1, linesRemoved: 0 }],
+    // The stored diff is what the scorer is shown of an edit (M-3e).
+    files: [{ seq: 0, op: "edit", filePath: "Packages/Sample/Routines/ZZXORD.m", content: M_AFTER, diff: computeFileDiff(M_BEFORE, M_AFTER).hunks, resolved: true, applyStatus: "applied", linesAdded: 1, linesRemoved: 0 }],
     valid: true,
     stats: { filesChanged: 1, added: 1, removed: 0 },
     explanation: "",

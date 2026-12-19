@@ -22,4 +22,7 @@ export interface ScoreBreakdown {
   recommendation: 'Recommended' | 'Alternative';
   confidence: number; // 0–100, how confident Synthesis is in its ranking
   confidenceReason: string; // one sentence on confidence level
+  // M-3e: the candidates made the same change and it was scored once. There is
+  // no confidence figure then; `confidence` is 0 and must not be shown.
+  sameChange?: boolean;
 }
