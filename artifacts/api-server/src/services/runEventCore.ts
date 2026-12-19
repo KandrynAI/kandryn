@@ -155,6 +155,10 @@ export const DATA_ALLOWLIST: Record<RunEventType, Readonly<Record<string, FieldK
   "plan.step": { index: "num", total: "num", op: "code", path: "path" },
   "file.write": {
     path: "path",
+    // The file's own name (M-3f): a path with a space (every VistA routine
+    // folder has one) is dropped by the `path` kind, and the line then read
+    // "a file". The name is checked by the same kind.
+    name: "path",
     action: "code",
     linesAdded: "num",
     linesRemoved: "num",
@@ -457,11 +461,16 @@ function template(type: RunEventType, d: Record<string, unknown>, durationMs: nu
     }
     case "file.write": {
       const action = s("action");
+      const where = s("path") ?? s("name") ?? "a file";
+      // A file that did not apply changed nothing, so it gets no line counts (M-3f).
+      if (s("applyStatus") === "failed") {
+        return `Could not ${action === "create" ? "create" : action === "delete" ? "delete" : "change"} ${where}`;
+      }
       const verb = action === "create" ? "Created" : action === "delete" ? "Deleted" : "Modified";
       const added = n("linesAdded");
       const removed = n("linesRemoved");
       const diff = added != null || removed != null ? ` (+${added ?? 0} -${removed ?? 0})` : "";
-      return `${verb} ${s("path") ?? "a file"}${diff}`;
+      return `${verb} ${where}${diff}`;
     }
     case "check.result": {
       const which = s("check");

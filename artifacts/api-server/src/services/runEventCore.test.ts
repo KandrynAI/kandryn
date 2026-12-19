@@ -215,6 +215,10 @@ test("summaries are templated from the coerced data", () => {
     ["plan.step", { index: 3, total: 7, op: "edit", path: "src/routes/runs.ts" }, null, "Plan step 3 of 7 (edit): src/routes/runs.ts"],
     ["file.write", { path: "src/a.ts", action: "create", linesAdded: 42, linesRemoved: 0 }, null, "Created src/a.ts (+42 -0)"],
     ["file.write", { path: "src/a.ts", action: "modify" }, null, "Modified src/a.ts"],
+    // M-3f: a failed apply names the file and claims no line counts; a path
+    // with a space falls back to the file's own name.
+    ["file.write", { path: "Packages/Order Entry/Routines/ORWU.m", name: "ORWU.m", action: "modify", linesAdded: 0, linesRemoved: 0, applyStatus: "failed" }, null, "Could not change ORWU.m"],
+    ["file.write", { path: "Packages/Order Entry/Routines/ORWU.m", name: "ORWU.m", action: "modify", linesAdded: 1, linesRemoved: 1, applyStatus: "applied" }, null, "Modified ORWU.m (+1 -1)"],
     ["check.result", { check: "aegis", path: "src/a.ts", high: 1, medium: 2 }, null, "Aegis src/a.ts: 1 high, 2 medium"],
     ["check.result", { check: "coherence", outcome: "passed" }, null, "Coherence: passed"],
     ["check.result", { check: "veria", findings: 3 }, null, "Veria: 3 findings"],

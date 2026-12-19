@@ -33,7 +33,8 @@ export type RepairOutcome =
   | 'cut_off'
   | 'error'
   | 'none_fits'
-  | 'not_a_candidate';
+  | 'not_a_candidate'
+  | 'spacing_changed';
 
 /** What happened while a file was applied (0058). Identifiers and flags only, never content. */
 export interface ApplyDetail {
@@ -43,6 +44,11 @@ export interface ApplyDetail {
   hunkCount?: number;
   repairAttempted?: boolean;
   repairOutcome?: RepairOutcome;
+  /**
+   * M (M-3f): the search differed from this line of the file (1-based) only
+   * in runs of spaces, and the correction was shown the line as it is.
+   */
+  spacingLine?: number;
   /** The agent saw only part of this file before writing the edit. */
   contextTruncated?: boolean;
   /** A delete named a path that is not in the repository (kept, as before). */

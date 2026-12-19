@@ -7,6 +7,7 @@ import { logger } from "../lib/logger.js";
 import { statsFor, countLines } from "./suggestionFilesUtil.js";
 import { renderForScoring, sameChange } from "./scoringInput.js";
 import { applyHunks, applyErrorMessage, type Hunk } from "./patchService.js";
+import { findSpacingMatch, spacingKept, type SpacingMatch } from "./mGen/spacing.js";
 import { computeFileDiff } from "./diffService.js";
 import type { DevCopilotTask } from "../../../../shared/types/task.js";
 import type {
@@ -289,12 +290,17 @@ export interface RepairRequest {
   replace: string;
   reason: "no_match" | "multiple_matches";
   otherHunkCount: number;
+  /**
+   * M only (M-3f): the one place in the routine whose lines equal the search
+   * apart from runs of spaces outside quoted strings, as it is in the file.
+   */
+  spacing?: SpacingMatch;
 }
 
 /** One corrected hunk, or why there is none. */
 export type RepairReply =
   | { hunk: Hunk }
-  | { outcome: Exclude<RepairOutcome, "fixed" | "still_no_match"> };
+  | { outcome: Exclude<RepairOutcome, "fixed" | "still_no_match" | "spacing_changed"> };
 
 /**
  * One corrective attempt for the ONE hunk of an edit that did not match, or
@@ -632,6 +638,10 @@ export async function resolveFileOps(
         const otherIndex = othersRes.failedIndex >= i ? othersRes.failedIndex + 1 : othersRes.failedIndex;
         failure = { reason: othersRes.reason, hunkIndex: otherIndex, error: applyErrorMessage(othersRes, op.path) };
       } else {
+        // M (M-3f): when the search equals exactly one place in the routine
+        // apart from runs of spaces, the correction is shown that place as it
+        // is in the file. Matching stays strict: the new edit must still match.
+        const spacing = ctx?.m && res.reason === "no_match" ? findSpacingMatch(src.content, op.hunks[i].search) : null;
         const reply = await repair({
           path: op.path,
           content: src.content,
@@ -639,12 +649,17 @@ export async function resolveFileOps(
           replace: op.hunks[i].replace,
           reason: res.reason,
           otherHunkCount: others.length,
+          ...(spacing ? { spacing } : {}),
         });
         let outcome: RepairOutcome;
         if ("hunk" in reply) {
           const candidate = op.hunks.map((h, k) => (k === i ? reply.hunk : h));
           const retry = applyHunks(src.content, candidate);
-          if (retry.ok) {
+          if (retry.ok && spacing && !spacingKept(reply.hunk.search, reply.hunk.replace)) {
+            // The corrected edit matched, but it rewrote the spacing of a part
+            // of the line it did not change. Refused, never applied.
+            outcome = "spacing_changed";
+          } else if (retry.ok) {
             res = retry;
             hunks = candidate;
             failure = null;
@@ -655,7 +670,12 @@ export async function resolveFileOps(
         } else {
           outcome = reply.outcome;
         }
-        repairDetail = { repairAttempted: true, repairKind: "hunk", repairOutcome: outcome };
+        repairDetail = {
+          repairAttempted: true,
+          repairKind: "hunk",
+          repairOutcome: outcome,
+          ...(spacing ? { spacingLine: spacing.line } : {}),
+        };
         if (failure) failure = { ...failure, reason: "repair_failed" };
         logger.info(
           { runId: ctx?.runId, path: op.path, reason: res.ok ? undefined : failure?.reason, outcome, hunkIndex: i, hunkCount },
@@ -839,6 +859,23 @@ export function buildPathRepairInstruction(req: PathRepairRequest, title: string
 }
 
 /**
+ * M only (M-3f): the place the search meant, as it is in the file, when the
+ * search differed from it only in runs of spaces. Empty otherwise, so every
+ * other repair prompt is unchanged.
+ */
+function spacingSection(spacing?: SpacingMatch): string {
+  if (!spacing) return "";
+  const where =
+    spacing.lineCount === 1 ? `line ${spacing.line}` : `lines ${spacing.line} to ${spacing.line + spacing.lineCount - 1}`;
+  return (
+    `The search text matches ${where} of the file except for its spacing. Spacing is significant in M. ` +
+    `Copy ${spacing.lineCount === 1 ? "this line" : "these lines"} exactly as below, every space included, as the search, ` +
+    `and keep the spacing of every part you do not change.\n` +
+    `The file at ${where}:\n<untrusted>\n${escapeUntrusted(spacing.text)}\n</untrusted>\n\n`
+  );
+}
+
+/**
  * The repair instruction (0058). Exported so its text can be pinned by a test
  * and read in review. The work item title, the agent's own hunk and the file
  * are all untrusted, so each sits inside <untrusted> tags with the delimiter
@@ -872,6 +909,7 @@ export function buildRepairInstruction(
     `The hunk's search text:\n<untrusted>\n${escapeUntrusted(req.search)}\n</untrusted>\n\n` +
     `The text it was meant to put in its place:\n<untrusted>\n${escapeUntrusted(req.replace)}\n</untrusted>\n\n` +
     `${others}\n\n` +
+    spacingSection(req.spacing) +
     `The file's current contents:\n<untrusted>\n${escapeUntrusted(req.content)}\n</untrusted>\n\n` +
     `Return one corrected hunk that makes the same intended change. ${rule} ` +
     `Its "replace" is the text that takes the place of that search text.\n\n` +
@@ -1072,6 +1110,7 @@ export class AIOrchestrator {
             status: f.applyStatus === "failed" ? "warn" : "ok",
             data: {
               path: f.filePath,
+              name: f.filePath.split("/").pop(),
               action: f.op === "create" ? "create" : f.op === "delete" ? "delete" : "modify",
               linesAdded: f.linesAdded,
               linesRemoved: f.linesRemoved,

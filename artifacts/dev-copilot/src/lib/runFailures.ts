@@ -164,6 +164,44 @@ export function failureOrMessage(body: unknown, message: string): string {
 
 /** Today's heading for a file that did not apply, kept for rows with no stored reason. */
 export const NOT_APPLIED_HEADING = "This change could not be applied.";
+
+/** How many file names the summary line names before "and N more". */
+export const SUMMARY_NAMES_SHOWN = 5;
+
+export interface ChangeSummary {
+  text: string;
+  /** Line counts, or null when the suggestion did not apply and changed nothing. */
+  added: number | null;
+  removed: number | null;
+}
+
+function fileName(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i >= 0 ? path.slice(i + 1) : path;
+}
+
+/**
+ * The summary bar over a suggestion's files (M-3f). A suggestion with any
+ * file that did not apply is never committed in part, so it changed nothing:
+ * it says what it tried to change, by file name, with no line counts, rather
+ * than "3 files changed +0 -0".
+ */
+export function changeSummary(
+  files: Array<{ filePath: string; applyStatus?: string | null; linesAdded?: number | null; linesRemoved?: number | null }>,
+): ChangeSummary {
+  const n = files.length;
+  const count = `${n} file${n === 1 ? "" : "s"}`;
+  if (files.some((f) => f.applyStatus === "failed")) {
+    const names = files.slice(0, SUMMARY_NAMES_SHOWN).map((f) => fileName(f.filePath));
+    const more = n > SUMMARY_NAMES_SHOWN ? ` and ${n - SUMMARY_NAMES_SHOWN} more` : "";
+    return { text: `Did not apply. It tried to change ${count}: ${names.join(", ")}${more}.`, added: null, removed: null };
+  }
+  return {
+    text: `${count} changed`,
+    added: files.reduce((t, f) => t + (f.linesAdded ?? 0), 0),
+    removed: files.reduce((t, f) => t + (f.linesRemoved ?? 0), 0),
+  };
+}
 export const SHOW_ATTEMPTED_EDIT = "Show the attempted edit";
 /** The attempted edit is the agent's own text; past this many characters it is cut. */
 export const ATTEMPTED_EDIT_CAP = 2000;

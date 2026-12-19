@@ -13,8 +13,8 @@ const amberBox = {
 
 /**
  * Which VistA packages an M run touches (M-3d), worked out by the server from
- * the routine index. Names are the customer's, drawn as text; a package not
- * owned by the project is amber. Renders nothing for any other language or
+ * the routine index. Names are the customer's, drawn as text; a package the
+ * change touches that the project does not own is amber, nothing else (M-3f). Renders nothing for any other language or
  * where M generation is off.
  */
 export function PackagesTouched({ packages }: { packages: ServedPackages | null | undefined }) {

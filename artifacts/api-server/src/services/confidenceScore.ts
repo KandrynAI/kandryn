@@ -67,19 +67,20 @@ export function confidenceFromSignals(input: {
 /** A specific one-line reason for the awaiting-review banner, derived from the
  *  weakest present signal — never a hard-coded generic message. */
 export function confidenceReason(signals: ConfidenceSignals): string {
+  // A plain sentence with no raw scores and no long dash (M-3f), the same
+  // shape as the M wording below. The signals stay on the plan for anyone
+  // recalibrating the weights.
   switch (signals.weakestSignal) {
     case "gap":
-      return signals.topScore != null && signals.secondScore != null
-        ? `Several files scored almost equally (top ${signals.topScore} vs ${signals.secondScore}) — no clear best candidate.`
-        : "Several files scored almost equally — no clear best candidate.";
+      return "Several files matched this work item about equally well, so the plan needs your review.";
     case "density":
-      return `Only ${signals.countAboveFloor} file(s) cleared the relevance bar for this change — retrieval may have missed the right files.`;
+      return "Few files matched this work item closely, so the plan needs your review.";
     case "mode":
-      return "Context came from keyword search rather than the code graph, so candidate quality is lower.";
+      return "The files were found by searching for words in the work item, not from the code graph, so the plan needs your review.";
     case "historical":
-      return "This exact change has not been accepted before in this project.";
+      return "A change like this has not been accepted in this project before, so the plan needs your review.";
     default:
-      return "Low confidence in the retrieved file set for this change.";
+      return "Kandryn is not sure the plan names the right files, so the plan needs your review.";
   }
 }
 

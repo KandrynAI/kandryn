@@ -189,6 +189,8 @@ export interface RunEventDataMap {
   "plan.step": { index: number; total: number; op: string; path: string };
   "file.write": {
     path: string;
+    /** The file's own name, for a path the `path` kind drops (M-3f). */
+    name?: string;
     action: "create" | "modify" | "delete";
     linesAdded?: number;
     linesRemoved?: number;
