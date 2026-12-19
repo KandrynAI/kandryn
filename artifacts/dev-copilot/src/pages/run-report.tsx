@@ -6,6 +6,7 @@ import { agentDisplay } from "@/lib/agents";
 import {
   NOT_SCORED_LABEL,
   NOT_SCORED_NOTE,
+  SAME_CHANGE_TEXT,
   ONLY_CANDIDATE_LABEL,
   ONLY_CANDIDATE_NOTE,
   candidateBadge,
@@ -201,7 +202,10 @@ export default function RunReportPage() {
                   )}
                   {recommended.scoreBreakdown ? (
                     <div style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-3)", marginTop: 2 }}>
-                      {Math.round(recommended.scoreBreakdown.confidence)}% confidence · {recommended.scoreBreakdown.confidenceReason}
+                      {/* M-3e: the same change made by both candidates has no confidence figure. */}
+                      {recommended.scoreBreakdown.sameChange
+                        ? SAME_CHANGE_TEXT
+                        : `${Math.round(recommended.scoreBreakdown.confidence)}% confidence · ${recommended.scoreBreakdown.confidenceReason}`}
                     </div>
                   ) : null}
                   {recommended.scoreNarrative && (

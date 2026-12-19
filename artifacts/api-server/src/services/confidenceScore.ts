@@ -82,3 +82,23 @@ export function confidenceReason(signals: ConfidenceSignals): string {
       return "Low confidence in the retrieved file set for this change.";
   }
 }
+
+/**
+ * The awaiting-review reason for an M run (M-3e): a plain sentence, with no
+ * raw scores and no long dash. The routine index ranks routines, so the
+ * reader is told about routines, not files.
+ */
+export function mConfidenceReason(signals: ConfidenceSignals | null): string {
+  switch (signals?.weakestSignal) {
+    case "gap":
+      return "Several routines matched this story about equally well, so the plan needs your review.";
+    case "density":
+      return "Few routines matched this story closely, so the plan needs your review.";
+    case "mode":
+      return "The routines were found by searching for words in the story, so the plan needs your review.";
+    case "historical":
+      return "A change like this has not been accepted in this project before, so the plan needs your review.";
+    default:
+      return "Kandryn is not sure the plan names the right routines, so the plan needs your review.";
+  }
+}

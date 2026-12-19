@@ -5,7 +5,7 @@ import { mStandardsTotals } from "./mGen/standardsChecks.js";
 import { loadRunForPackages, mRunPackages, recordMPackages } from "./mGen/runPackages.js";
 import { mPackageRunbookLines } from "./mGen/packagesCore.js";
 import type { MRunPackages } from "../../../../shared/types/mPackages.js";
-import { isMProfile } from "../../../../shared/types/stack.js";
+import { isMProfile, mStackLabel } from "../../../../shared/types/stack.js";
 import { assembleMPlanContext } from "./mGen/context.js";
 import { scrubMClaims, scrubMScoreBreakdown } from "./mGen/claims.js";
 import { clerkClient } from "@clerk/express";
@@ -72,6 +72,7 @@ import { requesterName } from "./requester.js";
 import { sendRunCompleted, sendRunFailed, sendRunParked } from "./emailService.js";
 import { actionBusyFailure, classifyRunError, describeFailure, storedFailures, type FailureCopy } from "./failureCopy.js";
 import { confidenceReason } from "./confidence.js";
+import { mConfidenceReason } from "./confidenceScore.js";
 import { recordOverrideOutcome } from "./sequenceGate.js";
 import { extractKeywords, dbTaskToDevCopilotTask } from "../routes/taskActions.js";
 import { buildRunContextPack } from "./contextService.js";
@@ -640,7 +641,8 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
     const mRun = isMProfile(stack) ? await mApplyContextFor(repo, run.projectId) : null;
     // Record the stack this run targets (surfaced in the run info strip) and log
     // it. Persisted early so even a later failure shows which stack was used.
-    const stackDesc = describeStack(stack);
+    // M (M-3e): "VistA · M" or "M", never the detector's "unknown" fields.
+    const stackDesc = isMProfile(stack) ? mStackLabel(stack) : describeStack(stack);
     logger.info({ runId, workItemId: workItem.id, stackDesc }, "Running agents with stack-aware prompt");
     await db.update(runsTable).set({ stackDesc }).where(eq(runsTable.id, runId));
 
@@ -987,7 +989,10 @@ export async function executeRun(runId: number, opts?: { reusePlan?: boolean }):
             itemTitle: workItem.title,
             itemKey: workItem.externalId,
             runId,
-            reason: planSummary.confidenceSignals ? confidenceReason(planSummary.confidenceSignals) : "Low confidence in the retrieved file set.",
+            // M (M-3e): a plain sentence with no raw scores.
+            reason: isMProfile(stack)
+              ? mConfidenceReason(planSummary.confidenceSignals ?? null)
+              : planSummary.confidenceSignals ? confidenceReason(planSummary.confidenceSignals) : "Low confidence in the retrieved file set.",
             confidencePct: Math.round(planSummary.confidenceScore * 100),
           }).catch((e) => logger.warn({ runId, err: e }, "Run-parked email failed"));
         }

@@ -211,7 +211,9 @@ test("person checks: only what applies, from the change itself, and never a clai
   const view = mChangeView({ files: [f], needed: [{ kind: "option", text: "A menu option" }], release: { packageVersion: "1.0", patchId: "OR*1.0*5", siteProgrammer: null, testNaming: "namespaced" } });
   const all = view.checks.join("\n");
   assert.match(all, /OR\*1\.0\*5/);
-  assert.match(all, /Option: A menu option/);
+  // The needed item is in its own list, once, and not repeated in the checks (M-3e).
+  assert.doesNotMatch(all, /Option: A menu option/);
+  assert.deepEqual(view.needed, ["Option: A menu option"]);
   assert.match(all, /EN\^DIC in VA FILEMAN/);
   assert.match(all, /unit tests/);
   assert.match(all, /XINDEX/);

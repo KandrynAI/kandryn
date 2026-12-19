@@ -94,6 +94,14 @@ export function isMProfile(profile: unknown): boolean {
 }
 
 /**
+ * The stack line shown for an M repository (M-3e): "VistA · M" for a VistA
+ * layout, else "M". Never the detector's "unknown" fields.
+ */
+export function mStackLabel(profile: unknown): string {
+  return (profile as { backend?: unknown } | null | undefined)?.backend === "vista" ? "VistA · M" : "M";
+}
+
+/**
  * A test framework's name, or null when there is none to name. "none",
  * "unknown", an empty string and anything that is not a string all mean no
  * framework: a prompt must never be told to write tests "using none".

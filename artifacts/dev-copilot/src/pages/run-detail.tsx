@@ -11,12 +11,12 @@ import { GeneratingProgress } from "@/components/runs/GeneratingProgress";
 import RunTimeline from "@/components/runs/RunTimeline";
 import { ChangePreviewCard } from "@/components/runs/ChangePreviewCard";
 import { NoChangeProposed } from "@/components/runs/NoChangeProposed";
-import { declineEntries, splitDeclined } from "@/lib/mRunView";
+import { declinedNeeded, declineEntries, splitDeclined } from "@/lib/mRunView";
 import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
 import { agentDisplay } from "@/lib/agents";
-import { failureFromBody, failureLine as serverFailureLine, failureOrMessage, failureSummaryLine, postCommitFailure, scoreReasonsOpenByDefault, splitFailures, type ServerFailure } from "@/lib/runFailures";
+import { confidenceFigure, failureFromBody, failureLine as serverFailureLine, failureOrMessage, failureSummaryLine, postCommitFailure, scoreReasonsOpenByDefault, splitFailures, type ServerFailure } from "@/lib/runFailures";
 import { gridContainerStyle, previewLayout, slotGridStyle } from "@/lib/runPageLayout";
 import { previewCardState } from "@/lib/changePreview";
 import { anyMockupDrawing, hasUiKind, profileSetupHref } from "@/lib/screenMockup";
@@ -661,7 +661,8 @@ export default function RunDetailPage() {
         </div>
         <p style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)", margin: "8px 0 0", lineHeight: 1.5 }}>
           {plan.confidenceReason ?? "Low confidence in the retrieved file set for this change."}
-          {plan.confidenceScore != null && (
+          {/* M-3e: an M run shows the plain sentence only, never a raw score. */}
+          {plan.confidenceScore != null && !data.mRun && (
             <span style={{ color: "var(--c-ink-4)", marginLeft: 6, fontFamily: "var(--mono)", fontSize: "var(--fs-xs)" }}>
               confidence {Math.round(plan.confidenceScore * 100)}%
             </span>
@@ -995,11 +996,12 @@ export default function RunDetailPage() {
               onSelect={setPreviewSug}
               failures={agentFailures}
               rankFailure={rankFailure}
+              noChange={Boolean(data.mRun?.noChange)}
             />
             {/* M-3a: what a person must still do for the change on screen. */}
             {/* M-3d: the candidate on screen changed a package the plan did not name. */}
             <PackageStray strays={(previewSug ?? ordered[0])?.mStrays} copy={data.mRun?.packageStray} />
-            <MChangeChecks view={(previewSug ?? ordered[0])?.mView} />
+            <MChangeChecks view={(previewSug ?? ordered[0])?.mView} shownElsewhere={declinedNeeded(declined)} />
             {/* M-4: Kandryn's text checks on the same candidate. Advice only. */}
             <StandardsChecks view={(previewSug ?? ordered[0])?.mView?.standards} />
           </div>
@@ -2201,6 +2203,17 @@ function ConfidenceStrip({ suggestions }: { suggestions: RunSuggestion[] }) {
   const b = recommended?.scoreBreakdown;
   if (!b) return null;
   const colour = b.confidence >= 80 ? "var(--c-green)" : b.confidence >= 60 ? "var(--c-amber)" : "var(--c-ink-3)";
+  // M-3e: the candidates made the same change and it was scored once, so
+  // there is no confidence figure to show.
+  const same = confidenceFigure(b);
+  if (same.kind === "same") {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 16, background: "var(--c-surface)", border: "1px solid var(--c-border)", padding: "10px 16px" }}>
+        <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 600 }}>Synthesis</span>
+        <span style={{ fontSize: "var(--fs-sm)", color: "var(--c-ink-2)" }}>{same.text}</span>
+      </div>
+    );
+  }
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 16, background: "var(--c-surface)", border: "1px solid var(--c-border)", padding: "10px 16px" }}>
       <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)", textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 600 }}>Synthesis confidence</span>

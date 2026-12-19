@@ -77,7 +77,8 @@ import { refuseMGeneration, refuseMGenerationForRun } from "../services/mGate.js
 import { mChangeViewFor } from "../services/mGen/mRunContext.js";
 import { M_EARLY_ACCESS } from "../services/mGen/personChecks.js";
 import { mStandardsRunbookLines, storedMStandards } from "../services/mGen/standardsChecks.js";
-import { isMProfile } from "../../../../shared/types/stack.js";
+import { isMProfile, mStackLabel } from "../../../../shared/types/stack.js";
+import { mConfidenceReason } from "../services/confidenceScore.js";
 import type { MRunPackages } from "../../../../shared/types/mPackages.js";
 import { mRunPackages } from "../services/mGen/runPackages.js";
 import { canRunMGeneration } from "../services/edition.js";
@@ -586,7 +587,8 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
   const plan = await loadRunPlanDTO(run.id);
   // M runs (M-3a): the person checks, the needed list and the notes for each
   // suggestion, from what the server stored. Null for every other language.
-  const mRepo = isMProfile((await getRunRepository(run))?.stackProfile);
+  const mProfile = (await getRunRepository(run))?.stackProfile;
+  const mRepo = isMProfile(mProfile);
   const mViews = new Map(
     mRepo
       ? await Promise.all(
@@ -616,6 +618,9 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
   res.json({
     run: {
       ...publicRun(run),
+      // M (M-3e): "VistA · M" or "M", also for runs stored before the fix
+      // with the detector's "unknown" fields in their stack line.
+      ...(mRepo ? { stackDesc: mStackLabel(mProfile) } : {}),
       // Who approved a parked plan, by display name (TA-8).
       approvedByName: run.approvedByUserId ? await displayName(run.approvedByUserId) : null,
     },
@@ -634,7 +639,11 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       // Who declined: the planner's row carries no model, an agent's does.
       mDeclinedBy: mRepo && (detailFiles[s.id] ?? []).length === 0 ? (s.model == null ? "planner" : "agent") : null,
       // M (M-3c): a change ranking never scored is never committed.
-      mNotScored: mRepo && (detailFiles[s.id] ?? []).length > 0 && s.score == null ? describeFailure("m_not_scored") : null,
+      // A change that did not apply was never a candidate for scoring (M-3e).
+      mNotScored:
+        mRepo && (detailFiles[s.id] ?? []).length > 0 && s.score == null && suggestionApplies(detailFiles[s.id] ?? [])
+          ? describeFailure("m_not_scored")
+          : null,
       // The change preview (PV-1) is stored jsonb, so it is validated on the
       // way out as well as on the way in: a row written by another version, or
       // edited by hand, must not be able to break the run page.
@@ -672,7 +681,8 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
         }
       : null,
     workItem: workItem ?? null,
-    plan,
+    // M (M-3e): the review reason is a plain sentence, never raw scores.
+    plan: plan && mRepo ? { ...plan, confidenceReason: mConfidenceReason(plan.confidenceSignals) } : plan,
     // What the server will accept from this caller on this run, from the same
     // rules the run routes enforce, so the page shows no button it would refuse.
     // The caller's role is the one in this project's workspace (projectActorFor).

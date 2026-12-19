@@ -27,9 +27,11 @@ export function findingLine(l: MStandardsLine): string {
   return `${l.routine} line ${l.line}. ${l.severityWord}. ${l.description}${section}`;
 }
 
-/** The section for one candidate, or null when the server sent none (any other language, or a server before M-4). */
+/** The section for one candidate, or null when the server sent none (any other language, or a server before M-4), or the candidate changed no routine. */
 export function standardsSection(view: MStandardsView | null | undefined): StandardsSection | null {
   if (!view) return null;
+  // M-3e: no routine was changed, so there is nothing to check and no box.
+  if (view.state === 'no_routine') return null;
   const notChecked = view.notChecked ?? [];
   return {
     heading: view.heading,

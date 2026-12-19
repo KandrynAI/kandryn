@@ -185,6 +185,8 @@ export type FailureCode =
   | "m_plan_failed"
   | "m_declined"
   | "m_not_scored"
+  // Ranking (M-3e): a change whose changed lines could not all be shown to the scorer is never scored.
+  | "rank_change_not_shown"
   | "m_index_building"
   | "m_index_failed"
   | "m_index_partial"
@@ -719,6 +721,10 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
   m_not_scored: {
     sentence: "This change was not scored, so it cannot be committed.",
     action: "Re-run this item.",
+  },
+  rank_change_not_shown: {
+    sentence: "This change was too large to show to the scorer in full, so it was not scored.",
+    action: "Read the change yourself before deciding, or split the work item so each change is smaller, then re-run.",
   },
   m_index_building: {
     sentence: "The routine index for this repository is still being built. Try again in a few minutes.",

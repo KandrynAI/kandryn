@@ -14,7 +14,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { agentDisplay } from "@/lib/agents";
-import { mCommitRefusal } from "@/lib/mRunView";
+import { NO_CHANGE_HEADING, candidateTabWords, mCommitRefusal } from "@/lib/mRunView";
 import { langForPath, tokenizeLines, type ThemedToken } from "@/lib/shiki";
 import type { AgentFailureView, FailureCopy, RunSuggestion, SuggestionFile, DiffHunk, DiffLine } from "@/services/api";
 import {
@@ -425,6 +425,8 @@ export interface DiffViewerProps {
   failures?: AgentFailureView[];
   /** Ranking failed: its sentence and action, shown on an unscored change. */
   rankFailure?: FailureCopy | null;
+  /** M-3e: the run ended as "No code change proposed"; the tabs say so. */
+  noChange?: boolean;
   /**
    * The viewer may not commit (TA-1: a workspace member reading someone
    * else's run). The suggestions read as before; the commit bar offers nothing.
@@ -453,6 +455,7 @@ export function DiffViewer({
   onSelect,
   failures = [],
   rankFailure = null,
+  noChange = false,
   readOnly = false,
 }: DiffViewerProps) {
   const isCommitted = committedId != null;
@@ -596,7 +599,12 @@ export function DiffViewer({
               title={valid ? undefined : "This suggestion could not be applied"}
             >
               <span style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", fontWeight: 600, color: active ? d.colour : "var(--c-ink-3)" }}>{d.name}</span>
-              {scoreLabel(s) && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>{scoreLabel(s)}</span>}
+              {/* M-3e: a run that ended with no code change says so on the tab. */}
+              {candidateTabWords(s, noChange).noChange ? (
+                <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-3)" }}>{NO_CHANGE_HEADING}</span>
+              ) : (
+                scoreLabel(s) && <span style={{ fontSize: "var(--fs-xs)", color: "var(--c-ink-4)" }}>{scoreLabel(s)}</span>
+              )}
               {committedTab ? (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "var(--fs-xs)", fontWeight: 700, color: "var(--c-green)" }}>
                   <Check size={11} />Committed
@@ -607,7 +615,9 @@ export function DiffViewer({
                 <span style={{ fontSize: 10, fontWeight: 700, background: "var(--c-blue)", color: "#fff", padding: "1px 5px", borderRadius: 2, letterSpacing: "0.04em" }}>REC</span>
               ) : null}
               {coherenceTabBadge(s)}
-              {!valid && <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--c-amber)" }}>{NOT_APPLIED_TAB_WORD}</span>}
+              {!valid && !candidateTabWords(s, noChange).noChange && (
+                <span style={{ fontSize: "var(--fs-xs)", fontWeight: 600, color: "var(--c-amber)" }}>{NOT_APPLIED_TAB_WORD}</span>
+              )}
             </button>
           );
         })}
@@ -647,7 +657,11 @@ export function DiffViewer({
         <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{ONLY_CANDIDATE_NOTE}</div>
       )}
       {mRefusal ? (
-        <FailureNotice failure={mRefusal} onReRun={readOnly ? undefined : onReRun} rerunning={rerunning} />
+        <>
+          <FailureNotice failure={mRefusal} onReRun={readOnly ? undefined : onReRun} rerunning={rerunning} />
+          {/* Why it was not scored (M-3e), e.g. the change was too large to show the scorer. */}
+          {rankFailure && <FailureNotice failure={rankFailure} />}
+        </>
       ) : isUnscored(suggestion) && (
         <>
           <div style={{ padding: "8px 2px 0", fontSize: "var(--fs-sm)", color: "var(--c-amber)", lineHeight: 1.5 }}>{NOT_SCORED_NOTE}</div>

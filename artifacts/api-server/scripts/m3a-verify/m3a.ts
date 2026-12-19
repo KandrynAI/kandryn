@@ -339,8 +339,9 @@ async function main() {
     check("f. the stored needed list is shown, unknown kinds dropped", JSON.stringify(view?.needed) === JSON.stringify(["Option: A menu option for the new count report"]), JSON.stringify(view?.needed));
     const checks = (view?.checks ?? []).join("\n");
     check(
-      "f. the person checks name the patch, the needed item, the call into another package, the tests and XINDEX",
-      /ZZX\*1\.0\*12/.test(checks) && /Option: A menu option/.test(checks) && /EN\^DIC in VA FILEMAN/.test(checks) && /unit tests/.test(checks) && /XINDEX/.test(checks),
+      // M-3e: the needed item is in its own list only, never repeated here.
+      "f. the person checks name the patch, the call into another package, the tests and XINDEX, and do not repeat the needed item",
+      /ZZX\*1\.0\*12/.test(checks) && !/Option: A menu option/.test(checks) && /EN\^DIC in VA FILEMAN/.test(checks) && /unit tests/.test(checks) && /XINDEX/.test(checks),
       checks,
     );
     check("f. the do-not-modify note is shown", view?.notes.length === 1 && /should not be modified/.test(view.notes[0]));

@@ -204,7 +204,8 @@ export interface MStandardsLine {
 
 export interface MStandardsView {
   heading: string;
-  state: "new" | "existing_only" | "clean" | "not_checked" | "not_run";
+  /** `no_routine` (M-3e): the candidate changed no routine, and the page shows no section. */
+  state: "new" | "existing_only" | "clean" | "not_checked" | "not_run" | "no_routine";
   summary: string;
   newFindings: MStandardsLine[];
   existingCount: number;
@@ -272,7 +273,8 @@ export function mStandardsView(files: ViewFile[]): MStandardsView {
   const base = { heading: STANDARDS_HEADING, newFindings, existing, existingCount: existing.length, existingLine, notChecked: notCheckedList, notCheckedCopy, counts };
 
   if (checked === 0 && notCheckedList.length > 0) return { ...base, state: "not_checked", summary: notCheckedCopy!.sentence };
-  if (checked === 0) return { ...base, state: "not_run", summary: routines.length > 0 ? STANDARDS_NOT_RUN : STANDARDS_NO_ROUTINE };
+  if (routines.length === 0) return { ...base, state: "no_routine", summary: STANDARDS_NO_ROUTINE };
+  if (checked === 0) return { ...base, state: "not_run", summary: STANDARDS_NOT_RUN };
   if (newFindings.length > 0) {
     const n = newFindings.length;
     return { ...base, state: "new", summary: `${n} new in this change. ${STANDARDS_COUNTS_NOTE}` };

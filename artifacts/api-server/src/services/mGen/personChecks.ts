@@ -54,8 +54,8 @@ export function mChangeView(input: {
   }
   if (full.length) checks.push(`The patch list on line 2 of ${full.join(", ")} is full, so the patch number was not added. Add it by hand.`);
 
+  // The needed items are shown once, in their own list, never repeated here (M-3e).
   const needed = input.needed.map(neededLine);
-  for (const n of needed) checks.push(`Make this by hand, outside Kandryn: ${n}`);
 
   const calls = new Map<string, string | null>();
   for (const f of applied) for (const c of f.applyDetail?.mOtherPackageCalls ?? []) calls.set(c.call, c.package);

@@ -17,8 +17,8 @@ const box = {
  * the checks only a person can do. Amber, never red; every line is the
  * server's. Renders nothing for any other language.
  */
-export function MChangeChecks({ view }: { view: MChangeView | null | undefined }) {
-  const blocks = mBlocks(view);
+export function MChangeChecks({ view, shownElsewhere = [] }: { view: MChangeView | null | undefined; shownElsewhere?: readonly string[] }) {
+  const blocks = mBlocks(view, shownElsewhere);
   if (blocks.length === 0) return null;
   return (
     <div data-testid="m-change-checks">

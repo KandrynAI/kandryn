@@ -713,6 +713,8 @@ export interface ScoreBreakdown {
   recommendation: 'Recommended' | 'Alternative';
   confidence: number;
   confidenceReason: string;
+  /** M-3e: the candidates made the same change, scored once; no confidence figure. */
+  sameChange?: boolean;
 }
 
 /** A cross-file coherence finding (Phase 3), mirrors shared/types/coherence.ts. */
@@ -811,7 +813,7 @@ export interface MStandardsLine {
 /** The "Standards checks" section for one M candidate (M-4). Every sentence is the server's. */
 export interface MStandardsView {
   heading: string;
-  state: 'new' | 'existing_only' | 'clean' | 'not_checked' | 'not_run';
+  state: 'new' | 'existing_only' | 'clean' | 'not_checked' | 'not_run' | 'no_routine';
   summary: string;
   newFindings: MStandardsLine[];
   existingCount: number;
