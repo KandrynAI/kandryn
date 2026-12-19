@@ -144,6 +144,11 @@ A full run is every task, three times, from a fresh project each time.
   the file before the change are not counted. An M developer still runs
   XINDEX on each changed routine; where the two disagree, XINDEX is the check
   that counts.
+- **Packages touched** (M-3d): `runs.context_manifest -> 'mPackages'`
+  (`{status, touched, callsInto, considered, strayCandidates}`, each list
+  `{items: [{name, folder, owned}], more}`; `name` null means no listed
+  package, with `folder` named), worked out from the routine index with no
+  model. Also served as `mRun.packages` on `GET /api/runs/:id`.
 
 Thresholds, as proposed in Q23:
 

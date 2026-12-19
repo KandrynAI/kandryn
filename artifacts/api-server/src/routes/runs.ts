@@ -78,6 +78,10 @@ import { mChangeViewFor } from "../services/mGen/mRunContext.js";
 import { M_EARLY_ACCESS } from "../services/mGen/personChecks.js";
 import { mStandardsRunbookLines, storedMStandards } from "../services/mGen/standardsChecks.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
+import type { MRunPackages } from "../../../../shared/types/mPackages.js";
+import { mRunPackages } from "../services/mGen/runPackages.js";
+import { canRunMGeneration } from "../services/edition.js";
+import { mPackageRunbookLines } from "../services/mGen/packagesCore.js";
 import { mIndexRefusal } from "../services/mGen/indexReady.js";
 
 const router: IRouter = Router();
@@ -590,6 +594,17 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
         )
       : [],
   );
+  // M-3d: which packages the plan and each candidate touch, from the routine
+  // index. Only where M generation is on for the project's workspace; a
+  // failure leaves the page without the lines.
+  let mPackages: MRunPackages | null = null;
+  if (mRepo && (await canRunMGeneration(run.projectId))) {
+    try {
+      mPackages = await mRunPackages(run);
+    } catch (err) {
+      req.log.warn({ err, runId: run.id }, "Reading the M packages failed");
+    }
+  }
   // Other runs on the same repository that name the same files (information
   // only, never a gate). A failure leaves the page as it was.
   let overlaps: OverlapView[] = [];
@@ -629,6 +644,8 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
       preview: publicBehaviorPreview(publicPreviewDetail(safePreview(s.preview))),
       previewStatus: safePreviewStatus(s.previewStatus),
       mView: mViews.get(s.id) ?? null,
+      // M-3d: packages this candidate changed that the plan did not name.
+      mStrays: mPackages?.strays[s.id] ?? null,
     })),
     // The one neutral line every M run carries (M-3a).
     // M-4: the run's new fatal and new standard findings (counts only), as
@@ -641,6 +658,11 @@ router.get("/runs/:id", async (req, res): Promise<void> => {
           // before any model call; the page shows this instead of a button.
           previewUnavailable: describeFailure("m_action_unavailable"),
           standards: storedMStandards(run.contextManifest),
+          // M-3d: null where M generation is off or the read failed.
+          packages: mPackages
+            ? { ...mPackages, unavailable: mPackages.status === "no_index" ? describeFailure("m_packages_unknown") : null }
+            : null,
+          packageStray: mPackages ? describeFailure("m_package_outside_plan") : null,
           noChange:
             run.status === "succeeded" &&
             suggestions.some((s) => (detailFiles[s.id] ?? []).length === 0) &&
@@ -2144,7 +2166,20 @@ router.post("/runs/:id/runbook", async (req, res): Promise<void> => {
         aegisGate: run.securityScan?.gateDecision ?? undefined,
         testCases: testCases.length ? testCases : undefined,
         target,
-        m: mView ? { manualSteps: mView.needed, personChecks: mView.checks, beforeInstall: mStandardsRunbookLines(narratiaRows) } : undefined,
+        m: mView
+          ? {
+              manualSteps: mView.needed,
+              personChecks: mView.checks,
+              beforeInstall: mStandardsRunbookLines(narratiaRows),
+              // M-3d: the packages the plan and this change touch, from the index.
+              packages: await mRunPackages(run, { onlySuggestion: suggestion.id })
+                .then(mPackageRunbookLines)
+                .catch((err) => {
+                  req.log.warn({ err, runId }, "Reading the M packages for the runbook failed");
+                  return [] as string[];
+                }),
+            }
+          : undefined,
       },
       { anthropicApiKey: agentKey.anthropic! },
     );

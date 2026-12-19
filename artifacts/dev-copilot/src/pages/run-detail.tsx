@@ -29,6 +29,7 @@ import { busyReason, runCaps, type RunBusy } from "@/lib/capabilities";
 import { OverlapNote } from "@/components/runs/OverlapNote";
 import { MChangeChecks } from "@/components/runs/MChangeChecks";
 import { StandardsChecks } from "@/components/runs/StandardsChecks";
+import { PackagesTouched, PackageStray } from "@/components/runs/PackagesTouched";
 import { OVERLAP_POLL_MS, changedPath, hasOverlaps, isCommitFileChanged, isCommitHeadMoved, regenerateFiles } from "@/lib/runOverlap";
 import { useTeam } from "@/context/TeamContext";
 import { useActiveProjectFromResource } from "@/context/ActiveProjectContext";
@@ -667,6 +668,7 @@ export default function RunDetailPage() {
           )}
         </p>
         <div style={{ marginTop: 12 }}>{planNode("full")}</div>
+        <PackagesTouched packages={data.mRun?.packages} />
         <div style={{ marginTop: 12 }}><OverlapNote overlaps={data.overlaps} /></div>
         {caps.decidePlan ? (
           <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
@@ -913,6 +915,7 @@ export default function RunDetailPage() {
         ) : inProgress ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {run.status !== "scheduled" && planNode("full")}
+            {run.status !== "scheduled" && planReady && <PackagesTouched packages={data.mRun?.packages} />}
             {run.status !== "scheduled" && planReady && <OverlapNote overlaps={data.overlaps} />}
             {run.status !== "scheduled" && planFailedNode}
             {run.status === "scheduled" ? (
@@ -939,6 +942,7 @@ export default function RunDetailPage() {
         ) : changes.length === 0 ? (
           <div>
             {planNode("summary") ?? planFailedNode}
+            <PackagesTouched packages={data.mRun?.packages} />
             {declinePanel}
             {agentFailures.length > 0 ? (
               <DiffViewer
@@ -959,6 +963,7 @@ export default function RunDetailPage() {
         ) : (
           <div>
             {planNode("summary")}
+            <PackagesTouched packages={data.mRun?.packages} />
             {declinePanel}
             <ConfidenceStrip suggestions={changes} />
             {/* Again before commit: who else changes these files (never a gate). */}
@@ -992,6 +997,8 @@ export default function RunDetailPage() {
               rankFailure={rankFailure}
             />
             {/* M-3a: what a person must still do for the change on screen. */}
+            {/* M-3d: the candidate on screen changed a package the plan did not name. */}
+            <PackageStray strays={(previewSug ?? ordered[0])?.mStrays} copy={data.mRun?.packageStray} />
             <MChangeChecks view={(previewSug ?? ordered[0])?.mView} />
             {/* M-4: Kandryn's text checks on the same candidate. Advice only. */}
             <StandardsChecks view={(previewSug ?? ordered[0])?.mView?.standards} />

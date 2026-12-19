@@ -1,6 +1,7 @@
 import { waitForDecision, type DecisionOutcome } from '@/lib/decisionWait';
 import type { StackProfile } from '@/components/dc';
 import type { RunEventDTO } from '../../../../shared/types/runEvent';
+import type { MPackageRef, MRunPackages } from '../../../../shared/types/mPackages';
 import type { RepoSetupChoice } from '../../../../shared/types/repoSetup';
 import type { ChangePreview, ChangePreviewStatus } from '../../../../shared/types/changePreview';
 import type { ActiveRun, ProjectCapabilities, RepositoryCapabilities, RunBusy, RunCapabilities } from '@/lib/capabilities';
@@ -781,6 +782,8 @@ export interface RunSuggestion {
   mDeclinedBy?: 'planner' | 'agent' | null;
   /** M-3c: an M change ranking never scored; it cannot be committed. */
   mNotScored?: FailureCopy | null;
+  /** M-3d: packages this candidate changed that the plan did not name. */
+  mStrays?: MPackageRef[] | null;
   createdAt: string;
 }
 
@@ -899,7 +902,14 @@ export interface RunDetail {
   /** Other runs on the same repository that change the same files. */
   overlaps?: RunOverlap[];
   /** Set for a run on an M repository (M-3a): the early access line. */
-  mRun?: { earlyAccess: string; noChange?: FailureCopy | null; previewUnavailable?: FailureCopy | null } | null;
+  mRun?: {
+    earlyAccess: string;
+    noChange?: FailureCopy | null;
+    previewUnavailable?: FailureCopy | null;
+    /** M-3d: the packages the run touches; null where M generation is off. */
+    packages?: (MRunPackages & { unavailable?: FailureCopy | null }) | null;
+    packageStray?: FailureCopy | null;
+  } | null;
 }
 
 /**

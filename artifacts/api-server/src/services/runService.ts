@@ -2,6 +2,9 @@ import { and, eq, sql } from "drizzle-orm";
 import { mGenerationRefusal } from "./edition.js";
 import { mApplyContextFor } from "./mGen/mRunContext.js";
 import { mStandardsTotals } from "./mGen/standardsChecks.js";
+import { loadRunForPackages, mRunPackages, recordMPackages } from "./mGen/runPackages.js";
+import { mPackageRunbookLines } from "./mGen/packagesCore.js";
+import type { MRunPackages } from "../../../../shared/types/mPackages.js";
 import { isMProfile } from "../../../../shared/types/stack.js";
 import { assembleMPlanContext } from "./mGen/context.js";
 import { scrubMClaims, scrubMScoreBreakdown } from "./mGen/claims.js";
@@ -472,6 +475,8 @@ async function generateAndPersistSuggestions(params: {
   // M (M-4): new fatal and new standard findings per candidate, for the
   // measurement harness. Advice only; nothing that commits reads it.
   if (mStack) await recordMStandards(runId, raw);
+  // M (M-3d): the packages the plan and the candidates touch, for the harness.
+  if (mStack) await recordMPackages(runId);
 
   // Change preview (PV-1): classify each suggestion's change set and store it.
   // Deliberately INSIDE this function rather than at each call site: every
@@ -524,16 +529,27 @@ async function finishDeclinedRun(params: {
   for (const s of params.agentDeclines ?? []) {
     entries.push({ who: agentDisplayName(s.agent), reason: s.explanation, needed: s.mNeeded ?? [] });
   }
+  // M-3d: the packages the planner looked at, from the routine index. Best
+  // effort: a failure leaves the runbook without the line.
+  let packages: MRunPackages | null = null;
+  try {
+    const row = await loadRunForPackages(runId);
+    if (row) packages = await mRunPackages(row, { declined: true });
+  } catch (err) {
+    logger.warn({ runId, err }, "Reading the M packages for a declined run failed");
+  }
   await db
     .update(runsTable)
     .set({
       status: "succeeded",
       finishedAt: new Date(),
       ...(params.usedGraphContext !== undefined ? { usedGraphContext: params.usedGraphContext } : {}),
-      runbook: declineRunbook(entries),
+      runbook: declineRunbook(entries, packages ? mPackageRunbookLines(packages) : []),
       runbookStatus: "done",
     })
     .where(eq(runsTable.id, runId));
+  // M-3d: the same packages, for the harness.
+  if (packages) await recordMPackages(runId, packages);
   emit({
     agent: "system",
     type: "run.completed",
