@@ -58,6 +58,9 @@ type ApplyDetail = {
     | "m_new_routine_not_owned"
     | "m_new_routine_name"
     | "m_new_routine_settings"
+    | "m_code_above_first_entry"
+    | "m_label_duplicate"
+    | "m_routine_not_in_plan"
     | "do_not_modify_owned";
   mLine2?: "kept" | "patch_added" | "patch_list_full" | "written";
   mPackage?: string | null;

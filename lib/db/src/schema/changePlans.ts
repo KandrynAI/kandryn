@@ -18,7 +18,7 @@ import { runsTable } from "./runs";
 // `awaiting_review` (Phase 4, 0029): the confidence gate parked this plan below
 // the project threshold — it waits for a human decision before generation, and
 // is distinct from `edited` (a human-revised plan).
-export type PlanStatus = "planning" | "ready" | "edited" | "failed" | "awaiting_review";
+export type PlanStatus = "planning" | "ready" | "edited" | "failed" | "awaiting_review" | "declined";
 /** How the candidate file set was retrieved. Tree + stack are always included. */
 // `code_index` (M-2a): an M repository's candidates come from its routine index.
 export type RetrievalMode = "graph" | "keyword" | "code_index";

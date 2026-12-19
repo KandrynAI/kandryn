@@ -91,6 +91,8 @@ export const AUDIT_ACTIONS = [
   'plan.file_added',
   'plan.regenerated',
   'plan.failed',
+  // M (M-3c): the planner found no routine change right for the request.
+  'plan.declined',
 
   // Post-commit agents
   'veria.review_run',

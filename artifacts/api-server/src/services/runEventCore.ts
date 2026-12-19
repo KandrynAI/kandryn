@@ -118,6 +118,8 @@ function coerce(kind: FieldKind, value: unknown): unknown | undefined {
 export const DATA_ALLOWLIST: Record<RunEventType, Readonly<Record<string, FieldKind>>> = {
   "run.started": { trigger: "code", triggerContext: "code", autoCommit: "bool" },
   "run.completed": {
+    // M-3c: the run finished with no code change proposed.
+    declined: "bool",
     suggestions: "num",
     topScore: "num",
     committed: "bool",
@@ -126,8 +128,21 @@ export const DATA_ALLOWLIST: Record<RunEventType, Readonly<Record<string, FieldK
   },
   "run.failed": { reason: "code", stage: "code", agentsAttempted: "num", agentsFailed: "num" },
   "stage.started": { stage: "code", model: "token" },
-  "stage.completed": { stage: "code", model: "token" },
-  "stage.failed": { stage: "code", reason: "code" },
+  // M-3c: `outcome` is `declined` when an M planner or agent proposed no change.
+  "stage.completed": { stage: "code", model: "token", outcome: "code" },
+  // M-3c: safe facts about a failed model call (failureDetail.ts), never text.
+  "stage.failed": {
+    stage: "code",
+    reason: "code",
+    statusClass: "code",
+    errorType: "code",
+    stopReason: "code",
+    parseKind: "code",
+    requestChars: "num",
+    inputTokens: "num",
+    replyChars: "num",
+    outputTokens: "num",
+  },
   "context.read": {
     kind: "code",
     included: "num",
@@ -208,6 +223,7 @@ const CONTEXT_LABEL: Record<string, string> = {
   repo_graph: "repository graph",
   stack_profile: "stack profile",
   ui_style: "UI style profile",
+  routine_index: "routine index",
 };
 
 const FAILURE_LABEL: Record<string, string> = {
@@ -227,6 +243,8 @@ const FAILURE_LABEL: Record<string, string> = {
   model_failed: "a model provider did not return a usable answer",
   database_error: "Kandryn could not reach its database",
   m_generation_refused: "Kandryn does not generate code for this M repository yet",
+  m_plan_failed: "planning did not produce a plan, so no routine was changed",
+  m_index_not_ready: "the routine index for this repository is not ready",
   unknown: "see the run error for detail",
 };
 
@@ -257,6 +275,14 @@ const MODEL_FAILURE_CODES = new Set<FailureCode>([
   "model_no_access",
   "declined",
 ]);
+
+/** A failed stage's reply kind (M-3c), as a few words. */
+const PARSE_LABEL: Record<string, string> = {
+  empty: "reply was empty",
+  cut_off: "reply cut off at the output limit",
+  wrong_shape: "reply not in the expected shape",
+  invalid_characters: "reply not valid JSON",
+};
 
 const SECTION_LABEL: Record<RunbookSectionCode, string> = {
   summary: "Summary",
@@ -342,6 +368,8 @@ export function failureReason(err: unknown, opts: { duringCommit?: boolean } = {
   }
   if (code === "database_error") return "database_error";
   if (code === "m_not_enabled" || code === "m_generation_unavailable") return "m_generation_refused";
+  if (code === "m_plan_failed") return "m_plan_failed";
+  if (code === "m_index_building" || code === "m_index_failed" || code === "m_index_partial") return "m_index_not_ready";
   // Anything else thrown while writing the automatic commit is the host's answer.
   if (opts.duringCommit) return "git_refused";
   if (MODEL_FAILURE_CODES.has(code)) return "model_failed";
@@ -382,6 +410,7 @@ function template(type: RunEventType, d: Record<string, unknown>, durationMs: nu
       return `Run started (${how})`;
     }
     case "run.completed": {
+      if (d.declined === true) return `No code change proposed${took}`;
       const parts = ["Run succeeded"];
       const count = n("suggestions");
       if (count != null) parts.push(plural(count, "suggestion"));
@@ -400,10 +429,13 @@ function template(type: RunEventType, d: Record<string, unknown>, durationMs: nu
     case "stage.started":
       return `${stageLabel(d.stage)} started`;
     case "stage.completed":
+      if (s("outcome") === "declined") return `${stageLabel(d.stage)} completed: no routine change proposed${took}`;
       return `${stageLabel(d.stage)} completed${took}`;
     case "stage.failed": {
       const why = s("reason");
-      return `${stageLabel(d.stage)} failed${why ? ` (${why})` : ""}${took}`;
+      const kind = s("parseKind");
+      const what = kind && kind in PARSE_LABEL ? `, ${PARSE_LABEL[kind]}` : "";
+      return `${stageLabel(d.stage)} failed${why ? ` (${why})` : ""}${what}${took}`;
     }
     case "context.read": {
       const included = n("included");

@@ -10,6 +10,8 @@ import { DiffViewer } from "@/components/diff/DiffViewer";
 import { GeneratingProgress } from "@/components/runs/GeneratingProgress";
 import RunTimeline from "@/components/runs/RunTimeline";
 import { ChangePreviewCard } from "@/components/runs/ChangePreviewCard";
+import { NoChangeProposed } from "@/components/runs/NoChangeProposed";
+import { declineEntries, splitDeclined } from "@/lib/mRunView";
 import { PlanPanel } from "@/components/plan/PlanPanel";
 import { EditPlanDialog } from "@/components/plan/EditPlanDialog";
 import { SecurityOverrideDialog } from "@/components/runs/SecurityOverrideDialog";
@@ -614,7 +616,12 @@ export default function RunDetailPage() {
   const committedId = run.committedSuggestionId ?? null;
   const isCommitted = committedId !== null;
   const committedSug = suggestions.find((s) => s.id === committedId) ?? null;
-  const ordered = [...suggestions].sort((a, b) => (a.id === committedId ? -1 : b.id === committedId ? 1 : 0));
+  // M-3c: a decline (no routine change proposed) is a result with no files;
+  // it is shown in its own panel, never as a candidate with a Commit button.
+  const { declined, changes } = splitDeclined(suggestions);
+  const declinePanel =
+    declined.length > 0 ? <NoChangeProposed entries={declineEntries(declined)} noChange={data.mRun?.noChange} runbook={run.runbook} /> : null;
+  const ordered = [...changes].sort((a, b) => (a.id === committedId ? -1 : b.id === committedId ? 1 : 0));
   // The card renders only for a selected suggestion with something to show,
   // and the right column exists only when the card does (Part A).
   const hasCard = previewSug != null && previewCardState(previewSug).kind !== "hidden";
@@ -929,9 +936,10 @@ export default function RunDetailPage() {
                 />
             )}
           </div>
-        ) : suggestions.length === 0 ? (
+        ) : changes.length === 0 ? (
           <div>
             {planNode("summary") ?? planFailedNode}
+            {declinePanel}
             {agentFailures.length > 0 ? (
               <DiffViewer
                 suggestions={[]}
@@ -944,14 +952,15 @@ export default function RunDetailPage() {
                 prUrl={run.prUrl}
                 readOnly={!caps.act}
               />
-            ) : (
+            ) : declinePanel ? null : (
               <p style={{ fontSize: "var(--fs-base)", color: "var(--c-ink-4)" }}>No suggestions were produced for this run.</p>
             )}
           </div>
         ) : (
           <div>
             {planNode("summary")}
-            <ConfidenceStrip suggestions={suggestions} />
+            {declinePanel}
+            <ConfidenceStrip suggestions={changes} />
             {/* Again before commit: who else changes these files (never a gate). */}
             <OverlapNote overlaps={data.overlaps} />
             <HeldNote text={commitHeld} />
@@ -1006,6 +1015,7 @@ export default function RunDetailPage() {
               jiraItem: isJiraItem(data.workItem?.source),
               profileLoaded,
               committed: isCommitted,
+              mUnavailable: data.mRun?.previewUnavailable?.sentence ?? null,
             }}
           />
         </div>

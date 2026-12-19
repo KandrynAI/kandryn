@@ -30,8 +30,9 @@ test("both agents' system text is the one OUTPUT_CONTRACT constant (M's own for 
   const src = readFileSync(join(here, "aiService.ts"), "utf8");
   // Both callers take the system text as one parameter defaulting to the
   // constant; the only other value is M's contract, for an M repository (M-3a).
-  assert.match(src, /private async callClaude\(prompt: string, system: string = OUTPUT_CONTRACT\)/);
-  assert.match(src, /private async callOpenAI\(prompt: string, system: string = OUTPUT_CONTRACT\)/);
+  // M-3c: a third parameter says whether to read the reply the M way.
+  assert.match(src, /private async callClaude\(prompt: string, system: string = OUTPUT_CONTRACT, m = false\)/);
+  assert.match(src, /private async callOpenAI\(prompt: string, system: string = OUTPUT_CONTRACT, m = false\)/);
   assert.match(src, /const system = isM \? M_OUTPUT_CONTRACT : OUTPUT_CONTRACT;/);
   // The contract's wording appears once: in the constant, not in a copy.
   assert.equal(src.split('matching: { "explanation": string, "files": FileOp[] }').length - 1, 1);

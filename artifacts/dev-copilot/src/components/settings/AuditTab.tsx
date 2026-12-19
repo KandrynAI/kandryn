@@ -62,6 +62,7 @@ const ACTION_LABELS: Record<string, string> = {
   "plan.file_added": "Plan file added",
   "plan.regenerated": "Plan regenerated",
   "plan.failed": "Planning failed",
+  "plan.declined": "No code change proposed",
   "aegis.scan_run": "Aegis security scan",
   "aegis.finding_pushed": "Security finding pushed",
   "aegis.remediation_started": "Remediation started",

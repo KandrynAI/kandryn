@@ -68,6 +68,16 @@ export function mChangeView(input: {
     checks.push(`Run the VA's XINDEX checker on ${routines.join(", ")} in your own account.`);
   }
 
+  // M-3c: a new direct write to a global the standards checks found.
+  const writes = applied
+    .filter((f) => f.applyDetail?.mCheck?.findings?.some((x) => x.ruleId === "global_direct_write" && x.origin === "new"))
+    .map((f) => routineNameFromPath(f.filePath) ?? f.filePath);
+  if (writes.length > 0) {
+    checks.push(
+      `This change writes directly to a global in ${writes.join(", ")}. Check that your package owns that global and that no FileMan or documented call should be used instead.`,
+    );
+  }
+
   const clinical = applied.some(
     (f) =>
       (f.applyDetail?.mPackage && CLINICAL_PACKAGE.test(f.applyDetail.mPackage)) ||

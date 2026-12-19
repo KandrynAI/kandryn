@@ -16,6 +16,7 @@
 import type { ApplyReason } from "../../../../shared/types/codeSuggestion.js";
 import type { AegisScanResult } from "../../../../shared/types/aegisResult.js";
 import { normalizeAegisScan } from "../../../../shared/types/aegisCounts.js";
+import { sanitizeFailureDetail, type FailureDetail, type ParseKind } from "./failureDetail.js";
 
 export type FailureCode =
   // Agent-level (one agent produced nothing, or its change did not apply).
@@ -176,6 +177,17 @@ export type FailureCode =
   | "m_new_routine_not_owned"
   | "m_new_routine_name"
   | "m_new_routine_settings"
+  // Refused at apply time from the routine reader's output (M-3c).
+  | "m_code_above_first_entry"
+  | "m_label_duplicate"
+  | "m_routine_not_in_plan"
+  // An M run (M-3c): no plan, a decline, an unscored candidate, the routine index.
+  | "m_plan_failed"
+  | "m_declined"
+  | "m_not_scored"
+  | "m_index_building"
+  | "m_index_failed"
+  | "m_index_partial"
   | "vista_release_invalid"
   // The M standards checks (M-4) could not run on a routine. Advice only.
   | "m_check_not_run"
@@ -681,6 +693,42 @@ export const FAILURE_COPY: Record<FailureCode, { sentence: string; action: strin
     sentence: "A new routine needs the package version and the site and programmer text from project settings, and a routine of that package version to take the version date from.",
     action: "Fill them in on the VistA tab of project settings, then re-run this item.",
   },
+  m_code_above_first_entry: {
+    sentence: "This change adds code above the routine's first line of code or entry point, which would change what every call to the routine does.",
+    action: "Re-run this item.",
+  },
+  m_label_duplicate: {
+    sentence: "This change adds a label the routine already has.",
+    action: "Re-run this item.",
+  },
+  m_routine_not_in_plan: {
+    sentence: "This change edits a routine that is not in the plan.",
+    action: "Edit the plan to include the routine, then generate again.",
+  },
+  m_plan_failed: {
+    sentence: "Planning did not produce a plan, so no routine was changed.",
+    action: "Re-run this item, or edit the plan by hand and generate from it.",
+  },
+  m_declined: {
+    sentence: "No code change proposed.",
+    action: "Read the reason and the list of what is needed. Those items are made outside Kandryn.",
+  },
+  m_not_scored: {
+    sentence: "This change was not scored, so it cannot be committed.",
+    action: "Re-run this item.",
+  },
+  m_index_building: {
+    sentence: "The routine index for this repository is still being built. Try again in a few minutes.",
+    action: "The repository page shows how far the index has got.",
+  },
+  m_index_failed: {
+    sentence: "The routine index for this repository could not be built, so an M run cannot start.",
+    action: "A workspace admin can rebuild the index on the repository page.",
+  },
+  m_index_partial: {
+    sentence: "The routine index for this repository is incomplete, so an M run cannot start.",
+    action: "A workspace admin can rebuild the index on the repository page.",
+  },
   m_check_not_run: {
     sentence: "Kandryn's text checks could not run on this routine.",
     action: "Nothing else about the change is affected. Run the VA checker in your own account, and quote the reference if you contact support.",
@@ -1064,6 +1112,10 @@ export function classifyRunError(error: unknown): FailureCode {
   // The M generation gate (M-1) stores its own sentence.
   if (msg.startsWith(FAILURE_COPY.m_not_enabled.sentence)) return "m_not_enabled";
   if (msg.startsWith(FAILURE_COPY.m_generation_unavailable.sentence)) return "m_generation_unavailable";
+  // An M run (M-3c) stores these sentences as its error.
+  for (const code of ["m_plan_failed", "m_index_building", "m_index_failed", "m_index_partial"] as const) {
+    if (msg.startsWith(FAILURE_COPY[code].sentence)) return code;
+  }
   if (/^No (GitHub|Azure Repos|Git)[\w ]* credentials are available/i.test(msg)) return "git_no_credentials";
   for (const code of CONNECTION_MISSING_CODES) {
     if (msg.startsWith(FAILURE_COPY[code].sentence)) return code;
@@ -1079,13 +1131,49 @@ export function classifyRunError(error: unknown): FailureCode {
  * regeneration REPLACES the previous attempt's list rather than adding to it.
  */
 export function storedFailures(
-  failures: ReadonlyArray<{ agent: string; code: FailureCode }>,
-): Array<{ agent: string; code: FailureCode }> | null {
-  return failures.length > 0 ? failures.map((f) => ({ agent: f.agent, code: f.code })) : null;
+  failures: ReadonlyArray<{ agent: string; code: FailureCode; detail?: FailureDetail }>,
+): Array<{ agent: string; code: FailureCode; detail?: FailureDetail }> | null {
+  if (failures.length === 0) return null;
+  return failures.map((f) => {
+    // Safe facts only (M-3c): codes and counts, re-checked on the way in.
+    const detail = sanitizeFailureDetail(f.detail);
+    return detail ? { agent: f.agent, code: f.code, detail } : { agent: f.agent, code: f.code };
+  });
+}
+
+/** One plain line per kind of unreadable reply (M-3c). */
+export const PARSE_KIND_LINES: Record<ParseKind, string> = {
+  empty: "The reply was empty.",
+  cut_off: "The reply was cut off at the output limit.",
+  wrong_shape: "The reply was not in the expected shape.",
+  invalid_characters: "The reply held text that is not valid JSON.",
+};
+
+/**
+ * The one-line reason under a failed agent's sentence (M-3c), from the safe
+ * facts alone. Null when the facts say nothing a reader can use.
+ */
+export function failureDetailLine(raw: unknown): string | null {
+  const d = sanitizeFailureDetail(raw);
+  if (!d) return null;
+  const n = (v: number) => v.toLocaleString("en-US");
+  const sizes = [
+    d.requestChars != null ? `request ${n(d.requestChars)} characters` : null,
+    d.outputTokens != null ? `reply ${n(d.outputTokens)} tokens` : d.replyChars != null ? `reply ${n(d.replyChars)} characters` : null,
+  ].filter(Boolean);
+  const tail = sizes.length ? ` (${sizes.join(", ")})` : "";
+  let line: string | null = null;
+  if (d.parseKind) line = PARSE_KIND_LINES[d.parseKind];
+  else if (d.statusClass === "4xx") line = `The provider refused the request${d.errorType ? ` (${d.errorType})` : ""}.`;
+  else if (d.statusClass === "5xx") line = "The provider had an error of its own.";
+  else if (d.statusClass === "network") line = "The provider could not be reached.";
+  return line ? `${line.replace(/\.$/, "")}${tail}.` : null;
 }
 
 export interface PublicAgentFailure extends FailureCopy {
   agent: string;
+  /** The one-line reason from the stored facts (M-3c), or absent. */
+  reason?: string;
 }
 
 /**
@@ -1101,7 +1189,8 @@ export function publicAgentFailures(value: unknown, keySource?: string | null): 
     if (typeof agent !== "string" || !/^[a-z0-9_-]{1,32}$/i.test(agent)) continue;
     const code = field(f, "code");
     const mapped = typeof code === "string" && code in FAILURE_COPY ? forKeySource(code as FailureCode, keySource) : code;
-    out.push({ agent, ...describeFailure(mapped) });
+    const reason = failureDetailLine(field(f, "detail"));
+    out.push({ agent, ...describeFailure(mapped), ...(reason ? { reason } : {}) });
   }
   return out;
 }

@@ -5,7 +5,7 @@
 export type ChangePlanOp = "create" | "edit" | "delete";
 // `awaiting_review` (Phase 4): the confidence gate parked this plan below the
 // project threshold — awaits a human decision before generation.
-export type PlanStatus = "planning" | "ready" | "edited" | "failed" | "awaiting_review";
+export type PlanStatus = "planning" | "ready" | "edited" | "failed" | "awaiting_review" | "declined";
 // `code_index` (M-2a): an M repository's candidates come from its routine index.
 export type RetrievalMode = "graph" | "keyword" | "code_index";
 

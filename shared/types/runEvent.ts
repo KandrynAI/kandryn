@@ -84,6 +84,8 @@ export const CONTEXT_KINDS = [
   "repo_graph",
   "stack_profile",
   "ui_style",
+  // M-3c: an M run reads its routine index, not a graph.
+  "routine_index",
 ] as const;
 export type ContextKind = (typeof CONTEXT_KINDS)[number];
 
@@ -114,6 +116,9 @@ export const RUN_FAILURE_REASONS = [
   "database_error",
   // M-1: model work on an M repository, refused until M generation is on.
   "m_generation_refused",
+  // M-3c: an M run stops with no plan, or before its routine index is built.
+  "m_plan_failed",
+  "m_index_not_ready",
   // Written by the dispatcher, which records no other event for the run.
   "held_item_busy",
   "held_starter_left",

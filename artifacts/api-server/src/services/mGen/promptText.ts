@@ -68,7 +68,15 @@ export const M_RULE_BLOCK = `## M routine rules
 - Never change options, protocols, remote procedure definitions, templates or the data dictionary. List each one needed under "needed" instead.`;
 
 /** The kinds of non-routine item a change can need. */
-export const M_NEEDED_KINDS = ["option", "protocol", "remote_procedure", "template", "data_dictionary"] as const;
+export const M_NEEDED_KINDS = [
+  "option",
+  "protocol",
+  "remote_procedure",
+  "template",
+  "data_dictionary",
+  "data_export",
+  "database_file",
+] as const;
 export type MNeededKind = (typeof M_NEEDED_KINDS)[number];
 
 /** What each kind is called on screen and in a runbook. */
@@ -78,7 +86,16 @@ export const M_NEEDED_LABELS: Record<MNeededKind, string> = {
   remote_procedure: "Remote procedure",
   template: "Template",
   data_dictionary: "Data dictionary change",
+  data_export: "Data export",
+  database_file: "Database file",
 };
+
+/**
+ * The one sentence every M prompt that can change routines carries (M-3c):
+ * declining is a valid answer, and these are the requests that should end so.
+ */
+export const M_DECLINE_SENTENCE =
+  "Declining is expected when the request is not a routine change, such as a change to a data extract, a database file, an option, a protocol, a remote procedure definition, a template or the data dictionary.";
 
 /** The output contract for M, in words: the system message of an M generation call. */
 export const M_OUTPUT_CONTRACT =
@@ -87,6 +104,7 @@ export const M_OUTPUT_CONTRACT =
   'one of { "op": "create", "path": string, "content": string }, ' +
   '{ "op": "edit", "path": string, "hunks": [{ "search": string, "replace": string }] }, ' +
   'or { "op": "delete", "path": string }, and each Needed is { "kind": string, "text": string }. ' +
+  'When no routine change is right, "files" is empty and "decline" is true. ' +
   "Follow the operation and hunk rules in the user message exactly.";
 
 /** The output rules and the worked example for M. */
@@ -109,8 +127,12 @@ Each file operation is exactly one of:
   \`{ "op": "delete", "path": "relative/path/NAME.m" }\`
 
 Each entry in "needed" is an item Kandryn does not make:
-  \`{ "kind": "option" | "protocol" | "remote_procedure" | "template" | "data_dictionary", "text": "<one line: what is needed and why>" }\`
+  \`{ "kind": "option" | "protocol" | "remote_procedure" | "template" | "data_dictionary" | "data_export" | "database_file", "text": "<one line: what is needed and why>" }\`
 Leave "needed" empty when the change needs none.
+
+### When no routine change is right
+${M_DECLINE_SENTENCE} Then change nothing and return:
+\`{ "explanation": "<one or two sentences: why no routine change is right>", "files": [], "needed": [ <what is needed instead> ], "decline": true }\`
 
 ### Hunk rules (edits): follow exactly, or the change will be rejected
 - \`search\` must match the existing routine **exactly, character for character, including the line start, the dots and the line breaks**. Do not reflow or tidy the surrounding lines.
@@ -173,12 +195,15 @@ export const M_PLANNER_RULES = `## Rules
 - Every "edit" or "delete" path MUST appear in the directory above. Every "create" path MUST NOT appear there.
 - Cap at {FILE_CAP} routines. If the change genuinely needs more, return the {FILE_CAP} most important and explain in "notes".
 - "rationale" is one line for a developer reading the screen: "skip empty entries in COUNT", not "modify the routine as required".
-- "symbols" (optional) lists the labels to add or change in that routine.`;
+- "symbols" (optional) lists the labels to add or change in that routine.
+- ${M_DECLINE_SENTENCE} Then return no files, "decline" with one line saying why, and what is needed under "needed".`;
 
 /** The planner's output shape for M. */
 export const M_PLANNER_OUTPUT = `## Output
 Respond with ONLY a JSON object, no prose, no markdown fences:
-{ "files": [ { "op": "edit", "path": "relative/path/NAME.m", "rationale": "one line", "symbols": ["LABEL"] } ], "notes": "optional" }`;
+{ "files": [ { "op": "edit", "path": "relative/path/NAME.m", "rationale": "one line", "symbols": ["LABEL"] } ], "notes": "optional" }
+When no routine change is right:
+{ "files": [], "decline": "one line: why", "needed": [ { "kind": "data_export", "text": "one line" } ] }`;
 
 /** The planner's persona for M. */
 export const M_PLANNER_PERSONA =

@@ -34,6 +34,7 @@ import {
   withNewRoutineHeader,
 } from "./routineRules.js";
 import type { ReleaseSettings } from "./releaseSettings.js";
+import { addsCodeAboveFirstEntry, duplicateLabelsAdded } from "./headerRules.js";
 
 export interface MRoutineInfo {
   name: string;
@@ -54,6 +55,11 @@ export interface MApplyContext {
   /** The path of one routine of a package, from the index, to read its line 2. */
   routineOfPackage: (packageName: string) => Promise<string | null>;
   now: () => Date;
+  /**
+   * The plan's paths (M-3c). When given, an edit or a delete of a routine not
+   * in it is refused. Set by the orchestrator from the plan it was handed.
+   */
+  planned?: ReadonlySet<string> | null;
 }
 
 type Reader = (path: string) => Promise<{ content: string; sha: string } | null>;
@@ -68,6 +74,9 @@ type RefusalCode = Extract<
   | "m_new_routine_not_owned"
   | "m_new_routine_name"
   | "m_new_routine_settings"
+  | "m_code_above_first_entry"
+  | "m_label_duplicate"
+  | "m_routine_not_in_plan"
 >;
 
 export function refuse(f: SuggestionFile, code: RefusalCode): SuggestionFile {
@@ -176,6 +185,11 @@ export async function applyMRules(
       continue;
     }
     // edit or delete of an existing routine
+    // M-3c: only the routines the plan names may be edited or deleted.
+    if (ctx.planned && !ctx.planned.has(f.filePath)) {
+      out.push(refuse(f, "m_routine_not_in_plan"));
+      continue;
+    }
     const flags = await flagsOf(name, f.filePath, index.get(name), read);
     if (flags.compiled) {
       out.push(refuse(f, "m_routine_compiled"));
@@ -195,6 +209,15 @@ export async function applyMRules(
       const src = await read(file.filePath).catch(() => null);
       if (!src) {
         out.push(file);
+        continue;
+      }
+      // M-3c: decided from the reader's view of each line, before line 2 is touched.
+      if (addsCodeAboveFirstEntry(src.content, file.content)) {
+        out.push(refuse(file, "m_code_above_first_entry"));
+        continue;
+      }
+      if (duplicateLabelsAdded(src.content, file.content).length > 0) {
+        out.push(refuse(file, "m_label_duplicate"));
         continue;
       }
       const line2 = enforceLine2(src.content, file.content, patchNumber);

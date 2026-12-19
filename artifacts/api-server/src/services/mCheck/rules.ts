@@ -73,6 +73,7 @@ export const M_RULES: readonly MRule[] = [
 
   // Globals
   { id: "extended_reference", description: "A global is referenced in another namespace or environment (^[...] or ^|...|).", section: "2.2.13", reference: 50, severity: "standard", scope: "line" },
+  { id: "global_direct_write", description: "New direct write to a global: a SET, MERGE or KILL of a global that is not job-keyed scratch storage (^TMP or ^UTILITY subscripted by $J).", section: "2.3.2", reference: null, severity: "standard", scope: "change" },
   { id: "set_percent_global", description: "A SET or MERGE writes to a global whose name starts with %.", section: "2.3.2", reference: 45, severity: "standard", scope: "line" },
 
   // Line structure

@@ -201,7 +201,7 @@ test("the rule list and the detectors agree, ids are unique, and every severity 
 });
 
 test("every rule has a tripping sample in this file", () => {
-  const covered = new Set([...CASES.map((c) => c[0]), "routine_size", "routine_code_size", "line2_build_changed", "edit_protected_routine"]);
+  const covered = new Set([...CASES.map((c) => c[0]), "routine_size", "routine_code_size", "line2_build_changed", "edit_protected_routine", "global_direct_write"]);
   for (const r of M_RULES) assert.ok(covered.has(r.id), `no sample for ${r.id}`);
 });
 
@@ -233,4 +233,24 @@ test("line2_patch_list: an empty patch list stays valid", () => {
   clear("line2_patch_list", check([], { head: [L1, " ;;1.0;ZZ SAMPLE;;Jan 02, 2026;Build 5"] }));
   // Near miss: a single asterisk pair missing still trips.
   trips("line2_patch_list", check([], { head: [L1, " ;;1.0;ZZ SAMPLE;*1*;Jan 02, 2026;Build 5"] }));
+});
+
+// M-3c: a new direct write to a global is an amber finding, never a refusal.
+test("global_direct_write: a new SET or KILL of a global trips; job-keyed scratch storage, a read and an old line do not", () => {
+  const before = [L1, L2, "EN ;", " S ^ZZOLD(1)=1", " Q"].join("\n");
+  const body = (lines: string[]) => ["EN ;", " S ^ZZOLD(1)=1", ...lines, " Q"];
+  for (const bad of [[" S ^ZZORD(\"STATUS\",5)=\"HELD\""], [" K ^ZZORD(5)"], [" S X=1,^ZZORD(1)=X"], [" M ^ZZORD(1)=Y"]]) {
+    const r = check(body(bad), { before });
+    trips("global_direct_write", r);
+    const f = r.findings.find((x) => x.ruleId === "global_direct_write");
+    assert.equal(f?.severity, "standard");
+    assert.match(String(f?.origin), /^new/);
+  }
+  for (const good of [[" S ^TMP($J,1)=1"], [" K ^TMP($J)"], [" S ^TMP(\"ZZT\",$J,1)=1"], [" S ^UTILITY($J,1)=1"], [" S X=^ZZORD(1)"], [" S X=1"]]) {
+    clear("global_direct_write", check(body(good), { before }));
+  }
+  // The line that was already there is not new.
+  clear("global_direct_write", check(body([]), { before }));
+  // A new routine: every write is new.
+  trips("global_direct_write", check(["EN ;", " S ^ZZNEW(1)=1", " Q"], { before: "" }));
 });
